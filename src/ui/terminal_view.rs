@@ -496,6 +496,10 @@ pub fn render_terminal(
                     let _ = cmd_tx.send(SshCommand::Data(vec![0x03]));
                     link_state.popover_open = false;
                 }
+                Event::Cut if has_focus => {
+                    let _ = cmd_tx.send(SshCommand::Data(vec![0x18]));
+                    link_state.popover_open = false;
+                }
                 Event::Paste(text) if has_focus => {
                     let bytes = if terminal.is_bracketed_paste() {
                         let sanitized = text.replace("\x1b[200~", "").replace("\x1b[201~", "");
