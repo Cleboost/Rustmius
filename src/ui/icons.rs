@@ -70,6 +70,8 @@ pub mod regular {
     pub const CHECK: &str = "\u{ea5e}"; // check
     pub const CLOCK: &str = "\u{ea70}"; // clock
     pub const CLOUD: &str = "\u{ea76}"; // cloud
+    pub const CLOUD_OFF: &str = "\u{ea79}"; // cloud-off
+    pub const REFRESH: &str = "\u{eb13}"; // refresh
     pub const COPY: &str = "\u{ea7a}"; // copy
     pub const EYE: &str = "\u{ea9a}"; // eye
     pub const EYE_SLASH: &str = "\u{ecf0}"; // eye-off
