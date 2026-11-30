@@ -201,8 +201,12 @@ pub fn render_titlebar(
         (GistSyncState::Synced, Language::Fr) => "Synchronisé avec Gist",
         (GistSyncState::Synced, Language::En) => "Synced with Gist",
     };
-    ui.interact(cloud_rect, ui.id().with("vaults_cloud_status"), Sense::hover())
-        .on_hover_text(cloud_tooltip);
+    ui.interact(
+        cloud_rect,
+        ui.id().with("vaults_cloud_status"),
+        Sense::hover(),
+    )
+    .on_hover_text(cloud_tooltip);
     if vresp.clicked() {
         action = TitlebarAction::Select(ActiveTab::Vaults);
     }

@@ -1252,21 +1252,21 @@ impl eframe::App for RustmiusApp {
                         title: t,
                     })
                     .collect();
-                    let gist_sync = if self.sync_in_progress > 0 {
-                        GistSyncState::Syncing
-                    } else if self.sync_cfg.is_some() {
-                        GistSyncState::Synced
-                    } else {
-                        GistSyncState::Disabled
-                    };
-                    tb_action = render_titlebar(
-                        ui,
-                        self.active,
-                        &views,
-                        &mut self.titlebar_menu_open,
-                        self.app_settings.language,
-                        gist_sync,
-                    );
+                let gist_sync = if self.sync_in_progress > 0 {
+                    GistSyncState::Syncing
+                } else if self.sync_cfg.is_some() {
+                    GistSyncState::Synced
+                } else {
+                    GistSyncState::Disabled
+                };
+                tb_action = render_titlebar(
+                    ui,
+                    self.active,
+                    &views,
+                    &mut self.titlebar_menu_open,
+                    self.app_settings.language,
+                    gist_sync,
+                );
             });
 
         let s = tr(self.app_settings.language);
