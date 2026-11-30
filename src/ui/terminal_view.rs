@@ -176,6 +176,17 @@ pub fn render_terminal(
             ui.ctx().request_repaint();
         }
     }
+    if response.has_focus() {
+        ui.memory_mut(|m| {
+            m.set_focus_lock_filter(
+                response.id,
+                egui::EventFilter {
+                    tab: true,
+                    ..Default::default()
+                },
+            );
+        });
+    }
 
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, theme::TERM_BG);
