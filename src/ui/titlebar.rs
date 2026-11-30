@@ -14,6 +14,13 @@ use egui::{
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GistSyncState {
+    Disabled,
+    Syncing,
+    Synced,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveTab {
     Vaults,
     Sftp,
@@ -91,6 +98,7 @@ pub fn render_titlebar(
     sessions: &[SessionTabView<'_>],
     menu_open: &mut bool,
     lang: Language,
+    gist_sync: GistSyncState,
 ) -> TitlebarAction {
     let s = tr(lang);
     let mut action = TitlebarAction::None;
@@ -170,14 +178,31 @@ pub fn render_titlebar(
         theme::medium(13.0),
         vtext,
     );
+    let cloud_center = pos2(vaults.right() - 14.5, cy);
+    let cloud_rect = Rect::from_center_size(cloud_center, vec2(18.0, 18.0));
+    let cloud_icon = match gist_sync {
+        GistSyncState::Disabled => regular::CLOUD_OFF,
+        GistSyncState::Syncing => regular::REFRESH,
+        GistSyncState::Synced => regular::CLOUD,
+    };
     icons::paint(
         &painter,
-        pos2(left + 134.0, cy),
-        regular::CLOUD,
+        cloud_center,
+        cloud_icon,
         14.0,
         theme::TOPBAR_MUTED,
         IconStyle::Regular,
     );
+    let cloud_tooltip = match (gist_sync, lang) {
+        (GistSyncState::Disabled, Language::Fr) => "Synchronisation Gist désactivée",
+        (GistSyncState::Disabled, Language::En) => "Gist sync disabled",
+        (GistSyncState::Syncing, Language::Fr) => "Synchronisation Gist en cours…",
+        (GistSyncState::Syncing, Language::En) => "Syncing with Gist…",
+        (GistSyncState::Synced, Language::Fr) => "Synchronisé avec Gist",
+        (GistSyncState::Synced, Language::En) => "Synced with Gist",
+    };
+    ui.interact(cloud_rect, ui.id().with("vaults_cloud_status"), Sense::hover())
+        .on_hover_text(cloud_tooltip);
     if vresp.clicked() {
         action = TitlebarAction::Select(ActiveTab::Vaults);
     }

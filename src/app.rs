@@ -28,7 +28,9 @@ use crate::ui::settings_modal::{
 use crate::ui::sidebar::{NavSection, render_sidebar};
 use crate::ui::terminal_view::render_terminal;
 use crate::ui::theme;
-use crate::ui::titlebar::{ActiveTab, SessionTabView, TitlebarAction, render_titlebar};
+use crate::ui::titlebar::{
+    ActiveTab, GistSyncState, SessionTabView, TitlebarAction, render_titlebar,
+};
 use chrono::Utc;
 use egui::{
     Align2, Color32, CornerRadius, CursorIcon, ResizeDirection, RichText, Stroke, ViewportCommand,
@@ -99,6 +101,7 @@ pub struct RustmiusApp {
     unlock_error: Option<String>,
     sync_cfg: Option<SyncConfig>,
     master_password: Option<String>,
+    sync_in_progress: usize,
     sync_tx: mpsc::UnboundedSender<SyncEvent>,
     sync_rx: mpsc::UnboundedReceiver<SyncEvent>,
     pending_host_key: Option<PendingHostKey>,
@@ -169,6 +172,7 @@ impl RustmiusApp {
             unlock_error: None,
             sync_cfg,
             master_password,
+            sync_in_progress: 0,
             sync_tx,
             sync_rx,
             pending_host_key: None,
@@ -196,6 +200,7 @@ impl RustmiusApp {
     }
 
     fn spawn_create_sync(&mut self, token: String, password: String, ctx: egui::Context) {
+        self.sync_in_progress += 1;
         let s = tr(self.app_settings.language);
         self.settings_modal.sync_busy = true;
         self.settings_modal.sync_error = None;
@@ -227,6 +232,7 @@ impl RustmiusApp {
     }
 
     fn spawn_connect_existing(&mut self, token: String, password: String, ctx: egui::Context) {
+        self.sync_in_progress += 1;
         let s = tr(self.app_settings.language);
         let not_found_msg = s.sync_err_not_found;
         self.settings_modal.sync_busy = true;
@@ -275,6 +281,7 @@ impl RustmiusApp {
         self.settings_modal.sync_status = Some(s.sync_status_syncing.to_string());
         let token = cfg.github_token.clone();
         let gist_id = cfg.gist_id.clone();
+        self.sync_in_progress += 1;
         let password = pw.clone();
         let tx = self.sync_tx.clone();
         self.rt.spawn(async move {
@@ -295,7 +302,8 @@ impl RustmiusApp {
         });
     }
 
-    fn spawn_push(&self, token: String, gist_id: String, password: String, ctx: egui::Context) {
+    fn spawn_push(&mut self, token: String, gist_id: String, password: String, ctx: egui::Context) {
+        self.sync_in_progress += 1;
         let vault = self.vault.clone();
         let tx = self.sync_tx.clone();
         self.rt.spawn(async move {
@@ -319,6 +327,7 @@ impl RustmiusApp {
     fn drain_sync_events(&mut self, ctx: &egui::Context) {
         let s = tr(self.app_settings.language);
         while let Ok(evt) = self.sync_rx.try_recv() {
+            self.sync_in_progress = self.sync_in_progress.saturating_sub(1);
             match evt {
                 SyncEvent::Created { cfg, password } => {
                     let _ = save_sync_config(&self.sync_path, &cfg, &password);
@@ -1243,13 +1252,21 @@ impl eframe::App for RustmiusApp {
                         title: t,
                     })
                     .collect();
-                tb_action = render_titlebar(
-                    ui,
-                    self.active,
-                    &views,
-                    &mut self.titlebar_menu_open,
-                    self.app_settings.language,
-                );
+                    let gist_sync = if self.sync_in_progress > 0 {
+                        GistSyncState::Syncing
+                    } else if self.sync_cfg.is_some() {
+                        GistSyncState::Synced
+                    } else {
+                        GistSyncState::Disabled
+                    };
+                    tb_action = render_titlebar(
+                        ui,
+                        self.active,
+                        &views,
+                        &mut self.titlebar_menu_open,
+                        self.app_settings.language,
+                        gist_sync,
+                    );
             });
 
         let s = tr(self.app_settings.language);
