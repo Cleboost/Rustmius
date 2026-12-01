@@ -116,13 +116,44 @@ pub fn merge_vaults(local: &Vault, remote: &Vault) -> Vault {
             .or_insert_with(|| kh.clone());
     }
 
+    let mut hosts: Vec<Host> = hosts_map.into_values().collect();
+    hosts.sort_by_key(|h| h.id);
+    let mut groups: Vec<Group> = groups_map.into_values().collect();
+    groups.sort_by_key(|g| g.id);
+    let mut known_hosts: Vec<crate::storage::known_hosts::KnownHostEntry> =
+        known_hosts_map.into_values().collect();
+    known_hosts.sort_by(|a, b| {
+        a.host
+            .to_lowercase()
+            .cmp(&b.host.to_lowercase())
+            .then_with(|| a.port.cmp(&b.port))
+            .then_with(|| a.algorithm.cmp(&b.algorithm))
+    });
+
     Vault {
         version: local.version.max(remote.version).max(1),
-        hosts: hosts_map.into_values().collect(),
-        groups: groups_map.into_values().collect(),
+        hosts,
+        groups,
         deleted_hosts,
-        known_hosts: known_hosts_map.into_values().collect(),
+        known_hosts,
     }
+}
+
+pub fn vaults_equivalent(a: &Vault, b: &Vault) -> bool {
+    let normalize = |v: &Vault| -> Vault {
+        let mut norm = v.clone();
+        norm.hosts.sort_by_key(|h| h.id);
+        norm.groups.sort_by_key(|g| g.id);
+        norm.known_hosts.sort_by(|x, y| {
+            x.host
+                .to_lowercase()
+                .cmp(&y.host.to_lowercase())
+                .then_with(|| x.port.cmp(&y.port))
+                .then_with(|| x.algorithm.cmp(&y.algorithm))
+        });
+        norm
+    };
+    normalize(a) == normalize(b)
 }
 
 fn github_client(token: &str) -> Result<reqwest::Client> {
@@ -302,5 +333,15 @@ mod tests {
         let dec = decode_encrypted_vault(&enc, "master-pass").unwrap();
         assert_eq!(dec.hosts.len(), 1);
         assert_eq!(dec.hosts[0].label, "prod");
+    }
+
+    #[test]
+    fn pull_merge_is_equivalent_when_no_local_changes_exist() {
+        let mut remote = Vault::new();
+        remote.hosts.push(Host::new("prod", "10.0.0.1", "admin"));
+        remote.hosts.push(Host::new("db", "10.0.0.2", "postgres"));
+
+        let merged = merge_vaults(&remote, &remote);
+        assert!(vaults_equivalent(&merged, &remote));
     }
 }
