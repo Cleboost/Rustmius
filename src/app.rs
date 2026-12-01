@@ -31,6 +31,7 @@ use crate::ui::theme;
 use crate::ui::titlebar::{
     ActiveTab, GistSyncState, SessionTabView, TitlebarAction, render_titlebar,
 };
+use anyhow::Context;
 use chrono::Utc;
 use egui::{
     Align2, Color32, CornerRadius, CursorIcon, ResizeDirection, RichText, Stroke, ViewportCommand,
@@ -112,13 +113,18 @@ struct PendingHostKey {
     reply: std::sync::Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<HostKeyDecision>>>>,
 }
 
+fn resolve_startup_paths() -> anyhow::Result<(PathBuf, PathBuf, PathBuf)> {
+    let vault_path = default_vault_path().context("Failed to resolve vault.json path")?;
+    let sync_path = default_sync_config_path().context("Failed to resolve sync.enc path")?;
+    let settings_path = default_settings_path().context("Failed to resolve settings.json path")?;
+    Ok((vault_path, sync_path, settings_path))
+}
+
 impl RustmiusApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> anyhow::Result<Self> {
         theme::apply_termius_theme(&cc.egui_ctx);
-        let rt = Runtime::new().expect("Failed to start Tokio runtime");
-        let vault_path = default_vault_path().expect("Failed to resolve vault path");
-        let sync_path = default_sync_config_path().expect("Failed to resolve sync.enc path");
-        let settings_path = default_settings_path().expect("Failed to resolve settings.json path");
+        let rt = Runtime::new().context("Failed to start Tokio runtime")?;
+        let (vault_path, sync_path, settings_path) = resolve_startup_paths()?;
         let app_settings = load_app_settings(&settings_path);
         let mut sync_locked = sync_path.exists();
         let mut sync_cfg = None;
@@ -180,7 +186,7 @@ impl RustmiusApp {
         if initial_pull {
             app.spawn_pull(cc.egui_ctx.clone());
         }
-        app
+        Ok(app)
     }
 
     fn persist_vault(&mut self, ctx: Option<&egui::Context>) {
@@ -1646,5 +1652,16 @@ impl eframe::App for RustmiusApp {
             SyncUiAction::None => {}
         }
         handle_window_resize(ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_startup_paths;
+
+    #[test]
+    fn resolve_startup_paths_returns_ok_without_panicking() {
+        let res = resolve_startup_paths();
+        assert!(res.is_ok());
     }
 }
