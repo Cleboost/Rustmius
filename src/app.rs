@@ -1,7 +1,7 @@
 use crate::core::ssh::{
     HostKeyDecision, HostKeyPrompt, SshCommand, SshEvent, SshSession, spawn_ssh_session,
 };
-use crate::core::terminal::TerminalState;
+use crate::core::terminal::{TermEvent, TerminalState};
 use crate::i18n::tr;
 use crate::storage::gist_sync::{
     SyncConfig, create_vault_gist, decode_encrypted_vault, encode_encrypted_vault,
@@ -460,6 +460,20 @@ impl RustmiusApp {
                     SshEvent::Output(bytes) => {
                         tab.connected = true;
                         tab.terminal.feed_bytes(&bytes);
+                        for term_evt in tab.terminal.drain_events() {
+                            match term_evt {
+                                TermEvent::PtyWrite(reply) => {
+                                    let _ =
+                                        tab.ssh.cmd_tx.send(SshCommand::Data(reply.into_bytes()));
+                                }
+                                TermEvent::Title(title) => {
+                                    tab.title = title;
+                                }
+                                TermEvent::ClipboardStore(text) => {
+                                    ctx.copy_text(text);
+                                }
+                            }
+                        }
                     }
                     SshEvent::Error(err) => {
                         tab.connected = true;
