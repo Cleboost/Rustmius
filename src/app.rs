@@ -5,8 +5,8 @@ use crate::core::terminal::TerminalState;
 use crate::i18n::tr;
 use crate::storage::gist_sync::{
     SyncConfig, create_vault_gist, decode_encrypted_vault, encode_encrypted_vault,
-    fetch_vault_gist, find_existing_vault_gist, load_sync_config, merge_vaults, save_sync_config,
-    update_vault_gist,
+    fetch_vault_gist, find_existing_vault_gist, load_sync_config, merge_vaults, push_vault_merged,
+    save_sync_config,
 };
 use crate::storage::known_hosts::{
     HostKeyCheckResult, KnownHostEntry, load_os_known_hosts, now_unix_secs, remove_os_known_host,
@@ -54,7 +54,9 @@ enum SyncEvent {
     Pulled {
         remote_vault: Vault,
     },
-    Pushed,
+    Pushed {
+        merged_vault: Vault,
+    },
     Error(String),
 }
 
@@ -307,14 +309,10 @@ impl RustmiusApp {
         let vault = self.vault.clone();
         let tx = self.sync_tx.clone();
         self.rt.spawn(async move {
-            let res = async {
-                let b64 = encode_encrypted_vault(&vault, &password)?;
-                update_vault_gist(&token, &gist_id, &b64).await
-            }
-            .await;
+            let res = push_vault_merged(&token, &gist_id, &vault, &password).await;
             match res {
-                Ok(()) => {
-                    let _ = tx.send(SyncEvent::Pushed);
+                Ok(merged_vault) => {
+                    let _ = tx.send(SyncEvent::Pushed { merged_vault });
                 }
                 Err(e) => {
                     let _ = tx.send(SyncEvent::Error(format!("{e:#}")));
@@ -376,7 +374,10 @@ impl RustmiusApp {
                     self.settings_modal.sync_busy = false;
                     self.settings_modal.sync_status = Some(s.sync_status_synced.to_string());
                 }
-                SyncEvent::Pushed => {
+                SyncEvent::Pushed { merged_vault } => {
+                    self.vault = merge_vaults(&self.vault, &merged_vault);
+                    self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
+                    let _ = save_plain_vault(&self.vault_path, &self.vault);
                     if let (Some(cfg), Some(pw)) = (&mut self.sync_cfg, &self.master_password) {
                         cfg.last_sync = Some(Utc::now());
                         let _ = save_sync_config(&self.sync_path, cfg, pw);
