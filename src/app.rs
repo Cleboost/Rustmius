@@ -105,6 +105,7 @@ pub struct RustmiusApp {
     sync_tx: mpsc::UnboundedSender<SyncEvent>,
     sync_rx: mpsc::UnboundedReceiver<SyncEvent>,
     pending_host_key: Option<PendingHostKey>,
+    os_known_hosts_cache: Option<Vec<KnownHostEntry>>,
 }
 
 struct PendingHostKey {
@@ -176,6 +177,7 @@ impl RustmiusApp {
             sync_tx,
             sync_rx,
             pending_host_key: None,
+            os_known_hosts_cache: None,
         };
         if initial_pull {
             app.spawn_pull(cc.egui_ctx.clone());
@@ -990,6 +992,7 @@ impl RustmiusApp {
                     !(e.host.eq_ignore_ascii_case(&entry.host) && e.port == entry.port)
                 });
                 self.vault.known_hosts.push(entry);
+                self.os_known_hosts_cache = None;
                 self.persist_vault(Some(ctx));
             }
             if let Ok(mut guard) = pending.reply.lock()
@@ -1004,7 +1007,10 @@ impl RustmiusApp {
 
     fn render_known_hosts_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let s = tr(self.app_settings.language);
-        let os_entries = load_os_known_hosts();
+        let os_entries = self
+            .os_known_hosts_cache
+            .get_or_insert_with(load_os_known_hosts)
+            .clone();
         let mut combined: Vec<(KnownHostEntry, bool)> = self
             .vault
             .known_hosts
@@ -1216,6 +1222,7 @@ impl RustmiusApp {
                 .known_hosts
                 .retain(|e| !(e.host.eq_ignore_ascii_case(&h) && e.port == p));
             let _ = remove_os_known_host(&h, p);
+            self.os_known_hosts_cache = None;
             self.persist_vault(Some(ctx));
         }
     }
