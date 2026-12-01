@@ -461,6 +461,9 @@ impl RustmiusApp {
                         tab.connected = true;
                         tab.terminal.feed_bytes(&bytes);
                     }
+                    SshEvent::ExitStatus(code) => {
+                        tab.logs.push(format!("Process exited with status {code}."));
+                    }
                     SshEvent::Error(err) => {
                         tab.connected = true;
                         tab.logs.push(format!("Error: {err}"));

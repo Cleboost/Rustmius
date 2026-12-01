@@ -39,6 +39,7 @@ pub enum SshEvent {
     Connected,
     OsDetected(OsKind),
     Output(Vec<u8>),
+    ExitStatus(u32),
     Error(String),
     Closed,
     HostKeyVerification(
@@ -269,6 +270,34 @@ async fn authenticate(session: &mut Handle<ClientHandler>, host: &Host) -> Resul
 
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
+/// Processes a single SSH channel message. Returns `false` when the channel
+/// has closed and the session loop should exit.
+fn handle_channel_msg(
+    msg: Option<ChannelMsg>,
+    evt_tx: &mpsc::UnboundedSender<SshEvent>,
+    ctx: &egui::Context,
+) -> bool {
+    match msg {
+        Some(ChannelMsg::Data { data }) => {
+            let _ = evt_tx.send(SshEvent::Output(data.to_vec()));
+            ctx.request_repaint();
+            true
+        }
+        Some(ChannelMsg::ExtendedData { data, .. }) => {
+            let _ = evt_tx.send(SshEvent::Output(data.to_vec()));
+            ctx.request_repaint();
+            true
+        }
+        Some(ChannelMsg::ExitStatus { exit_status }) => {
+            let _ = evt_tx.send(SshEvent::ExitStatus(exit_status));
+            ctx.request_repaint();
+            true
+        }
+        Some(ChannelMsg::Close) | None => false,
+        Some(_) => true,
+    }
+}
+
 async fn run_ssh(
     host: Host,
     cols: u32,
@@ -319,19 +348,8 @@ async fn run_ssh(
     loop {
         tokio::select! {
             msg = channel.wait() => {
-                match msg {
-                    Some(ChannelMsg::Data { data }) => {
-                        let _ = evt_tx.send(SshEvent::Output(data.to_vec()));
-                        ctx.request_repaint();
-                    }
-                    Some(ChannelMsg::ExtendedData { data, .. }) => {
-                        let _ = evt_tx.send(SshEvent::Output(data.to_vec()));
-                        ctx.request_repaint();
-                    }
-                    Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) | None => {
-                        break;
-                    }
-                    _ => {}
+                if !handle_channel_msg(msg, &evt_tx, &ctx) {
+                    break;
                 }
             }
             cmd = cmd_rx.recv() => {
@@ -447,5 +465,30 @@ mod tests {
 
         assert_eq!(parse_os_release("Darwin\n"), OsKind::MacOs);
         assert_eq!(parse_os_release("Linux\n"), OsKind::Linux);
+    }
+
+    #[test]
+    fn channel_loop_continues_past_eof_to_capture_stderr_and_exit_status() {
+        let (evt_tx, mut evt_rx) = mpsc::unbounded_channel();
+        let ctx = egui::Context::default();
+
+        assert!(handle_channel_msg(Some(ChannelMsg::Eof), &evt_tx, &ctx));
+        assert!(handle_channel_msg(
+            Some(ChannelMsg::ExtendedData {
+                data: b"err".as_slice().into(),
+                ext: 1,
+            }),
+            &evt_tx,
+            &ctx,
+        ));
+        assert!(handle_channel_msg(
+            Some(ChannelMsg::ExitStatus { exit_status: 42 }),
+            &evt_tx,
+            &ctx,
+        ));
+        assert!(!handle_channel_msg(Some(ChannelMsg::Close), &evt_tx, &ctx));
+
+        assert!(matches!(evt_rx.try_recv(), Ok(SshEvent::Output(b)) if b == b"err"));
+        assert!(matches!(evt_rx.try_recv(), Ok(SshEvent::ExitStatus(42))));
     }
 }
