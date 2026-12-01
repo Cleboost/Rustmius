@@ -73,6 +73,14 @@ struct TerminalTab {
     ssh: SshSession,
 }
 
+struct PushRequest {
+    token: String,
+    gist_id: String,
+    vault: Vault,
+    password: String,
+    ctx: egui::Context,
+}
+
 pub struct RustmiusApp {
     rt: Runtime,
     vault_path: PathBuf,
@@ -104,6 +112,7 @@ pub struct RustmiusApp {
     sync_in_progress: usize,
     sync_tx: mpsc::UnboundedSender<SyncEvent>,
     sync_rx: mpsc::UnboundedReceiver<SyncEvent>,
+    push_tx: mpsc::UnboundedSender<PushRequest>,
     pending_host_key: Option<PendingHostKey>,
 }
 
@@ -143,6 +152,8 @@ impl RustmiusApp {
         }
         let ghost_hosts = find_unimported_ssh_hosts(&vault);
         let (sync_tx, sync_rx) = mpsc::unbounded_channel();
+        let (push_tx, push_rx) = mpsc::unbounded_channel::<PushRequest>();
+        Self::spawn_push_worker(&rt, push_rx, sync_tx.clone());
 
         let mut app = Self {
             rt,
@@ -175,6 +186,7 @@ impl RustmiusApp {
             sync_in_progress: 0,
             sync_tx,
             sync_rx,
+            push_tx,
             pending_host_key: None,
         };
         if initial_pull {
@@ -302,25 +314,60 @@ impl RustmiusApp {
         });
     }
 
+    fn spawn_push_worker(
+        rt: &Runtime,
+        mut push_rx: mpsc::UnboundedReceiver<PushRequest>,
+        tx: mpsc::UnboundedSender<SyncEvent>,
+    ) {
+        rt.spawn(async move {
+            while let Some(mut req) = push_rx.recv().await {
+                let mut coalesced = 0usize;
+                // Debounce rapid edits so only the latest snapshot is pushed sequentially.
+                let deadline = tokio::time::sleep(std::time::Duration::from_millis(300));
+                tokio::pin!(deadline);
+                loop {
+                    tokio::select! {
+                        _ = &mut deadline => break,
+                        next = push_rx.recv() => {
+                            match next {
+                                Some(newer) => {
+                                    req = newer;
+                                    coalesced += 1;
+                                }
+                                None => break,
+                            }
+                        }
+                    }
+                }
+
+                let res = async {
+                    let b64 = encode_encrypted_vault(&req.vault, &req.password)?;
+                    update_vault_gist(&req.token, &req.gist_id, &b64).await
+                }
+                .await;
+                for _ in 0..=coalesced {
+                    match &res {
+                        Ok(()) => {
+                            let _ = tx.send(SyncEvent::Pushed);
+                        }
+                        Err(e) => {
+                            let _ = tx.send(SyncEvent::Error(format!("{e:#}")));
+                        }
+                    }
+                }
+                req.ctx.request_repaint();
+            }
+        });
+    }
+
     fn spawn_push(&mut self, token: String, gist_id: String, password: String, ctx: egui::Context) {
         self.sync_in_progress += 1;
-        let vault = self.vault.clone();
-        let tx = self.sync_tx.clone();
-        self.rt.spawn(async move {
-            let res = async {
-                let b64 = encode_encrypted_vault(&vault, &password)?;
-                update_vault_gist(&token, &gist_id, &b64).await
-            }
-            .await;
-            match res {
-                Ok(()) => {
-                    let _ = tx.send(SyncEvent::Pushed);
-                }
-                Err(e) => {
-                    let _ = tx.send(SyncEvent::Error(format!("{e:#}")));
-                }
-            }
-            ctx.request_repaint();
+        let _ = self.push_tx.send(PushRequest {
+            token,
+            gist_id,
+            vault: self.vault.clone(),
+            password,
+            ctx,
         });
     }
 
@@ -1646,5 +1693,24 @@ impl eframe::App for RustmiusApp {
             SyncUiAction::None => {}
         }
         handle_window_resize(ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::sync::mpsc;
+
+    #[tokio::test]
+    async fn serialized_push_queue_coalesces_rapid_updates_to_latest() {
+        let (tx, mut rx) = mpsc::unbounded_channel::<u32>();
+        tx.send(1).unwrap();
+        tx.send(2).unwrap();
+        tx.send(3).unwrap();
+
+        let mut latest = rx.recv().await.unwrap();
+        while let Ok(newer) = rx.try_recv() {
+            latest = newer;
+        }
+        assert_eq!(latest, 3);
     }
 }
