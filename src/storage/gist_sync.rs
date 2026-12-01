@@ -18,6 +18,7 @@ use uuid::Uuid;
 pub const GIST_FILENAME: &str = "rustmius-vault.enc";
 const GIST_DESCRIPTION: &str = "Rustmius Encrypted Vault";
 const GITHUB_API: &str = "https://api.github.com/gists";
+const USER_AGENT: &str = concat!("Rustmius/", env!("CARGO_PKG_VERSION"));
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SyncConfig {
@@ -129,7 +130,7 @@ fn github_client(token: &str) -> Result<reqwest::Client> {
     let mut headers = reqwest::header::HeaderMap::new();
     headers.insert(
         reqwest::header::USER_AGENT,
-        reqwest::header::HeaderValue::from_static("Rustmius/3.0"),
+        reqwest::header::HeaderValue::from_static(USER_AGENT),
     );
     headers.insert(
         reqwest::header::ACCEPT,
@@ -302,5 +303,13 @@ mod tests {
         let dec = decode_encrypted_vault(&enc, "master-pass").unwrap();
         assert_eq!(dec.hosts.len(), 1);
         assert_eq!(dec.hosts[0].label, "prod");
+    }
+
+    #[test]
+    fn user_agent_uses_package_version() {
+        assert_eq!(
+            USER_AGENT,
+            format!("Rustmius/{}", env!("CARGO_PKG_VERSION"))
+        );
     }
 }
