@@ -26,7 +26,7 @@ use crate::ui::settings_modal::{
     SettingsModalState, SyncOnboardingStep, SyncUiAction, render_settings_modal,
 };
 use crate::ui::sidebar::{NavSection, render_sidebar};
-use crate::ui::terminal_view::render_terminal;
+use crate::ui::terminal_view::{estimate_terminal_grid, render_terminal};
 use crate::ui::theme;
 use crate::ui::titlebar::{
     ActiveTab, GistSyncState, SessionTabView, TitlebarAction, render_titlebar,
@@ -395,11 +395,14 @@ impl RustmiusApp {
 
     fn connect_host(&mut self, host: Host, ctx: &egui::Context) {
         let id = Uuid::new_v4();
+        let content_size = ctx.content_rect().size();
+        let avail = egui::vec2(content_size.x, (content_size.y - 40.0).max(100.0));
+        let (cols, rows) = estimate_terminal_grid(ctx, self.app_settings.text_size, avail);
         let ssh = spawn_ssh_session(
             self.rt.handle(),
             host.clone(),
-            80,
-            24,
+            cols as u32,
+            rows as u32,
             self.vault.known_hosts.clone(),
             ctx.clone(),
         );
@@ -418,7 +421,7 @@ impl RustmiusApp {
             connected: false,
             show_logs: false,
             logs: vec![initial_log],
-            terminal: TerminalState::new(80, 24),
+            terminal: TerminalState::new(cols, rows),
             ssh,
         });
         self.active = ActiveTab::Session(id);
