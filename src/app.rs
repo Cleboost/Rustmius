@@ -550,21 +550,70 @@ fn parse_quick_connect(input: &str) -> Option<Host> {
     let parts: Vec<&str> = input.split_whitespace().collect();
     let mut target = None;
     let mut port: u16 = 22;
+    let mut identity: Option<String> = None;
+    let mut login_user: Option<String> = None;
     let mut i = 0;
+
     while i < parts.len() {
-        if parts[i] == "ssh" {
+        let tok = parts[i];
+        if tok == "ssh" {
             i += 1;
             continue;
         }
-        if parts[i] == "-p" && i + 1 < parts.len() {
-            if let Ok(p) = parts[i + 1].parse::<u16>() {
+        let take_arg = |flag: &str, idx: &mut usize| -> Option<String> {
+            if tok == flag && *idx + 1 < parts.len() {
+                let val = parts[*idx + 1].to_string();
+                *idx += 2;
+                Some(val)
+            } else if let Some(rest) = tok.strip_prefix(flag)
+                && !rest.is_empty()
+            {
+                *idx += 1;
+                Some(rest.to_string())
+            } else {
+                None
+            }
+        };
+
+        if let Some(val) = take_arg("-p", &mut i) {
+            if let Ok(p) = val.parse::<u16>()
+                && p >= 1
+            {
                 port = p;
             }
-            i += 2;
             continue;
         }
-        if !parts[i].starts_with('-') && target.is_none() {
-            target = Some(parts[i]);
+        if let Some(val) = take_arg("-i", &mut i) {
+            identity = Some(val);
+            continue;
+        }
+        if let Some(val) = take_arg("-l", &mut i) {
+            login_user = Some(val);
+            continue;
+        }
+        if matches!(
+            tok,
+            "-J" | "-o"
+                | "-F"
+                | "-W"
+                | "-L"
+                | "-R"
+                | "-D"
+                | "-b"
+                | "-c"
+                | "-E"
+                | "-I"
+                | "-m"
+                | "-O"
+                | "-Q"
+                | "-S"
+                | "-w"
+        ) {
+            i += if i + 1 < parts.len() { 2 } else { 1 };
+            continue;
+        }
+        if !tok.starts_with('-') && target.is_none() {
+            target = Some(tok);
         }
         i += 1;
     }
@@ -573,12 +622,15 @@ fn parse_quick_connect(input: &str) -> Option<Host> {
     let (user, hostname) = match target.split_once('@') {
         Some((u, h)) => (u.to_string(), h.to_string()),
         None => (
-            std::env::var("USER").unwrap_or_else(|_| "root".to_string()),
+            login_user.unwrap_or_else(|| std::env::var("USER").unwrap_or_else(|_| "root".into())),
             target.to_string(),
         ),
     };
     let mut host = Host::new(hostname.clone(), hostname, user);
     host.port = port;
+    if let Some(path) = identity {
+        host.auth = crate::storage::AuthMethod::PrivateKey { path };
+    }
     Some(host)
 }
 
@@ -1646,5 +1698,29 @@ impl eframe::App for RustmiusApp {
             SyncUiAction::None => {}
         }
         handle_window_resize(ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_quick_connect;
+    use crate::storage::AuthMethod;
+
+    #[test]
+    fn parse_quick_connect_handles_i_l_p_and_j_flags() {
+        let host = parse_quick_connect(
+            "ssh -i ~/.ssh/custom_key -l deploy -J bastion.example.com -p 2222 10.0.0.5",
+        )
+        .expect("should parse target host");
+
+        assert_eq!(host.hostname, "10.0.0.5");
+        assert_eq!(host.username, "deploy");
+        assert_eq!(host.port, 2222);
+        assert_eq!(
+            host.auth,
+            AuthMethod::PrivateKey {
+                path: "~/.ssh/custom_key".to_string()
+            }
+        );
     }
 }
