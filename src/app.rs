@@ -15,6 +15,7 @@ use crate::storage::ssh_config::{find_unimported_ssh_hosts, import_ssh_config_in
 use crate::storage::store::{
     AppSettings, default_settings_path, default_sync_config_path, default_vault_path,
     load_app_settings, load_plain_vault, save_app_settings, save_plain_vault,
+    validate_master_password,
 };
 use crate::storage::{Host, HostSource, OsKind, Vault};
 use crate::ui::background::paint_backdrop;
@@ -1611,7 +1612,11 @@ impl eframe::App for RustmiusApp {
         self.render_host_key_modal(ctx);
         match sync_action {
             SyncUiAction::CreateNew { token, password } => {
-                self.spawn_create_sync(token, password, ctx.clone());
+                if let Err(err) = validate_master_password(&password) {
+                    self.settings_modal.sync_error = Some(err.to_string());
+                } else {
+                    self.spawn_create_sync(token, password, ctx.clone());
+                }
             }
             SyncUiAction::ConnectExisting { token, password } => {
                 self.spawn_connect_existing(token, password, ctx.clone());
