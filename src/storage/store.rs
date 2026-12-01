@@ -67,15 +67,28 @@ pub fn write_secure(path: &Path, bytes: &[u8]) -> Result<()> {
     let tmp_path = path.with_file_name(format!(".{file_name}.tmp.{}", std::process::id()));
 
     let write_result = (|| -> Result<()> {
-        let mut file = fs::File::create(&tmp_path)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts.open(&tmp_path)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600));
+            let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
         }
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
         fs::rename(&tmp_path, path)?;
+        if let Some(parent) = path.parent()
+            && let Ok(dir) = fs::File::open(parent)
+        {
+            let _ = dir.sync_all();
+        }
         Ok(())
     })();
 
@@ -370,6 +383,23 @@ mod tests {
         let recovered = load_plain_vault(&vault_path).unwrap();
         assert_eq!(recovered.hosts.len(), 1);
         assert_eq!(recovered.hosts[0].label, "alpha");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_secure_sets_0600_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("rustmius_test_perm_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("secret.bin");
+
+        write_secure(&target, b"top-secret").unwrap();
+        let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
 
         let _ = fs::remove_dir_all(&dir);
     }
