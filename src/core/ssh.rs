@@ -47,9 +47,12 @@ pub enum SshEvent {
     ),
 }
 
+const SSH_EVENT_CHANNEL_CAPACITY: usize = 256;
+const REPAINT_COALESCE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(8);
+
 pub struct SshSession {
     pub cmd_tx: mpsc::UnboundedSender<SshCommand>,
-    pub evt_rx: mpsc::UnboundedReceiver<SshEvent>,
+    pub evt_rx: mpsc::Receiver<SshEvent>,
     abort_handle: tokio::task::AbortHandle,
 }
 
@@ -63,7 +66,7 @@ struct ClientHandler {
     host: String,
     port: u16,
     vault_known_hosts: Vec<KnownHostEntry>,
-    evt_tx: mpsc::UnboundedSender<SshEvent>,
+    evt_tx: mpsc::Sender<SshEvent>,
     ctx: egui::Context,
 }
 
@@ -99,6 +102,7 @@ impl client::Handler for ClientHandler {
         if self
             .evt_tx
             .send(SshEvent::HostKeyVerification(prompt, reply))
+            .await
             .is_err()
         {
             return Ok(false);
@@ -129,7 +133,7 @@ pub fn spawn_ssh_session(
     ctx: egui::Context,
 ) -> SshSession {
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
-    let (evt_tx, evt_rx) = mpsc::unbounded_channel();
+    let (evt_tx, evt_rx) = mpsc::channel(SSH_EVENT_CHANNEL_CAPACITY);
 
     let join_handle = rt.spawn(async move {
         if let Err(err) = run_ssh(
@@ -143,10 +147,10 @@ pub fn spawn_ssh_session(
         )
         .await
         {
-            let _ = evt_tx.send(SshEvent::Error(format!("{err:#}")));
+            let _ = evt_tx.send(SshEvent::Error(format!("{err:#}"))).await;
             ctx.request_repaint();
         }
-        let _ = evt_tx.send(SshEvent::Closed);
+        let _ = evt_tx.send(SshEvent::Closed).await;
         ctx.request_repaint();
     });
 
@@ -275,7 +279,7 @@ async fn run_ssh(
     rows: u32,
     vault_known_hosts: Vec<KnownHostEntry>,
     mut cmd_rx: mpsc::UnboundedReceiver<SshCommand>,
-    evt_tx: mpsc::UnboundedSender<SshEvent>,
+    evt_tx: mpsc::Sender<SshEvent>,
     ctx: egui::Context,
 ) -> Result<()> {
     let config = Arc::new(client::Config::default());
@@ -303,7 +307,7 @@ async fn run_ssh(
     }
 
     if let Some(os) = detect_remote_os(&mut session).await {
-        let _ = evt_tx.send(SshEvent::OsDetected(os));
+        let _ = evt_tx.send(SshEvent::OsDetected(os)).await;
         ctx.request_repaint();
     }
 
@@ -313,20 +317,29 @@ async fn run_ssh(
         .await?;
     channel.request_shell(false).await?;
 
-    let _ = evt_tx.send(SshEvent::Connected);
+    let _ = evt_tx.send(SshEvent::Connected).await;
     ctx.request_repaint();
+    let mut last_repaint = std::time::Instant::now() - REPAINT_COALESCE_INTERVAL;
 
     loop {
         tokio::select! {
             msg = channel.wait() => {
                 match msg {
                     Some(ChannelMsg::Data { data }) => {
-                        let _ = evt_tx.send(SshEvent::Output(data.to_vec()));
-                        ctx.request_repaint();
+                        let was_empty = evt_tx.capacity() == SSH_EVENT_CHANNEL_CAPACITY;
+                        let _ = evt_tx.send(SshEvent::Output(data.to_vec())).await;
+                        if was_empty || last_repaint.elapsed() >= REPAINT_COALESCE_INTERVAL {
+                            ctx.request_repaint();
+                            last_repaint = std::time::Instant::now();
+                        }
                     }
                     Some(ChannelMsg::ExtendedData { data, .. }) => {
-                        let _ = evt_tx.send(SshEvent::Output(data.to_vec()));
-                        ctx.request_repaint();
+                        let was_empty = evt_tx.capacity() == SSH_EVENT_CHANNEL_CAPACITY;
+                        let _ = evt_tx.send(SshEvent::Output(data.to_vec())).await;
+                        if was_empty || last_repaint.elapsed() >= REPAINT_COALESCE_INTERVAL {
+                            ctx.request_repaint();
+                            last_repaint = std::time::Instant::now();
+                        }
                     }
                     Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) | None => {
                         break;
@@ -447,5 +460,18 @@ mod tests {
 
         assert_eq!(parse_os_release("Darwin\n"), OsKind::MacOs);
         assert_eq!(parse_os_release("Linux\n"), OsKind::Linux);
+    }
+
+    #[test]
+    fn bounded_event_channel_applies_backpressure_at_capacity() {
+        let (tx, _rx) = mpsc::channel::<SshEvent>(SSH_EVENT_CHANNEL_CAPACITY);
+        for _ in 0..SSH_EVENT_CHANNEL_CAPACITY {
+            tx.try_send(SshEvent::Output(vec![b'x']))
+                .expect("within capacity");
+        }
+        assert!(matches!(
+            tx.try_send(SshEvent::Output(vec![b'x'])),
+            Err(mpsc::error::TrySendError::Full(_))
+        ));
     }
 }
