@@ -111,6 +111,8 @@ pub struct Vault {
     #[serde(default)]
     pub deleted_hosts: HashMap<Uuid, DateTime<Utc>>,
     #[serde(default)]
+    pub deleted_groups: HashMap<Uuid, DateTime<Utc>>,
+    #[serde(default)]
     pub known_hosts: Vec<known_hosts::KnownHostEntry>,
 }
 
@@ -121,6 +123,7 @@ impl Vault {
             hosts: Vec::new(),
             groups: Vec::new(),
             deleted_hosts: HashMap::new(),
+            deleted_groups: HashMap::new(),
             known_hosts: Vec::new(),
         }
     }
