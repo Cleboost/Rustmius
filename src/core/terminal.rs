@@ -108,6 +108,10 @@ impl TerminalState {
         self.term.mode().contains(TermMode::BRACKETED_PASTE)
     }
 
+    pub fn is_app_cursor(&self) -> bool {
+        self.term.mode().contains(TermMode::APP_CURSOR)
+    }
+
     /// Detects a link (OSC 8 hyperlink or plain-text URL, including wrapped lines)
     /// at the given visible screen cell `(col, row)`.
     pub fn link_at(&self, col: usize, row: usize) -> Option<DetectedLink> {
