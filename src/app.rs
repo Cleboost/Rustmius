@@ -773,7 +773,7 @@ impl RustmiusApp {
         let is_changed = matches!(pending.prompt.status, HostKeyCheckResult::Changed { .. });
 
         let screen = ctx.content_rect();
-        egui::Area::new(egui::Id::new("host_key_backdrop"))
+        egui::Area::new(egui::Id::unique("host_key_backdrop"))
             .order(egui::Order::Middle)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
@@ -786,7 +786,7 @@ impl RustmiusApp {
         let modal_h = if is_changed { 386.0 } else { 276.0 };
         let modal_rect = egui::Rect::from_center_size(screen.center(), vec2(modal_w, modal_h));
 
-        egui::Area::new(egui::Id::new("host_key_modal"))
+        egui::Area::new(egui::Id::unique("host_key_modal"))
             .order(egui::Order::Foreground)
             .fixed_pos(modal_rect.min)
             .show(ctx, |ui| {
@@ -851,7 +851,7 @@ impl RustmiusApp {
                 let close_resp = ui
                     .interact(
                         close_r,
-                        ui.id().with("kh_modal_close"),
+                        ui.scope_id().with("kh_modal_close"),
                         egui::Sense::click(),
                     )
                     .on_hover_cursor(CursorIcon::PointingHand);
@@ -1147,7 +1147,7 @@ impl RustmiusApp {
             return;
         };
         let screen = ctx.content_rect();
-        egui::Area::new(egui::Id::new("credential_prompt_backdrop"))
+        egui::Area::new(egui::Id::unique("credential_prompt_backdrop"))
             .order(egui::Order::Middle)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
@@ -1603,7 +1603,11 @@ impl eframe::App for RustmiusApp {
                             vec2(26.0, 26.0),
                         );
                         let eye_resp = ui
-                            .interact(eye_r, ui.id().with("unlock_pw_eye"), egui::Sense::click())
+                            .interact(
+                                eye_r,
+                                ui.scope_id().with("unlock_pw_eye"),
+                                egui::Sense::click(),
+                            )
                             .on_hover_cursor(CursorIcon::PointingHand);
                         if eye_resp.hovered() {
                             ui.painter().rect_filled(
@@ -1704,7 +1708,7 @@ impl eframe::App for RustmiusApp {
 
         // ---- Host editor right panel (smooth slide-in/out)
         let anim_t =
-            ctx.animate_bool_with_time(egui::Id::new("host_panel_anim"), self.panel_open, 0.18);
+            ctx.animate_bool_with_time(egui::Id::unique("host_panel_anim"), self.panel_open, 0.18);
         if anim_t > 0.0 && self.active == ActiveTab::Vaults {
             if let Some(m) = &mut self.modal {
                 let mut panel_action = HostModalAction::None;
