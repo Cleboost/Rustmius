@@ -592,6 +592,9 @@ impl RustmiusApp {
                             }
                         }
                     }
+                    SshEvent::ExitStatus(code) => {
+                        tab.logs.push(format!("Process exited with status {code}."));
+                    }
                     SshEvent::Error(err) => {
                         tab.state.on_disconnected();
                         tab.logs.push(format!("Error: {err}"));
