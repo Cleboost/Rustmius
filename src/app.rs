@@ -193,8 +193,10 @@ impl RustmiusApp {
             tracing::error!("Failed to load vault.json: {e:#}");
             Vault::new()
         });
-        if !vault_path.exists() {
-            let _ = save_plain_vault(&vault_path, &vault);
+        if !vault_path.exists()
+            && let Err(e) = save_plain_vault(&vault_path, &vault)
+        {
+            tracing::error!("Failed to initialize vault.json: {e:#}");
         }
         let ghost_hosts = find_unimported_ssh_hosts(&vault);
         let (sync_tx, sync_rx) = mpsc::unbounded_channel();
@@ -243,9 +245,15 @@ impl RustmiusApp {
         Ok(app)
     }
 
+    fn report_write_error(&mut self, action: &str, err: anyhow::Error) {
+        let msg = format!("{action}: {err:#}");
+        tracing::error!("{msg}");
+        self.settings_modal.sync_error = Some(msg);
+    }
+
     fn persist_vault(&mut self, ctx: Option<&egui::Context>) {
         if let Err(e) = save_plain_vault(&self.vault_path, &self.vault) {
-            tracing::error!("Failed to save vault: {e:#}");
+            self.report_write_error("Failed to save vault", e);
         }
         if let (Some(cfg), Some(pw), Some(ctx)) = (&self.sync_cfg, &self.master_password, ctx)
             && cfg.auto_sync
@@ -476,7 +484,9 @@ impl RustmiusApp {
                 } => {
                     self.vault = merge_vaults(&self.vault, &remote_vault);
                     self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
-                    let _ = save_plain_vault(&self.vault_path, &self.vault);
+                    if let Err(e) = save_plain_vault(&self.vault_path, &self.vault) {
+                        self.report_write_error("Failed to save vault", e);
+                    }
                     self.spawn_save_sync_config(cfg.clone(), password.clone(), ctx.clone());
                     let token = cfg.github_token.clone();
                     let gist_id = cfg.gist_id.clone();
@@ -496,8 +506,9 @@ impl RustmiusApp {
                     let remote_needs_update = !vaults_equivalent(&merged, &remote_vault);
                     self.vault = merged;
                     self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
-                    if local_changed {
-                        let _ = save_plain_vault(&self.vault_path, &self.vault);
+                    if local_changed && let Err(e) = save_plain_vault(&self.vault_path, &self.vault)
+                    {
+                        self.report_write_error("Failed to save vault", e);
                     }
                     if let (Some(cfg), Some(pw)) = (&mut self.sync_cfg, &self.master_password) {
                         cfg.last_sync = Some(Utc::now());
@@ -1936,8 +1947,10 @@ impl eframe::App for RustmiusApp {
             &mut self.app_settings,
             self.sync_cfg.as_ref(),
         );
-        if settings_changed {
-            let _ = save_app_settings(&self.settings_path, &self.app_settings);
+        if settings_changed
+            && let Err(e) = save_app_settings(&self.settings_path, &self.app_settings)
+        {
+            self.report_write_error("Failed to save settings", e);
         }
         self.render_host_key_modal(ctx);
         self.render_credential_modal(ctx);
@@ -1969,14 +1982,18 @@ impl eframe::App for RustmiusApp {
                 } else {
                     None
                 };
-                let _ = save_app_settings(&self.settings_path, &self.app_settings);
+                if let Err(e) = save_app_settings(&self.settings_path, &self.app_settings) {
+                    self.report_write_error("Failed to save settings", e);
+                }
             }
             SyncUiAction::Disconnect => {
                 let _ = std::fs::remove_file(&self.sync_path);
                 self.sync_cfg = None;
                 self.master_password = None;
                 self.app_settings.auto_unlock_password = None;
-                let _ = save_app_settings(&self.settings_path, &self.app_settings);
+                if let Err(e) = save_app_settings(&self.settings_path, &self.app_settings) {
+                    self.report_write_error("Failed to save settings", e);
+                }
                 self.settings_modal.sync_step = SyncOnboardingStep::ChooseMode;
                 self.settings_modal.sync_status = None;
                 self.settings_modal.sync_error = None;
@@ -1991,9 +2008,10 @@ impl eframe::App for RustmiusApp {
 mod tests {
     use super::{PendingHostKey, TabConnectionState, parse_quick_connect, resolve_startup_paths};
     use crate::core::ssh::{HostKeyDecision, HostKeyPrompt};
-    use crate::storage::AuthMethod;
     use crate::storage::gist_sync::{SyncConfig, load_sync_config, save_sync_config};
     use crate::storage::known_hosts::HostKeyCheckResult;
+    use crate::storage::store::save_plain_vault;
+    use crate::storage::{AuthMethod, Vault};
     use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
     use tokio::sync::mpsc;
@@ -2048,6 +2066,16 @@ mod tests {
             rx2.try_recv(),
             Err(tokio::sync::oneshot::error::TryRecvError::Empty)
         ));
+    }
+
+    #[test]
+    fn save_plain_vault_returns_err_when_target_is_a_directory() {
+        let dir = std::env::temp_dir().join(format!("rustmius_test_werr_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Passing a directory as target path causes rename/write to fail cleanly.
+        assert!(save_plain_vault(&dir, &Vault::new()).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
