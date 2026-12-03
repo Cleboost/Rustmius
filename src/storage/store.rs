@@ -132,6 +132,34 @@ fn backup_path(path: &Path) -> PathBuf {
     path.with_file_name(format!("{file_name}.bak"))
 }
 
+const MAX_CORRUPTED_FILES: usize = 3;
+
+fn prune_old_corrupted_files(path: &Path, keep: usize) {
+    let Some(parent) = path.parent() else {
+        return;
+    };
+    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("vault");
+    let prefix = format!("{file_name}.corrupted.");
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    let mut corrupted: Vec<(String, PathBuf)> = entries
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let name = e.file_name().to_str()?.to_string();
+            name.starts_with(&prefix).then(|| (name, e.path()))
+        })
+        .collect();
+    if corrupted.len() <= keep {
+        return;
+    }
+    corrupted.sort_by(|a, b| a.0.cmp(&b.0));
+    let to_remove = corrupted.len() - keep;
+    for (_, old_path) in corrupted.into_iter().take(to_remove) {
+        let _ = fs::remove_file(old_path);
+    }
+}
+
 fn quarantine_corrupted_file(path: &Path) {
     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("vault");
     let ts = std::time::SystemTime::now()
@@ -140,6 +168,7 @@ fn quarantine_corrupted_file(path: &Path) {
         .unwrap_or(0);
     let corrupted = path.with_file_name(format!("{file_name}.corrupted.{ts}"));
     let _ = fs::rename(path, corrupted);
+    prune_old_corrupted_files(path, MAX_CORRUPTED_FILES);
 }
 
 /// Best-effort recovery of complete JSON objects from a truncated array under `"<key>": [ ... ]`.
@@ -451,6 +480,30 @@ mod tests {
         write_secure(&target, b"top-secret").unwrap();
         let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prunes_old_corrupted_vault_files_keeping_latest() {
+        let dir = std::env::temp_dir().join(format!("rustmius_test_prune_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let vault_path = dir.join("vault.json");
+
+        for ts in 100..=104 {
+            fs::write(dir.join(format!("vault.json.corrupted.{ts}")), b"bad").unwrap();
+        }
+        fs::write(&vault_path, b"bad-now").unwrap();
+        quarantine_corrupted_file(&vault_path);
+
+        let remaining: Vec<String> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter_map(|e| e.file_name().to_str().map(|s| s.to_string()))
+            .filter(|n| n.starts_with("vault.json.corrupted."))
+            .collect();
+        assert_eq!(remaining.len(), MAX_CORRUPTED_FILES);
 
         let _ = fs::remove_dir_all(&dir);
     }
