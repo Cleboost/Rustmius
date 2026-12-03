@@ -1480,11 +1480,6 @@ mod tests {
             b"\x1b\x7f"
         );
     }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
 
     #[test]
     fn compute_grid_size_scales_with_viewport() {
