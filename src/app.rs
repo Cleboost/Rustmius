@@ -58,6 +58,31 @@ enum SyncEvent {
     Error(String),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TabConnectionState {
+    Connecting,
+    Connected,
+    Disconnected,
+}
+
+impl TabConnectionState {
+    fn is_connected(self) -> bool {
+        self == Self::Connected
+    }
+
+    fn shows_terminal(self) -> bool {
+        matches!(self, Self::Connected | Self::Disconnected)
+    }
+
+    fn on_connected(&mut self) {
+        *self = Self::Connected;
+    }
+
+    fn on_disconnected(&mut self) {
+        *self = Self::Disconnected;
+    }
+}
+
 struct TerminalTab {
     id: Uuid,
     host_id: Uuid,
@@ -66,7 +91,7 @@ struct TerminalTab {
     title: String,
     hostname: String,
     port: u16,
-    connected: bool,
+    state: TabConnectionState,
     show_logs: bool,
     logs: Vec<String>,
     terminal: TerminalState,
@@ -415,7 +440,7 @@ impl RustmiusApp {
             title: host.label,
             hostname: host.hostname,
             port: host.port,
-            connected: false,
+            state: TabConnectionState::Connecting,
             show_logs: false,
             logs: vec![initial_log],
             terminal: TerminalState::new(80, 24),
@@ -427,7 +452,7 @@ impl RustmiusApp {
     fn close_session(&mut self, id: Uuid) {
         if let Some(pos) = self.tabs.iter().position(|t| t.id == id) {
             let removed = self.tabs.remove(pos);
-            if removed.connected {
+            if removed.state.is_connected() {
                 let _ = removed.ssh.cmd_tx.send(SshCommand::Close);
             } else {
                 removed.ssh.abort();
@@ -449,7 +474,7 @@ impl RustmiusApp {
             while let Ok(evt) = tab.ssh.evt_rx.try_recv() {
                 match evt {
                     SshEvent::Connected => {
-                        tab.connected = true;
+                        tab.state.on_connected();
                         tab.logs.push("SSH session established.".to_string());
                     }
                     SshEvent::OsDetected(os) => {
@@ -458,11 +483,11 @@ impl RustmiusApp {
                         os_updates.push((tab.host_id, os));
                     }
                     SshEvent::Output(bytes) => {
-                        tab.connected = true;
+                        tab.state.on_connected();
                         tab.terminal.feed_bytes(&bytes);
                     }
                     SshEvent::Error(err) => {
-                        tab.connected = true;
+                        tab.state.on_disconnected();
                         tab.logs.push(format!("Error: {err}"));
                         tab.terminal.feed_bytes(
                             format!("\r\n\x1b[31m[{}] {err}\x1b[0m\r\n", s.term_ssh_error)
@@ -470,7 +495,7 @@ impl RustmiusApp {
                         );
                     }
                     SshEvent::Closed => {
-                        tab.connected = true;
+                        tab.state.on_disconnected();
                         tab.logs.push("Session closed.".to_string());
                         tab.terminal.feed_bytes(
                             format!("\r\n\x1b[33m[{}]\x1b[0m\r\n", s.term_session_closed)
@@ -1525,7 +1550,7 @@ impl eframe::App for RustmiusApp {
             .show(ui, |ui| match self.active {
                 ActiveTab::Session(id) => {
                     if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
-                        if tab.connected {
+                        if tab.state.shows_terminal() {
                             ui.push_id(tab.id, |ui| {
                                 render_terminal(
                                     ui,
@@ -1646,5 +1671,25 @@ impl eframe::App for RustmiusApp {
             SyncUiAction::None => {}
         }
         handle_window_resize(ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TabConnectionState;
+
+    #[test]
+    fn tab_connection_state_distinguishes_connected_from_disconnected_terminal() {
+        let mut state = TabConnectionState::Connecting;
+        assert!(!state.is_connected());
+        assert!(!state.shows_terminal());
+
+        state.on_connected();
+        assert!(state.is_connected());
+        assert!(state.shows_terminal());
+
+        state.on_disconnected();
+        assert!(!state.is_connected());
+        assert!(state.shows_terminal());
     }
 }
