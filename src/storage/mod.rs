@@ -59,6 +59,8 @@ pub struct Host {
     pub group_id: Option<Uuid>,
     pub source: HostSource,
     #[serde(default)]
+    pub ssh_config_alias: Option<String>,
+    #[serde(default)]
     pub os: OsKind,
     pub updated_at: DateTime<Utc>,
 }
@@ -79,6 +81,7 @@ impl Host {
             password: None,
             group_id: None,
             source: HostSource::Manual,
+            ssh_config_alias: None,
             os: OsKind::Unknown,
             updated_at: Utc::now(),
         }
