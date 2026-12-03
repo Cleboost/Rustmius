@@ -34,6 +34,19 @@ pub struct HostKeyPrompt {
     pub status: HostKeyCheckResult,
 }
 
+#[derive(Debug, Clone)]
+pub enum CredentialKind {
+    Password,
+    KeyPassphrase { key_path: String },
+}
+
+#[derive(Debug, Clone)]
+pub struct CredentialPrompt {
+    pub host: String,
+    pub username: String,
+    pub kind: CredentialKind,
+}
+
 #[derive(Debug)]
 pub enum SshEvent {
     Connected,
@@ -44,6 +57,10 @@ pub enum SshEvent {
     HostKeyVerification(
         HostKeyPrompt,
         Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<HostKeyDecision>>>>,
+    ),
+    CredentialPrompt(
+        CredentialPrompt,
+        Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<Option<String>>>>>,
     ),
 }
 
@@ -195,19 +212,88 @@ where
     Ok(false)
 }
 
-async fn authenticate(session: &mut Handle<ClientHandler>, host: &Host) -> Result<bool> {
+fn needs_password_prompt(password: Option<&str>) -> bool {
+    password.is_none_or(|p| p.is_empty())
+}
+
+async fn request_credential(
+    evt_tx: &mpsc::UnboundedSender<SshEvent>,
+    ctx: &egui::Context,
+    prompt: CredentialPrompt,
+) -> Option<String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let reply = Arc::new(std::sync::Mutex::new(Some(tx)));
+    if evt_tx
+        .send(SshEvent::CredentialPrompt(prompt, reply))
+        .is_err()
+    {
+        return None;
+    }
+    ctx.request_repaint();
+    rx.await.ok().flatten()
+}
+
+async fn load_key_with_passphrase(
+    key_path: &std::path::Path,
+    host: &Host,
+    evt_tx: &mpsc::UnboundedSender<SshEvent>,
+    ctx: &egui::Context,
+) -> Result<russh::keys::PrivateKey> {
+    match load_secret_key(key_path, None) {
+        Ok(k) => Ok(k),
+        Err(first_err) => {
+            let msg = first_err.to_string().to_ascii_lowercase();
+            let looks_encrypted =
+                msg.contains("passphrase") || msg.contains("encrypted") || msg.contains("decrypt");
+            if !looks_encrypted {
+                return Err(first_err)
+                    .with_context(|| format!("Failed to load private key {}", key_path.display()));
+            }
+            let prompt = CredentialPrompt {
+                host: host.hostname.clone(),
+                username: host.username.clone(),
+                kind: CredentialKind::KeyPassphrase {
+                    key_path: key_path.display().to_string(),
+                },
+            };
+            let Some(passphrase) = request_credential(evt_tx, ctx, prompt).await else {
+                anyhow::bail!("Passphrase prompt cancelled for {}", key_path.display());
+            };
+            load_secret_key(key_path, Some(&passphrase))
+                .with_context(|| format!("Failed to decrypt private key {}", key_path.display()))
+        }
+    }
+}
+
+async fn authenticate(
+    session: &mut Handle<ClientHandler>,
+    host: &Host,
+    evt_tx: &mpsc::UnboundedSender<SshEvent>,
+    ctx: &egui::Context,
+) -> Result<bool> {
     match &host.auth {
         AuthMethod::Password => {
-            let password = host.password.as_deref().unwrap_or("");
+            let password = if needs_password_prompt(host.password.as_deref()) {
+                let prompt = CredentialPrompt {
+                    host: host.hostname.clone(),
+                    username: host.username.clone(),
+                    kind: CredentialKind::Password,
+                };
+                let Some(pw) = request_credential(evt_tx, ctx, prompt).await else {
+                    return Ok(false);
+                };
+                pw
+            } else {
+                host.password.clone().unwrap_or_default()
+            };
             let res = session
-                .authenticate_password(&host.username, password)
+                .authenticate_password(&host.username, &password)
                 .await?;
             Ok(res.success())
         }
         AuthMethod::PrivateKey { path } => {
             let key_path = expand_tilde(path);
-            let key_pair = load_secret_key(&key_path, None)
-                .with_context(|| format!("Failed to load private key {}", key_path.display()))?;
+            let key_pair = load_key_with_passphrase(&key_path, host, evt_tx, ctx).await?;
             let res = session
                 .authenticate_publickey(
                     &host.username,
@@ -243,7 +329,8 @@ async fn authenticate(session: &mut Handle<ClientHandler>, host: &Host) -> Resul
             for candidate in candidates {
                 let key_path = expand_tilde(candidate);
                 if key_path.exists()
-                    && let Ok(key_pair) = load_secret_key(&key_path, None)
+                    && let Ok(key_pair) =
+                        load_key_with_passphrase(&key_path, host, evt_tx, ctx).await
                 {
                     let hash_alg = session.best_supported_rsa_hash().await?.flatten();
                     if let Ok(res) = session
@@ -258,7 +345,9 @@ async fn authenticate(session: &mut Handle<ClientHandler>, host: &Host) -> Resul
                     }
                 }
             }
-            if let Some(pw) = &host.password {
+            if let Some(pw) = &host.password
+                && !pw.is_empty()
+            {
                 let res = session.authenticate_password(&host.username, pw).await?;
                 return Ok(res.success());
             }
@@ -307,7 +396,7 @@ async fn run_ssh(
         .await
         .with_context(|| format!("SSH handshake failed to {addr}"))?;
 
-    if !authenticate(&mut session, &host).await? {
+    if !authenticate(&mut session, &host, &evt_tx, &ctx).await? {
         anyhow::bail!("SSH authentication failed for {}@{addr}", host.username);
     }
 
@@ -456,6 +545,46 @@ mod tests {
 
         assert_eq!(parse_os_release("Darwin\n"), OsKind::MacOs);
         assert_eq!(parse_os_release("Linux\n"), OsKind::Linux);
+    }
+
+    #[test]
+    fn empty_or_missing_password_triggers_prompt() {
+        assert!(needs_password_prompt(None));
+        assert!(needs_password_prompt(Some("")));
+        assert!(!needs_password_prompt(Some("secret")));
+    }
+
+    #[tokio::test]
+    async fn load_key_with_passphrase_prompts_and_decrypts() {
+        use russh::keys::{Algorithm, PrivateKey, ssh_key::LineEnding};
+
+        let sk = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
+        let enc = sk.encrypt(&mut rand::rng(), "my-passphrase").unwrap();
+        let pem = enc.to_openssh(LineEnding::LF).unwrap();
+
+        let key_path =
+            std::env::temp_dir().join(format!("rustmius_enc_key_{}", uuid::Uuid::new_v4()));
+        std::fs::write(&key_path, pem.as_bytes()).unwrap();
+
+        let host = Host::new("test", "127.0.0.1", "root");
+        let (evt_tx, mut evt_rx) = mpsc::unbounded_channel();
+        let ctx = egui::Context::default();
+
+        let responder = tokio::spawn(async move {
+            if let Some(SshEvent::CredentialPrompt(prompt, reply)) = evt_rx.recv().await {
+                assert!(matches!(prompt.kind, CredentialKind::KeyPassphrase { .. }));
+                if let Some(tx) = reply.lock().unwrap().take() {
+                    let _ = tx.send(Some("my-passphrase".to_string()));
+                }
+            }
+        });
+
+        let loaded = load_key_with_passphrase(&key_path, &host, &evt_tx, &ctx)
+            .await
+            .expect("should decrypt key using prompted passphrase");
+        assert_eq!(loaded.public_key(), sk.public_key());
+        let _ = responder.await;
+        let _ = std::fs::remove_file(&key_path);
     }
 
     #[tokio::test]
