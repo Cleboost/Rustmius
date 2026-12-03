@@ -45,6 +45,8 @@
             '';
 
             postInstall = ''
+              install -Dm644 packages/org.rustmius.Rustmius.desktop $out/share/applications/org.rustmius.Rustmius.desktop
+              install -Dm644 packages/rustmius.png $out/share/icons/hicolor/256x256/apps/rustmius.png
               wrapProgram $out/bin/rustmius \
                 --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath libs}
             '';
