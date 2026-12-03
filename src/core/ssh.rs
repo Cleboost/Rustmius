@@ -52,6 +52,7 @@ pub enum SshEvent {
     Connected,
     OsDetected(OsKind),
     Output(Vec<u8>),
+    ExitStatus(u32),
     Error(String),
     Closed,
     HostKeyVerification(
@@ -373,6 +374,34 @@ fn ssh_client_config() -> client::Config {
     }
 }
 
+/// Processes a single SSH channel message. Returns `false` when the channel
+/// has closed and the session loop should exit.
+async fn handle_channel_msg(
+    msg: Option<ChannelMsg>,
+    evt_tx: &mpsc::Sender<SshEvent>,
+    ctx: &egui::Context,
+    last_repaint: &mut std::time::Instant,
+) -> bool {
+    match msg {
+        Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, .. }) => {
+            let was_empty = evt_tx.capacity() == SSH_EVENT_CHANNEL_CAPACITY;
+            let _ = evt_tx.send(SshEvent::Output(data.to_vec())).await;
+            if was_empty || last_repaint.elapsed() >= REPAINT_COALESCE_INTERVAL {
+                ctx.request_repaint();
+                *last_repaint = std::time::Instant::now();
+            }
+            true
+        }
+        Some(ChannelMsg::ExitStatus { exit_status }) => {
+            let _ = evt_tx.send(SshEvent::ExitStatus(exit_status)).await;
+            ctx.request_repaint();
+            true
+        }
+        Some(ChannelMsg::Close) | None => false,
+        Some(_) => true,
+    }
+}
+
 async fn connect_tcp_with_timeout(
     addr: &str,
     timeout_dur: std::time::Duration,
@@ -435,27 +464,8 @@ async fn run_ssh(
     loop {
         tokio::select! {
             msg = channel.wait() => {
-                match msg {
-                    Some(ChannelMsg::Data { data }) => {
-                        let was_empty = evt_tx.capacity() == SSH_EVENT_CHANNEL_CAPACITY;
-                        let _ = evt_tx.send(SshEvent::Output(data.to_vec())).await;
-                        if was_empty || last_repaint.elapsed() >= REPAINT_COALESCE_INTERVAL {
-                            ctx.request_repaint();
-                            last_repaint = std::time::Instant::now();
-                        }
-                    }
-                    Some(ChannelMsg::ExtendedData { data, .. }) => {
-                        let was_empty = evt_tx.capacity() == SSH_EVENT_CHANNEL_CAPACITY;
-                        let _ = evt_tx.send(SshEvent::Output(data.to_vec())).await;
-                        if was_empty || last_repaint.elapsed() >= REPAINT_COALESCE_INTERVAL {
-                            ctx.request_repaint();
-                            last_repaint = std::time::Instant::now();
-                        }
-                    }
-                    Some(ChannelMsg::Eof) | Some(ChannelMsg::Close) | None => {
-                        break;
-                    }
-                    _ => {}
+                if !handle_channel_msg(msg, &evt_tx, &ctx, &mut last_repaint).await {
+                    break;
                 }
             }
             cmd = cmd_rx.recv() => {
@@ -575,6 +585,42 @@ mod tests {
 
         assert_eq!(parse_os_release("Darwin\n"), OsKind::MacOs);
         assert_eq!(parse_os_release("Linux\n"), OsKind::Linux);
+    }
+
+    #[tokio::test]
+    async fn channel_loop_continues_past_eof_to_capture_stderr_and_exit_status() {
+        let (evt_tx, mut evt_rx) = mpsc::channel(SSH_EVENT_CHANNEL_CAPACITY);
+        let ctx = egui::Context::default();
+        let mut last_repaint = std::time::Instant::now();
+
+        assert!(handle_channel_msg(Some(ChannelMsg::Eof), &evt_tx, &ctx, &mut last_repaint).await);
+        assert!(
+            handle_channel_msg(
+                Some(ChannelMsg::ExtendedData {
+                    data: b"err".as_slice().into(),
+                    ext: 1,
+                }),
+                &evt_tx,
+                &ctx,
+                &mut last_repaint,
+            )
+            .await
+        );
+        assert!(
+            handle_channel_msg(
+                Some(ChannelMsg::ExitStatus { exit_status: 42 }),
+                &evt_tx,
+                &ctx,
+                &mut last_repaint,
+            )
+            .await
+        );
+        assert!(
+            !handle_channel_msg(Some(ChannelMsg::Close), &evt_tx, &ctx, &mut last_repaint).await
+        );
+
+        assert!(matches!(evt_rx.try_recv(), Ok(SshEvent::Output(b)) if b == b"err"));
+        assert!(matches!(evt_rx.try_recv(), Ok(SshEvent::ExitStatus(42))));
     }
 
     #[test]
