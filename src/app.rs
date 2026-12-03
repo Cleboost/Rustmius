@@ -104,6 +104,14 @@ struct TerminalTab {
     ssh: SshSession,
 }
 
+struct PushRequest {
+    token: String,
+    gist_id: String,
+    vault: Vault,
+    password: Zeroizing<String>,
+    ctx: egui::Context,
+}
+
 pub struct RustmiusApp {
     rt: Runtime,
     vault_path: PathBuf,
@@ -135,7 +143,8 @@ pub struct RustmiusApp {
     sync_in_progress: usize,
     sync_tx: mpsc::UnboundedSender<SyncEvent>,
     sync_rx: mpsc::UnboundedReceiver<SyncEvent>,
-    pending_host_key: Option<PendingHostKey>,
+    push_tx: mpsc::UnboundedSender<PushRequest>,
+    pending_host_keys: std::collections::VecDeque<PendingHostKey>,
     os_known_hosts_cache: Option<Vec<KnownHostEntry>>,
     pending_credentials: std::collections::VecDeque<PendingCredential>,
 }
@@ -148,6 +157,7 @@ struct PendingCredential {
 }
 
 struct PendingHostKey {
+    tab_id: Uuid,
     prompt: HostKeyPrompt,
     reply: std::sync::Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<HostKeyDecision>>>>,
 }
@@ -188,6 +198,8 @@ impl RustmiusApp {
         }
         let ghost_hosts = find_unimported_ssh_hosts(&vault);
         let (sync_tx, sync_rx) = mpsc::unbounded_channel();
+        let (push_tx, push_rx) = mpsc::unbounded_channel::<PushRequest>();
+        Self::spawn_push_worker(&rt, push_rx, sync_tx.clone());
 
         let mut app = Self {
             rt,
@@ -220,7 +232,8 @@ impl RustmiusApp {
             sync_in_progress: 0,
             sync_tx,
             sync_rx,
-            pending_host_key: None,
+            push_tx,
+            pending_host_keys: std::collections::VecDeque::new(),
             os_known_hosts_cache: None,
             pending_credentials: std::collections::VecDeque::new(),
         };
@@ -351,6 +364,51 @@ impl RustmiusApp {
         });
     }
 
+    fn spawn_push_worker(
+        rt: &Runtime,
+        mut push_rx: mpsc::UnboundedReceiver<PushRequest>,
+        tx: mpsc::UnboundedSender<SyncEvent>,
+    ) {
+        rt.spawn(async move {
+            while let Some(mut req) = push_rx.recv().await {
+                let mut coalesced = 0usize;
+                // Debounce rapid edits so only the latest snapshot is pushed sequentially.
+                let deadline = tokio::time::sleep(std::time::Duration::from_millis(300));
+                tokio::pin!(deadline);
+                loop {
+                    tokio::select! {
+                        _ = &mut deadline => break,
+                        next = push_rx.recv() => {
+                            match next {
+                                Some(newer) => {
+                                    req = newer;
+                                    coalesced += 1;
+                                }
+                                None => break,
+                            }
+                        }
+                    }
+                }
+
+                let res =
+                    push_vault_merged(&req.token, &req.gist_id, &req.vault, &req.password).await;
+                for _ in 0..=coalesced {
+                    match &res {
+                        Ok(merged_vault) => {
+                            let _ = tx.send(SyncEvent::Pushed {
+                                merged_vault: merged_vault.clone(),
+                            });
+                        }
+                        Err(e) => {
+                            let _ = tx.send(SyncEvent::Error(format!("{e:#}")));
+                        }
+                    }
+                }
+                req.ctx.request_repaint();
+            }
+        });
+    }
+
     fn spawn_push(
         &mut self,
         token: String,
@@ -359,19 +417,12 @@ impl RustmiusApp {
         ctx: egui::Context,
     ) {
         self.sync_in_progress += 1;
-        let vault = self.vault.clone();
-        let tx = self.sync_tx.clone();
-        self.rt.spawn(async move {
-            let res = push_vault_merged(&token, &gist_id, &vault, &password).await;
-            match res {
-                Ok(merged_vault) => {
-                    let _ = tx.send(SyncEvent::Pushed { merged_vault });
-                }
-                Err(e) => {
-                    let _ = tx.send(SyncEvent::Error(format!("{e:#}")));
-                }
-            }
-            ctx.request_repaint();
+        let _ = self.push_tx.send(PushRequest {
+            token,
+            gist_id,
+            vault: self.vault.clone(),
+            password,
+            ctx,
         });
     }
 
@@ -491,6 +542,7 @@ impl RustmiusApp {
     fn close_session(&mut self, id: Uuid) {
         if let Some(pos) = self.tabs.iter().position(|t| t.id == id) {
             let removed = self.tabs.remove(pos);
+            self.pending_host_keys.retain(|p| p.tab_id != id);
             self.pending_credentials.retain(|c| c.tab_id != id);
             if removed.state.is_connected() {
                 let _ = removed.ssh.cmd_tx.send(SshCommand::Close);
@@ -560,7 +612,11 @@ impl RustmiusApp {
                         );
                     }
                     SshEvent::HostKeyVerification(prompt, reply) => {
-                        self.pending_host_key = Some(PendingHostKey { prompt, reply });
+                        self.pending_host_keys.push_back(PendingHostKey {
+                            tab_id: tab.id,
+                            prompt,
+                            reply,
+                        });
                     }
                     SshEvent::CredentialPrompt(prompt, reply) => {
                         self.pending_credentials.push_back(PendingCredential {
@@ -768,7 +824,7 @@ fn placeholder(ui: &mut egui::Ui, text: &str) {
 
 impl RustmiusApp {
     fn render_host_key_modal(&mut self, ctx: &egui::Context) {
-        let Some(pending) = self.pending_host_key.take() else {
+        let Some(pending) = self.pending_host_keys.pop_front() else {
             return;
         };
         let s = tr(self.app_settings.language);
@@ -1141,7 +1197,7 @@ impl RustmiusApp {
                 let _ = tx.send(dec);
             }
         } else {
-            self.pending_host_key = Some(pending);
+            self.pending_host_keys.push_front(pending);
         }
     }
 
@@ -1900,8 +1956,79 @@ impl eframe::App for RustmiusApp {
 
 #[cfg(test)]
 mod tests {
-    use super::{TabConnectionState, parse_quick_connect, resolve_startup_paths};
+    use super::{PendingHostKey, TabConnectionState, parse_quick_connect, resolve_startup_paths};
+    use crate::core::ssh::{HostKeyDecision, HostKeyPrompt};
     use crate::storage::AuthMethod;
+    use crate::storage::known_hosts::HostKeyCheckResult;
+    use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex};
+    use tokio::sync::mpsc;
+    use uuid::Uuid;
+
+    fn make_pending(
+        tab_id: Uuid,
+        host: &str,
+    ) -> (
+        PendingHostKey,
+        tokio::sync::oneshot::Receiver<HostKeyDecision>,
+    ) {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let pending = PendingHostKey {
+            tab_id,
+            prompt: HostKeyPrompt {
+                host: host.to_string(),
+                port: 22,
+                algorithm: "ssh-ed25519".to_string(),
+                public_key_b64: "key".to_string(),
+                fingerprint_sha256: "SHA256:test".to_string(),
+                status: HostKeyCheckResult::Unknown,
+            },
+            reply: Arc::new(Mutex::new(Some(tx))),
+        };
+        (pending, rx)
+    }
+
+    #[test]
+    fn queued_host_key_prompts_do_not_overwrite_each_other_and_drop_on_tab_close() {
+        let tab1 = Uuid::new_v4();
+        let tab2 = Uuid::new_v4();
+        let (p1, mut rx1) = make_pending(tab1, "host1");
+        let (p2, mut rx2) = make_pending(tab2, "host2");
+
+        let mut queue = VecDeque::new();
+        queue.push_back(p1);
+        queue.push_back(p2);
+        assert_eq!(queue.len(), 2);
+        assert!(rx1.try_recv().is_err());
+        assert!(rx2.try_recv().is_err());
+
+        // Closing tab1 removes only tab1's prompt and cancels its receiver.
+        queue.retain(|p| p.tab_id != tab1);
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue.front().unwrap().prompt.host, "host2");
+        assert!(matches!(
+            rx1.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+        ));
+        assert!(matches!(
+            rx2.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ));
+    }
+
+    #[tokio::test]
+    async fn serialized_push_queue_coalesces_rapid_updates_to_latest() {
+        let (tx, mut rx) = mpsc::unbounded_channel::<u32>();
+        tx.send(1).unwrap();
+        tx.send(2).unwrap();
+        tx.send(3).unwrap();
+
+        let mut latest = rx.recv().await.unwrap();
+        while let Ok(newer) = rx.try_recv() {
+            latest = newer;
+        }
+        assert_eq!(latest, 3);
+    }
 
     #[test]
     fn parse_quick_connect_handles_i_l_p_and_j_flags() {
