@@ -144,7 +144,7 @@ pub struct RustmiusApp {
     sync_tx: mpsc::UnboundedSender<SyncEvent>,
     sync_rx: mpsc::UnboundedReceiver<SyncEvent>,
     push_tx: mpsc::UnboundedSender<PushRequest>,
-    pending_host_key: Option<PendingHostKey>,
+    pending_host_keys: std::collections::VecDeque<PendingHostKey>,
     os_known_hosts_cache: Option<Vec<KnownHostEntry>>,
     pending_credentials: std::collections::VecDeque<PendingCredential>,
 }
@@ -157,6 +157,7 @@ struct PendingCredential {
 }
 
 struct PendingHostKey {
+    tab_id: Uuid,
     prompt: HostKeyPrompt,
     reply: std::sync::Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<HostKeyDecision>>>>,
 }
@@ -234,7 +235,7 @@ impl RustmiusApp {
             sync_tx,
             sync_rx,
             push_tx,
-            pending_host_key: None,
+            pending_host_keys: std::collections::VecDeque::new(),
             os_known_hosts_cache: None,
             pending_credentials: std::collections::VecDeque::new(),
         };
@@ -560,6 +561,7 @@ impl RustmiusApp {
     fn close_session(&mut self, id: Uuid) {
         if let Some(pos) = self.tabs.iter().position(|t| t.id == id) {
             let removed = self.tabs.remove(pos);
+            self.pending_host_keys.retain(|p| p.tab_id != id);
             self.pending_credentials.retain(|c| c.tab_id != id);
             if removed.state.is_connected() {
                 let _ = removed.ssh.cmd_tx.send(SshCommand::Close);
@@ -626,7 +628,11 @@ impl RustmiusApp {
                         );
                     }
                     SshEvent::HostKeyVerification(prompt, reply) => {
-                        self.pending_host_key = Some(PendingHostKey { prompt, reply });
+                        self.pending_host_keys.push_back(PendingHostKey {
+                            tab_id: tab.id,
+                            prompt,
+                            reply,
+                        });
                     }
                     SshEvent::CredentialPrompt(prompt, reply) => {
                         self.pending_credentials.push_back(PendingCredential {
@@ -834,7 +840,7 @@ fn placeholder(ui: &mut egui::Ui, text: &str) {
 
 impl RustmiusApp {
     fn render_host_key_modal(&mut self, ctx: &egui::Context) {
-        let Some(pending) = self.pending_host_key.take() else {
+        let Some(pending) = self.pending_host_keys.pop_front() else {
             return;
         };
         let s = tr(self.app_settings.language);
@@ -1207,7 +1213,7 @@ impl RustmiusApp {
                 let _ = tx.send(dec);
             }
         } else {
-            self.pending_host_key = Some(pending);
+            self.pending_host_keys.push_front(pending);
         }
     }
 
@@ -1974,10 +1980,66 @@ impl eframe::App for RustmiusApp {
 
 #[cfg(test)]
 mod tests {
-    use super::{TabConnectionState, parse_quick_connect, resolve_startup_paths};
+    use super::{PendingHostKey, TabConnectionState, parse_quick_connect, resolve_startup_paths};
+    use crate::core::ssh::{HostKeyDecision, HostKeyPrompt};
+    use crate::storage::known_hosts::HostKeyCheckResult;
     use crate::storage::store::save_plain_vault;
     use crate::storage::{AuthMethod, Vault};
+    use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex};
     use tokio::sync::mpsc;
+    use uuid::Uuid;
+
+    fn make_pending(
+        tab_id: Uuid,
+        host: &str,
+    ) -> (
+        PendingHostKey,
+        tokio::sync::oneshot::Receiver<HostKeyDecision>,
+    ) {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let pending = PendingHostKey {
+            tab_id,
+            prompt: HostKeyPrompt {
+                host: host.to_string(),
+                port: 22,
+                algorithm: "ssh-ed25519".to_string(),
+                public_key_b64: "key".to_string(),
+                fingerprint_sha256: "SHA256:test".to_string(),
+                status: HostKeyCheckResult::Unknown,
+            },
+            reply: Arc::new(Mutex::new(Some(tx))),
+        };
+        (pending, rx)
+    }
+
+    #[test]
+    fn queued_host_key_prompts_do_not_overwrite_each_other_and_drop_on_tab_close() {
+        let tab1 = Uuid::new_v4();
+        let tab2 = Uuid::new_v4();
+        let (p1, mut rx1) = make_pending(tab1, "host1");
+        let (p2, mut rx2) = make_pending(tab2, "host2");
+
+        let mut queue = VecDeque::new();
+        queue.push_back(p1);
+        queue.push_back(p2);
+        assert_eq!(queue.len(), 2);
+        assert!(rx1.try_recv().is_err());
+        assert!(rx2.try_recv().is_err());
+
+        // Closing tab1 removes only tab1's prompt and cancels its receiver.
+        queue.retain(|p| p.tab_id != tab1);
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue.front().unwrap().prompt.host, "host2");
+        assert!(matches!(
+            rx1.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+        ));
+        assert!(matches!(
+            rx2.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ));
+    }
 
     #[test]
     fn save_plain_vault_returns_err_when_target_is_a_directory() {
