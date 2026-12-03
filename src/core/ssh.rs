@@ -358,6 +358,21 @@ async fn authenticate(
 
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
+async fn connect_tcp_with_timeout(
+    addr: &str,
+    timeout_dur: std::time::Duration,
+) -> Result<tokio::net::TcpStream> {
+    tokio::time::timeout(timeout_dur, tokio::net::TcpStream::connect(addr))
+        .await
+        .map_err(|_| {
+            anyhow::anyhow!(
+                "Connection timed out to {addr} after {}s",
+                timeout_dur.as_secs()
+            )
+        })?
+        .with_context(|| format!("TCP connection failed to {addr}"))
+}
+
 async fn run_ssh(
     host: Host,
     cols: u32,
@@ -376,16 +391,10 @@ async fn run_ssh(
         evt_tx: evt_tx.clone(),
         ctx: ctx.clone(),
     };
-    let mut session =
-        tokio::time::timeout(CONNECT_TIMEOUT, client::connect(config, &addr, handler))
-            .await
-            .map_err(|_| {
-                anyhow::anyhow!(
-                    "Connection timed out to {addr} after {}s",
-                    CONNECT_TIMEOUT.as_secs()
-                )
-            })?
-            .with_context(|| format!("TCP connection failed to {addr}"))?;
+    let stream = connect_tcp_with_timeout(&addr, CONNECT_TIMEOUT).await?;
+    let mut session = client::connect_stream(config, stream, handler)
+        .await
+        .with_context(|| format!("SSH handshake failed to {addr}"))?;
 
     if !authenticate(&mut session, &host, &evt_tx, &ctx).await? {
         anyhow::bail!("SSH authentication failed for {}@{addr}", host.username);
@@ -576,5 +585,13 @@ mod tests {
         assert_eq!(loaded.public_key(), sk.public_key());
         let _ = responder.await;
         let _ = std::fs::remove_file(&key_path);
+    }
+
+    #[tokio::test]
+    async fn tcp_connect_timeout_still_enforced_without_wrapping_handshake() {
+        // 192.0.2.1 is TEST-NET-1 (non-routable); with a tiny timeout it should time out cleanly.
+        let res =
+            connect_tcp_with_timeout("192.0.2.1:22", std::time::Duration::from_millis(20)).await;
+        assert!(res.is_err());
     }
 }
