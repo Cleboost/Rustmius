@@ -6,6 +6,9 @@
 
 **Rustmius v3** is a fast, native, open-source SSH client and host manager inspired by Termius, rewritten from the ground up in pure Rust using `egui`/`eframe`, `russh`, and `alacritty_terminal`.
 
+<img width="1879" height="1004" alt="image" src="https://github.com/user-attachments/assets/f2ff1b06-7ca1-492f-8ab6-de77e1b3ca11" />
+
+
 ---
 
 ## ✨ Features

@@ -1,7 +1,7 @@
 use crate::core::ssh::{
     HostKeyDecision, HostKeyPrompt, SshCommand, SshEvent, SshSession, spawn_ssh_session,
 };
-use crate::core::terminal::TerminalState;
+use crate::core::terminal::{TermEvent, TerminalState};
 use crate::i18n::tr;
 use crate::storage::gist_sync::{
     SyncConfig, create_vault_gist, decode_encrypted_vault, encode_encrypted_vault,
@@ -15,6 +15,7 @@ use crate::storage::ssh_config::{find_unimported_ssh_hosts, import_ssh_config_in
 use crate::storage::store::{
     AppSettings, default_settings_path, default_sync_config_path, default_vault_path,
     load_app_settings, load_plain_vault, save_app_settings, save_plain_vault,
+    validate_master_password,
 };
 use crate::storage::{Host, HostSource, OsKind, Vault};
 use crate::ui::background::paint_backdrop;
@@ -26,7 +27,7 @@ use crate::ui::settings_modal::{
     SettingsModalState, SyncOnboardingStep, SyncUiAction, render_settings_modal,
 };
 use crate::ui::sidebar::{NavSection, render_sidebar};
-use crate::ui::terminal_view::render_terminal;
+use crate::ui::terminal_view::{estimate_terminal_grid, render_terminal};
 use crate::ui::theme;
 use crate::ui::titlebar::{
     ActiveTab, GistSyncState, SessionTabView, TitlebarAction, render_titlebar,
@@ -40,15 +41,16 @@ use std::path::PathBuf;
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc;
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 enum SyncEvent {
     Created {
         cfg: SyncConfig,
-        password: String,
+        password: Zeroizing<String>,
     },
     Connected {
         cfg: SyncConfig,
-        password: String,
+        password: Zeroizing<String>,
         remote_vault: Vault,
     },
     Pulled {
@@ -56,6 +58,31 @@ enum SyncEvent {
     },
     Pushed,
     Error(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TabConnectionState {
+    Connecting,
+    Connected,
+    Disconnected,
+}
+
+impl TabConnectionState {
+    fn is_connected(self) -> bool {
+        self == Self::Connected
+    }
+
+    fn shows_terminal(self) -> bool {
+        matches!(self, Self::Connected | Self::Disconnected)
+    }
+
+    fn on_connected(&mut self) {
+        *self = Self::Connected;
+    }
+
+    fn on_disconnected(&mut self) {
+        *self = Self::Disconnected;
+    }
 }
 
 struct TerminalTab {
@@ -66,7 +93,7 @@ struct TerminalTab {
     title: String,
     hostname: String,
     port: u16,
-    connected: bool,
+    state: TabConnectionState,
     show_logs: bool,
     logs: Vec<String>,
     terminal: TerminalState,
@@ -100,7 +127,7 @@ pub struct RustmiusApp {
     unlock_show_password: bool,
     unlock_error: Option<String>,
     sync_cfg: Option<SyncConfig>,
-    master_password: Option<String>,
+    master_password: Option<Zeroizing<String>>,
     sync_in_progress: usize,
     sync_tx: mpsc::UnboundedSender<SyncEvent>,
     sync_rx: mpsc::UnboundedReceiver<SyncEvent>,
@@ -130,7 +157,7 @@ impl RustmiusApp {
         {
             initial_pull = cfg.auto_sync;
             sync_cfg = Some(cfg);
-            master_password = Some(pw.clone());
+            master_password = Some(Zeroizing::new(pw.clone()));
             sync_locked = false;
         }
 
@@ -200,6 +227,7 @@ impl RustmiusApp {
     }
 
     fn spawn_create_sync(&mut self, token: String, password: String, ctx: egui::Context) {
+        let password = Zeroizing::new(password);
         self.sync_in_progress += 1;
         let s = tr(self.app_settings.language);
         self.settings_modal.sync_busy = true;
@@ -232,6 +260,7 @@ impl RustmiusApp {
     }
 
     fn spawn_connect_existing(&mut self, token: String, password: String, ctx: egui::Context) {
+        let password = Zeroizing::new(password);
         self.sync_in_progress += 1;
         let s = tr(self.app_settings.language);
         let not_found_msg = s.sync_err_not_found;
@@ -302,7 +331,13 @@ impl RustmiusApp {
         });
     }
 
-    fn spawn_push(&mut self, token: String, gist_id: String, password: String, ctx: egui::Context) {
+    fn spawn_push(
+        &mut self,
+        token: String,
+        gist_id: String,
+        password: Zeroizing<String>,
+        ctx: egui::Context,
+    ) {
         self.sync_in_progress += 1;
         let vault = self.vault.clone();
         let tx = self.sync_tx.clone();
@@ -395,11 +430,14 @@ impl RustmiusApp {
 
     fn connect_host(&mut self, host: Host, ctx: &egui::Context) {
         let id = Uuid::new_v4();
+        let content_size = ctx.content_rect().size();
+        let avail = egui::vec2(content_size.x, (content_size.y - 40.0).max(100.0));
+        let (cols, rows) = estimate_terminal_grid(ctx, self.app_settings.text_size, avail);
         let ssh = spawn_ssh_session(
             self.rt.handle(),
             host.clone(),
-            80,
-            24,
+            cols as u32,
+            rows as u32,
             self.vault.known_hosts.clone(),
             ctx.clone(),
         );
@@ -411,14 +449,14 @@ impl RustmiusApp {
             id,
             host_id: host.id,
             os: host.os,
-            source: host.source,
-            title: host.label,
-            hostname: host.hostname,
+            source: host.source.clone(),
+            title: host.label.clone(),
+            hostname: host.hostname.clone(),
             port: host.port,
-            connected: false,
+            state: TabConnectionState::Connecting,
             show_logs: false,
             logs: vec![initial_log],
-            terminal: TerminalState::new(80, 24),
+            terminal: TerminalState::new(cols, rows),
             ssh,
         });
         self.active = ActiveTab::Session(id);
@@ -427,7 +465,7 @@ impl RustmiusApp {
     fn close_session(&mut self, id: Uuid) {
         if let Some(pos) = self.tabs.iter().position(|t| t.id == id) {
             let removed = self.tabs.remove(pos);
-            if removed.connected {
+            if removed.state.is_connected() {
                 let _ = removed.ssh.cmd_tx.send(SshCommand::Close);
             } else {
                 removed.ssh.abort();
@@ -449,7 +487,7 @@ impl RustmiusApp {
             while let Ok(evt) = tab.ssh.evt_rx.try_recv() {
                 match evt {
                     SshEvent::Connected => {
-                        tab.connected = true;
+                        tab.state.on_connected();
                         tab.logs.push("SSH session established.".to_string());
                     }
                     SshEvent::OsDetected(os) => {
@@ -458,14 +496,28 @@ impl RustmiusApp {
                         os_updates.push((tab.host_id, os));
                     }
                     SshEvent::Output(bytes) => {
-                        tab.connected = true;
+                        tab.state.on_connected();
                         tab.terminal.feed_bytes(&bytes);
+                        for term_evt in tab.terminal.drain_events() {
+                            match term_evt {
+                                TermEvent::PtyWrite(reply) => {
+                                    let _ =
+                                        tab.ssh.cmd_tx.send(SshCommand::Data(reply.into_bytes()));
+                                }
+                                TermEvent::Title(title) => {
+                                    tab.title = title;
+                                }
+                                TermEvent::ClipboardStore(text) => {
+                                    ctx.copy_text(text);
+                                }
+                            }
+                        }
                     }
                     SshEvent::ExitStatus(code) => {
                         tab.logs.push(format!("Process exited with status {code}."));
                     }
                     SshEvent::Error(err) => {
-                        tab.connected = true;
+                        tab.state.on_disconnected();
                         tab.logs.push(format!("Error: {err}"));
                         tab.terminal.feed_bytes(
                             format!("\r\n\x1b[31m[{}] {err}\x1b[0m\r\n", s.term_ssh_error)
@@ -473,7 +525,7 @@ impl RustmiusApp {
                         );
                     }
                     SshEvent::Closed => {
-                        tab.connected = true;
+                        tab.state.on_disconnected();
                         tab.logs.push("Session closed.".to_string());
                         tab.terminal.feed_bytes(
                             format!("\r\n\x1b[33m[{}]\x1b[0m\r\n", s.term_session_closed)
@@ -1432,7 +1484,7 @@ impl eframe::App for RustmiusApp {
                                     let auto = cfg.auto_sync;
                                     let pw = std::mem::take(&mut self.unlock_password);
                                     self.sync_cfg = Some(cfg);
-                                    self.master_password = Some(pw);
+                                    self.master_password = Some(Zeroizing::new(pw));
                                     self.unlock_error = None;
                                     self.sync_locked = false;
                                     if auto {
@@ -1528,7 +1580,7 @@ impl eframe::App for RustmiusApp {
             .show(ui, |ui| match self.active {
                 ActiveTab::Session(id) => {
                     if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
-                        if tab.connected {
+                        if tab.state.shows_terminal() {
                             ui.push_id(tab.id, |ui| {
                                 render_terminal(
                                     ui,
@@ -1614,7 +1666,11 @@ impl eframe::App for RustmiusApp {
         self.render_host_key_modal(ctx);
         match sync_action {
             SyncUiAction::CreateNew { token, password } => {
-                self.spawn_create_sync(token, password, ctx.clone());
+                if let Err(err) = validate_master_password(&password) {
+                    self.settings_modal.sync_error = Some(err.to_string());
+                } else {
+                    self.spawn_create_sync(token, password, ctx.clone());
+                }
             }
             SyncUiAction::ConnectExisting { token, password } => {
                 self.spawn_connect_existing(token, password, ctx.clone());
@@ -1630,7 +1686,7 @@ impl eframe::App for RustmiusApp {
             }
             SyncUiAction::ToggleAutoUnlock(enabled) => {
                 self.app_settings.auto_unlock_password = if enabled {
-                    self.master_password.clone()
+                    self.master_password.as_ref().map(|p| (**p).clone())
                 } else {
                     None
                 };
@@ -1649,5 +1705,25 @@ impl eframe::App for RustmiusApp {
             SyncUiAction::None => {}
         }
         handle_window_resize(ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TabConnectionState;
+
+    #[test]
+    fn tab_connection_state_distinguishes_connected_from_disconnected_terminal() {
+        let mut state = TabConnectionState::Connecting;
+        assert!(!state.is_connected());
+        assert!(!state.shows_terminal());
+
+        state.on_connected();
+        assert!(state.is_connected());
+        assert!(state.shows_terminal());
+
+        state.on_disconnected();
+        assert!(!state.is_connected());
+        assert!(state.shows_terminal());
     }
 }
