@@ -102,10 +102,12 @@ pub fn merge_vaults(local: &Vault, remote: &Vault) -> Vault {
             .or_insert_with(|| g.clone());
     }
 
-    let mut known_hosts_map: HashMap<(String, u16), crate::storage::known_hosts::KnownHostEntry> =
-        HashMap::new();
+    let mut known_hosts_map: HashMap<
+        (String, u16, String),
+        crate::storage::known_hosts::KnownHostEntry,
+    > = HashMap::new();
     for kh in local.known_hosts.iter().chain(remote.known_hosts.iter()) {
-        let key = (kh.host.to_lowercase(), kh.port);
+        let key = (kh.host.to_lowercase(), kh.port, kh.algorithm.clone());
         known_hosts_map
             .entry(key)
             .and_modify(|existing| {
@@ -360,5 +362,37 @@ mod tests {
         .unwrap();
 
         assert_eq!(found.as_deref(), Some("vault-gist-page-2"));
+    }
+
+    #[test]
+    fn merges_known_hosts_preserving_multiple_algorithms_per_host() {
+        use crate::storage::known_hosts::KnownHostEntry;
+
+        let mut local = Vault::new();
+        local.known_hosts.push(KnownHostEntry {
+            host: "example.com".to_string(),
+            port: 22,
+            algorithm: "ssh-rsa".to_string(),
+            public_key_b64: "rsa-key-1".to_string(),
+            fingerprint_sha256: "SHA256:rsa".to_string(),
+            added_at: 100,
+        });
+
+        let mut remote = Vault::new();
+        remote.known_hosts.push(KnownHostEntry {
+            host: "example.com".to_string(),
+            port: 22,
+            algorithm: "ssh-ed25519".to_string(),
+            public_key_b64: "ed-key-1".to_string(),
+            fingerprint_sha256: "SHA256:ed".to_string(),
+            added_at: 200,
+        });
+
+        let merged = merge_vaults(&local, &remote);
+        assert_eq!(
+            merged.known_hosts.len(),
+            2,
+            "both ssh-rsa and ssh-ed25519 entries should be preserved"
+        );
     }
 }
