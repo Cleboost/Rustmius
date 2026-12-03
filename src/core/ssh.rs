@@ -357,6 +357,16 @@ async fn authenticate(
 }
 
 const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+const KEEPALIVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
+const KEEPALIVE_MAX: usize = 3;
+
+fn ssh_client_config() -> client::Config {
+    client::Config {
+        keepalive_interval: Some(KEEPALIVE_INTERVAL),
+        keepalive_max: KEEPALIVE_MAX,
+        ..Default::default()
+    }
+}
 
 async fn connect_tcp_with_timeout(
     addr: &str,
@@ -382,7 +392,7 @@ async fn run_ssh(
     evt_tx: mpsc::UnboundedSender<SshEvent>,
     ctx: egui::Context,
 ) -> Result<()> {
-    let config = Arc::new(client::Config::default());
+    let config = Arc::new(ssh_client_config());
     let addr = format!("{}:{}", host.hostname, host.port);
     let handler = ClientHandler {
         host: host.hostname.clone(),
@@ -558,6 +568,16 @@ mod tests {
         assert!(should_detect_remote_os(OsKind::Unknown));
         assert!(!should_detect_remote_os(OsKind::Debian));
         assert!(!should_detect_remote_os(OsKind::NixOS));
+    }
+
+    #[test]
+    fn ssh_client_config_enables_keepalive() {
+        let cfg = ssh_client_config();
+        assert_eq!(
+            cfg.keepalive_interval,
+            Some(std::time::Duration::from_secs(30))
+        );
+        assert_eq!(cfg.keepalive_max, 3);
     }
 
     #[test]
