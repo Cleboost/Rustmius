@@ -69,7 +69,7 @@ fn icon_button(
     size: f32,
     close: bool,
 ) -> bool {
-    let resp = ui.interact(rect, ui.id().with(id), Sense::click());
+    let resp = ui.interact(rect, ui.scope_id().with(id), Sense::click());
     let mut color = theme::TOPBAR_ICON;
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -108,7 +108,11 @@ pub fn render_titlebar(
     paint_gradient(&painter, rect);
 
     // Window drag / double-click maximize (registered first => lowest priority).
-    let drag = ui.interact(rect, ui.id().with("titlebar_drag"), Sense::click_and_drag());
+    let drag = ui.interact(
+        rect,
+        ui.scope_id().with("titlebar_drag"),
+        Sense::click_and_drag(),
+    );
     if drag.drag_started_by(PointerButton::Primary) {
         ctx.send_viewport_cmd(ViewportCommand::StartDrag);
     }
@@ -147,7 +151,7 @@ pub fn render_titlebar(
     // Vaults tab
     let vaults = Rect::from_min_max(pos2(left + 41.0, tab_top), pos2(left + 183.0, tab_bot));
     let vresp = ui
-        .interact(vaults, ui.id().with("tab_vaults"), Sense::click())
+        .interact(vaults, ui.scope_id().with("tab_vaults"), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     let vactive = active == ActiveTab::Vaults;
     let vfill = if vactive {
@@ -203,7 +207,7 @@ pub fn render_titlebar(
     };
     ui.interact(
         cloud_rect,
-        ui.id().with("vaults_cloud_status"),
+        ui.scope_id().with("vaults_cloud_status"),
         Sense::hover(),
     )
     .on_hover_text(cloud_tooltip);
@@ -221,7 +225,7 @@ pub fn render_titlebar(
         pos2(tabs_left, rect.top()),
         pos2(max_tabs_right, rect.bottom()),
     );
-    let scroll_id = ui.id().with("titlebar_tabs_scroll_x");
+    let scroll_id = ui.scope_id().with("titlebar_tabs_scroll_x");
     let mut scroll_x = ctx.data_mut(|d| d.get_temp::<f32>(scroll_id).unwrap_or(0.0));
     if ui.rect_contains_pointer(tabs_clip_rect) {
         let delta = ctx.input(|i| i.smooth_scroll_delta);
@@ -337,7 +341,7 @@ pub fn render_titlebar(
 
     let (sftp_clicked, _, mut end_x) = tab(
         ui,
-        ui.id().with("tab_sftp"),
+        ui.scope_id().with("tab_sftp"),
         fill::FOLDER_SIMPLE,
         None,
         s.tab_sftp,
@@ -351,7 +355,7 @@ pub fn render_titlebar(
     for s in sessions {
         let (clicked, closed, nx) = tab(
             ui,
-            ui.id().with(("tab_session", s.id)),
+            ui.scope_id().with(("tab_session", s.id)),
             fill::TERMINAL_WINDOW,
             Some(s.os),
             s.title,
@@ -375,7 +379,7 @@ pub fn render_titlebar(
     let plus_cx = (end_x - 4.0 + 23.0).min(tabs_right_limit - 13.0);
     let plus = Rect::from_center_size(pos2(plus_cx, cy), vec2(26.0, 26.0));
     let presp = ui
-        .interact(plus, ui.id().with("tb_plus"), Sense::click())
+        .interact(plus, ui.scope_id().with("tb_plus"), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     let pcol = if presp.hovered() {
         theme::TOPBAR_TEXT

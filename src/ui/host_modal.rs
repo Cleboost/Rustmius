@@ -171,7 +171,7 @@ fn styled_field(
             vec2(24.0, 24.0),
         );
         let eye_resp = ui
-            .interact(eye_r, ui.id().with((id, "eye")), Sense::click())
+            .interact(eye_r, ui.scope_id().with((id, "eye")), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         if eye_resp.hovered() {
             ui.painter()

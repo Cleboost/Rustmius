@@ -7,7 +7,7 @@ use crate::i18n::tr;
 use crate::storage::gist_sync::{
     SyncConfig, create_vault_gist, decode_encrypted_vault, encode_encrypted_vault,
     fetch_vault_gist, find_existing_vault_gist, load_sync_config, merge_vaults, push_vault_merged,
-    save_sync_config,
+    save_sync_config, vaults_equivalent,
 };
 use crate::storage::known_hosts::{
     HostKeyCheckResult, KnownHostEntry, load_os_known_hosts, now_unix_secs, remove_os_known_host,
@@ -136,6 +136,7 @@ pub struct RustmiusApp {
     sync_tx: mpsc::UnboundedSender<SyncEvent>,
     sync_rx: mpsc::UnboundedReceiver<SyncEvent>,
     pending_host_key: Option<PendingHostKey>,
+    os_known_hosts_cache: Option<Vec<KnownHostEntry>>,
     pending_credentials: std::collections::VecDeque<PendingCredential>,
 }
 
@@ -220,6 +221,7 @@ impl RustmiusApp {
             sync_tx,
             sync_rx,
             pending_host_key: None,
+            os_known_hosts_cache: None,
             pending_credentials: std::collections::VecDeque::new(),
         };
         if initial_pull {
@@ -411,16 +413,23 @@ impl RustmiusApp {
                     self.spawn_push(token, gist_id, password, ctx.clone());
                 }
                 SyncEvent::Pulled { remote_vault } => {
-                    self.vault = merge_vaults(&self.vault, &remote_vault);
+                    let merged = merge_vaults(&self.vault, &remote_vault);
+                    let local_changed = !vaults_equivalent(&merged, &self.vault);
+                    let remote_needs_update = !vaults_equivalent(&merged, &remote_vault);
+                    self.vault = merged;
                     self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
-                    let _ = save_plain_vault(&self.vault_path, &self.vault);
+                    if local_changed {
+                        let _ = save_plain_vault(&self.vault_path, &self.vault);
+                    }
                     if let (Some(cfg), Some(pw)) = (&mut self.sync_cfg, &self.master_password) {
                         cfg.last_sync = Some(Utc::now());
                         let _ = save_sync_config(&self.sync_path, cfg, pw);
-                        let token = cfg.github_token.clone();
-                        let gist_id = cfg.gist_id.clone();
-                        let password = pw.clone();
-                        self.spawn_push(token, gist_id, password, ctx.clone());
+                        if remote_needs_update {
+                            let token = cfg.github_token.clone();
+                            let gist_id = cfg.gist_id.clone();
+                            let password = pw.clone();
+                            self.spawn_push(token, gist_id, password, ctx.clone());
+                        }
                     }
                     self.settings_modal.sync_busy = false;
                     self.settings_modal.sync_status = Some(s.sync_status_synced.to_string());
@@ -767,7 +776,7 @@ impl RustmiusApp {
         let is_changed = matches!(pending.prompt.status, HostKeyCheckResult::Changed { .. });
 
         let screen = ctx.content_rect();
-        egui::Area::new(egui::Id::new("host_key_backdrop"))
+        egui::Area::new(egui::Id::unique("host_key_backdrop"))
             .order(egui::Order::Middle)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
@@ -780,7 +789,7 @@ impl RustmiusApp {
         let modal_h = if is_changed { 386.0 } else { 276.0 };
         let modal_rect = egui::Rect::from_center_size(screen.center(), vec2(modal_w, modal_h));
 
-        egui::Area::new(egui::Id::new("host_key_modal"))
+        egui::Area::new(egui::Id::unique("host_key_modal"))
             .order(egui::Order::Foreground)
             .fixed_pos(modal_rect.min)
             .show(ctx, |ui| {
@@ -845,7 +854,7 @@ impl RustmiusApp {
                 let close_resp = ui
                     .interact(
                         close_r,
-                        ui.id().with("kh_modal_close"),
+                        ui.scope_id().with("kh_modal_close"),
                         egui::Sense::click(),
                     )
                     .on_hover_cursor(CursorIcon::PointingHand);
@@ -1123,6 +1132,7 @@ impl RustmiusApp {
                     !(e.host.eq_ignore_ascii_case(&entry.host) && e.port == entry.port)
                 });
                 self.vault.known_hosts.push(entry);
+                self.os_known_hosts_cache = None;
                 self.persist_vault(Some(ctx));
             }
             if let Ok(mut guard) = pending.reply.lock()
@@ -1140,7 +1150,7 @@ impl RustmiusApp {
             return;
         };
         let screen = ctx.content_rect();
-        egui::Area::new(egui::Id::new("credential_prompt_backdrop"))
+        egui::Area::new(egui::Id::unique("credential_prompt_backdrop"))
             .order(egui::Order::Middle)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
@@ -1230,7 +1240,10 @@ impl RustmiusApp {
 
     fn render_known_hosts_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let s = tr(self.app_settings.language);
-        let os_entries = load_os_known_hosts();
+        let os_entries = self
+            .os_known_hosts_cache
+            .get_or_insert_with(load_os_known_hosts)
+            .clone();
         let mut combined: Vec<(KnownHostEntry, bool)> = self
             .vault
             .known_hosts
@@ -1442,6 +1455,7 @@ impl RustmiusApp {
                 .known_hosts
                 .retain(|e| !(e.host.eq_ignore_ascii_case(&h) && e.port == p));
             let _ = remove_os_known_host(&h, p);
+            self.os_known_hosts_cache = None;
             self.persist_vault(Some(ctx));
         }
     }
@@ -1592,7 +1606,11 @@ impl eframe::App for RustmiusApp {
                             vec2(26.0, 26.0),
                         );
                         let eye_resp = ui
-                            .interact(eye_r, ui.id().with("unlock_pw_eye"), egui::Sense::click())
+                            .interact(
+                                eye_r,
+                                ui.scope_id().with("unlock_pw_eye"),
+                                egui::Sense::click(),
+                            )
                             .on_hover_cursor(CursorIcon::PointingHand);
                         if eye_resp.hovered() {
                             ui.painter().rect_filled(
@@ -1693,7 +1711,7 @@ impl eframe::App for RustmiusApp {
 
         // ---- Host editor right panel (smooth slide-in/out)
         let anim_t =
-            ctx.animate_bool_with_time(egui::Id::new("host_panel_anim"), self.panel_open, 0.18);
+            ctx.animate_bool_with_time(egui::Id::unique("host_panel_anim"), self.panel_open, 0.18);
         if anim_t > 0.0 && self.active == ActiveTab::Vaults {
             if let Some(m) = &mut self.modal {
                 let mut panel_action = HostModalAction::None;

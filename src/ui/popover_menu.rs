@@ -35,7 +35,7 @@ pub fn render_popover_menu(
     open: &mut bool,
     entries: &[MenuEntry],
 ) -> Option<usize> {
-    let anim_t = ctx.animate_bool_with_time(egui::Id::new(salt).with("anim"), *open, 0.14);
+    let anim_t = ctx.animate_bool_with_time(egui::Id::unique(salt).with("anim"), *open, 0.14);
     if anim_t <= 0.01 {
         return None;
     }
@@ -68,7 +68,7 @@ pub fn render_context_menu(
     open: &mut bool,
     entries: &[MenuEntry],
 ) -> Option<usize> {
-    let anim_t = ctx.animate_bool_with_time(egui::Id::new(salt).with("anim"), *open, 0.14);
+    let anim_t = ctx.animate_bool_with_time(egui::Id::unique(salt).with("anim"), *open, 0.14);
     if anim_t <= 0.01 {
         return None;
     }
@@ -113,7 +113,7 @@ fn render_menu_at(
     let height = menu_height(entries);
 
     let mut clicked_id = None;
-    let area_resp = egui::Area::new(egui::Id::new(salt).with("area"))
+    let area_resp = egui::Area::new(egui::Id::unique(salt).with("area"))
         .order(egui::Order::Foreground)
         .fixed_pos(menu_pos)
         .show(ctx, |ui| {
@@ -161,7 +161,7 @@ fn render_menu_at(
                             vec2(width - 12.0, 34.0),
                         );
                         let resp = ui
-                            .interact(row, ui.id().with((salt, idx)), Sense::click())
+                            .interact(row, ui.scope_id().with((salt, idx)), Sense::click())
                             .on_hover_cursor(egui::CursorIcon::PointingHand);
                         if resp.hovered() {
                             let hover_bg = if is_danger {

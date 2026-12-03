@@ -439,11 +439,6 @@ async fn run_ssh(
         anyhow::bail!("SSH authentication failed for {}@{addr}", host.username);
     }
 
-    if let Some(os) = detect_remote_os(&mut session).await {
-        let _ = evt_tx.send(SshEvent::OsDetected(os));
-        ctx.request_repaint();
-    }
-
     let mut channel = session.channel_open_session().await?;
     channel
         .request_pty(false, "xterm-256color", cols, rows, 0, 0, &[])
@@ -452,6 +447,13 @@ async fn run_ssh(
 
     let _ = evt_tx.send(SshEvent::Connected);
     ctx.request_repaint();
+
+    if should_detect_remote_os(host.os)
+        && let Some(os) = detect_remote_os(&mut session).await
+    {
+        let _ = evt_tx.send(SshEvent::OsDetected(os));
+        ctx.request_repaint();
+    }
 
     loop {
         tokio::select! {
@@ -479,6 +481,10 @@ async fn run_ssh(
     }
 
     Ok(())
+}
+
+fn should_detect_remote_os(cached_os: OsKind) -> bool {
+    cached_os == OsKind::Unknown
 }
 
 async fn detect_remote_os(session: &mut Handle<ClientHandler>) -> Option<OsKind> {
@@ -598,6 +604,13 @@ mod tests {
 
         assert!(matches!(evt_rx.try_recv(), Ok(SshEvent::Output(b)) if b == b"err"));
         assert!(matches!(evt_rx.try_recv(), Ok(SshEvent::ExitStatus(42))));
+    }
+
+    #[test]
+    fn skips_remote_os_detection_when_already_cached() {
+        assert!(should_detect_remote_os(OsKind::Unknown));
+        assert!(!should_detect_remote_os(OsKind::Debian));
+        assert!(!should_detect_remote_os(OsKind::NixOS));
     }
 
     #[test]
