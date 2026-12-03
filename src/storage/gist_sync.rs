@@ -51,12 +51,13 @@ pub fn decode_encrypted_vault(encoded: &str, password: &str) -> Result<Vault> {
     decrypt_vault(&raw, password)
 }
 
-/// Merges two vaults by `id`, keeping the entry with the most recent `updated_at`
-/// while respecting deletion tombstones (`deleted_hosts`).
-pub fn merge_vaults(local: &Vault, remote: &Vault) -> Vault {
-    let mut deleted_hosts: HashMap<Uuid, DateTime<Utc>> = local.deleted_hosts.clone();
-    for (&id, &ts) in &remote.deleted_hosts {
-        deleted_hosts
+fn merge_tombstones(
+    local: &HashMap<Uuid, DateTime<Utc>>,
+    remote: &HashMap<Uuid, DateTime<Utc>>,
+) -> HashMap<Uuid, DateTime<Utc>> {
+    let mut merged = local.clone();
+    for (&id, &ts) in remote {
+        merged
             .entry(id)
             .and_modify(|existing| {
                 if ts > *existing {
@@ -65,6 +66,14 @@ pub fn merge_vaults(local: &Vault, remote: &Vault) -> Vault {
             })
             .or_insert(ts);
     }
+    merged
+}
+
+/// Merges two vaults by `id`, keeping the entry with the most recent `updated_at`
+/// while respecting deletion tombstones (`deleted_hosts`, `deleted_groups`).
+pub fn merge_vaults(local: &Vault, remote: &Vault) -> Vault {
+    let deleted_hosts = merge_tombstones(&local.deleted_hosts, &remote.deleted_hosts);
+    let deleted_groups = merge_tombstones(&local.deleted_groups, &remote.deleted_groups);
 
     let mut hosts_map: HashMap<Uuid, Host> = HashMap::new();
     for h in &local.hosts {
@@ -101,6 +110,20 @@ pub fn merge_vaults(local: &Vault, remote: &Vault) -> Vault {
             })
             .or_insert_with(|| g.clone());
     }
+    groups_map.retain(|id, group| {
+        deleted_groups
+            .get(id)
+            .map(|del_ts| group.updated_at > *del_ts)
+            .unwrap_or(true)
+    });
+
+    for host in hosts_map.values_mut() {
+        if let Some(gid) = host.group_id
+            && !groups_map.contains_key(&gid)
+        {
+            host.group_id = None;
+        }
+    }
 
     let mut known_hosts_map: HashMap<
         (String, u16, String),
@@ -123,6 +146,7 @@ pub fn merge_vaults(local: &Vault, remote: &Vault) -> Vault {
         hosts: hosts_map.into_values().collect(),
         groups: groups_map.into_values().collect(),
         deleted_hosts,
+        deleted_groups,
         known_hosts: known_hosts_map.into_values().collect(),
     }
 }
@@ -204,6 +228,14 @@ pub async fn find_existing_vault_gist(token: &str) -> Result<Option<(String, Str
 }
 
 pub async fn fetch_vault_gist(token: &str, gist_id: &str) -> Result<String> {
+    let (content, _etag) = fetch_vault_gist_with_etag(token, gist_id).await?;
+    Ok(content)
+}
+
+pub async fn fetch_vault_gist_with_etag(
+    token: &str,
+    gist_id: &str,
+) -> Result<(String, Option<String>)> {
     let client = github_client(token)?;
     let resp = client.get(format!("{GITHUB_API}/{gist_id}")).send().await?;
     if !resp.status().is_success() {
@@ -211,15 +243,32 @@ pub async fn fetch_vault_gist(token: &str, gist_id: &str) -> Result<String> {
         let text = resp.text().await.unwrap_or_default();
         bail!("GitHub API ({status}): {text}");
     }
+    let etag = resp
+        .headers()
+        .get(reqwest::header::ETAG)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
     let gist: GistResp = resp.json().await?;
     let file = gist
         .files
         .get(GIST_FILENAME)
         .context("File rustmius-vault.enc not found in Gist")?;
-    file.content.clone().context("Empty Gist content")
+    let content = file.content.clone().context("Empty Gist content")?;
+    Ok((content, etag))
 }
 
-pub async fn update_vault_gist(token: &str, gist_id: &str, encrypted_b64: &str) -> Result<()> {
+#[derive(Debug)]
+enum PatchGistOutcome {
+    Updated,
+    PreconditionFailed,
+}
+
+async fn patch_vault_gist_if_match(
+    token: &str,
+    gist_id: &str,
+    encrypted_b64: &str,
+    etag: Option<&str>,
+) -> Result<PatchGistOutcome> {
     let client = github_client(token)?;
     let body = serde_json::json!({
         "files": {
@@ -228,17 +277,73 @@ pub async fn update_vault_gist(token: &str, gist_id: &str, encrypted_b64: &str) 
             }
         }
     });
-    let resp = client
-        .patch(format!("{GITHUB_API}/{gist_id}"))
-        .json(&body)
-        .send()
-        .await?;
+    let mut req = client.patch(format!("{GITHUB_API}/{gist_id}")).json(&body);
+    if let Some(tag) = etag {
+        req = req.header(reqwest::header::IF_MATCH, tag);
+    }
+    let resp = req.send().await?;
+    if resp.status() == reqwest::StatusCode::PRECONDITION_FAILED {
+        return Ok(PatchGistOutcome::PreconditionFailed);
+    }
     if !resp.status().is_success() {
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
         bail!("GitHub API ({status}): {text}");
     }
-    Ok(())
+    Ok(PatchGistOutcome::Updated)
+}
+
+async fn pull_merge_push_with<F, FutFetch, P, FutPatch>(
+    local: &Vault,
+    password: &str,
+    mut fetch_fn: F,
+    mut patch_fn: P,
+) -> Result<Vault>
+where
+    F: FnMut() -> FutFetch,
+    FutFetch: std::future::Future<Output = Result<(String, Option<String>)>>,
+    P: FnMut(String, Option<String>) -> FutPatch,
+    FutPatch: std::future::Future<Output = Result<PatchGistOutcome>>,
+{
+    for attempt in 0..2 {
+        let (remote_b64, etag) = fetch_fn().await?;
+        let remote = decode_encrypted_vault(&remote_b64, password)?;
+        let merged = merge_vaults(local, &remote);
+        let merged_b64 = encode_encrypted_vault(&merged, password)?;
+        match patch_fn(merged_b64, etag).await? {
+            PatchGistOutcome::Updated => return Ok(merged),
+            PatchGistOutcome::PreconditionFailed if attempt == 0 => continue,
+            PatchGistOutcome::PreconditionFailed => {
+                bail!("Concurrent Gist modification conflict (HTTP 412)");
+            }
+        }
+    }
+    unreachable!()
+}
+
+pub async fn push_vault_merged(
+    token: &str,
+    gist_id: &str,
+    local: &Vault,
+    password: &str,
+) -> Result<Vault> {
+    pull_merge_push_with(
+        local,
+        password,
+        || fetch_vault_gist_with_etag(token, gist_id),
+        |b64, etag| async move {
+            patch_vault_gist_if_match(token, gist_id, &b64, etag.as_deref()).await
+        },
+    )
+    .await
+}
+
+#[allow(dead_code)]
+pub async fn update_vault_gist(token: &str, gist_id: &str, encrypted_b64: &str) -> Result<()> {
+    match patch_vault_gist_if_match(token, gist_id, encrypted_b64, None).await? {
+        PatchGistOutcome::Updated => Ok(()),
+        PatchGistOutcome::PreconditionFailed => bail!("GitHub API (412): Precondition Failed"),
+    }
 }
 
 #[cfg(test)]
@@ -263,6 +368,7 @@ mod tests {
             hosts: vec![h1],
             groups: vec![],
             deleted_hosts: HashMap::new(),
+            deleted_groups: HashMap::new(),
             known_hosts: vec![],
         };
         let remote = Vault {
@@ -270,6 +376,7 @@ mod tests {
             hosts: vec![h1_newer, h2.clone()],
             groups: vec![],
             deleted_hosts: HashMap::new(),
+            deleted_groups: HashMap::new(),
             known_hosts: vec![],
         };
 
@@ -304,6 +411,93 @@ mod tests {
         let dec = decode_encrypted_vault(&enc, "master-pass").unwrap();
         assert_eq!(dec.hosts.len(), 1);
         assert_eq!(dec.hosts[0].label, "prod");
+    }
+
+    #[tokio::test]
+    async fn pull_merge_push_retries_on_412_and_preserves_remote_hosts() {
+        use std::sync::{Arc, Mutex};
+
+        let mut local = Vault::new();
+        local.hosts.push(Host::new("from-a", "10.0.0.1", "root"));
+
+        let mut remote_b = Vault::new();
+        remote_b.hosts.push(Host::new("from-b", "10.0.0.2", "root"));
+        let remote_b_b64 = encode_encrypted_vault(&remote_b, "pw").unwrap();
+
+        let state = Arc::new(Mutex::new((remote_b_b64, 1u32, String::new())));
+
+        let merged = pull_merge_push_with(
+            &local,
+            "pw",
+            || {
+                let state = Arc::clone(&state);
+                async move {
+                    let guard = state.lock().unwrap();
+                    Ok((guard.0.clone(), Some(format!("\"v{}\"", guard.1))))
+                }
+            },
+            |new_b64, etag| {
+                let state = Arc::clone(&state);
+                async move {
+                    let mut guard = state.lock().unwrap();
+                    if guard.1 == 1 {
+                        // Simulate concurrent push between fetch and patch.
+                        guard.1 = 2;
+                        let _ = etag;
+                        return Ok(PatchGistOutcome::PreconditionFailed);
+                    }
+                    assert_eq!(etag.as_deref(), Some("\"v2\""));
+                    guard.2 = new_b64;
+                    Ok(PatchGistOutcome::Updated)
+                }
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(merged.hosts.len(), 2);
+        let pushed_raw = state.lock().unwrap().2.clone();
+        let pushed = decode_encrypted_vault(&pushed_raw, "pw").unwrap();
+        assert_eq!(pushed.hosts.len(), 2);
+    }
+
+    #[test]
+    fn clears_dangling_group_id_on_merge() {
+        let missing_group_id = Uuid::new_v4();
+        let mut h = Host::new("web", "1.1.1.1", "root");
+        h.group_id = Some(missing_group_id);
+
+        let mut local = Vault::new();
+        local.hosts.push(h);
+        let remote = Vault::new();
+
+        let merged = merge_vaults(&local, &remote);
+        assert_eq!(
+            merged.hosts[0].group_id, None,
+            "dangling group_id should be cleared when group does not exist"
+        );
+    }
+
+    #[test]
+    fn merges_vaults_respecting_deleted_group_tombstone() {
+        let mut g1 = Group::new("prod");
+        g1.updated_at = Utc::now() - Duration::minutes(10);
+        let g1_id = g1.id;
+
+        let mut h1 = Host::new("web", "1.1.1.1", "root");
+        h1.group_id = Some(g1_id);
+
+        let mut local = Vault::new();
+        local.deleted_groups.insert(g1_id, Utc::now());
+
+        let mut remote = Vault::new();
+        remote.groups.push(g1);
+        remote.hosts.push(h1);
+
+        let merged = merge_vaults(&local, &remote);
+        assert!(merged.groups.is_empty());
+        assert!(merged.deleted_groups.contains_key(&g1_id));
+        assert_eq!(merged.hosts[0].group_id, None);
     }
 
     #[test]

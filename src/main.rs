@@ -27,13 +27,21 @@ fn main() -> eframe::Result<()> {
     if let Err(err) = eframe::run_native(
         "Rustmius",
         make_options(eframe::Renderer::Wgpu),
-        Box::new(|cc| Ok(Box::new(RustmiusApp::new(cc)))),
+        Box::new(|cc| {
+            Ok(Box::new(
+                RustmiusApp::new(cc).map_err(|e| format!("{e:#}"))?,
+            ))
+        }),
     ) {
         tracing::warn!("WGPU renderer failed ({err}), falling back to Glow (OpenGL)");
         eframe::run_native(
             "Rustmius",
             make_options(eframe::Renderer::Glow),
-            Box::new(|cc| Ok(Box::new(RustmiusApp::new(cc)))),
+            Box::new(|cc| {
+                Ok(Box::new(
+                    RustmiusApp::new(cc).map_err(|e| format!("{e:#}"))?,
+                ))
+            }),
         )
     } else {
         Ok(())
