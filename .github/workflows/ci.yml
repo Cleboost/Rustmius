@@ -109,7 +109,7 @@ jobs:
         run: cargo fmt --all
 
       - name: Commit changes
-        uses: stefanzweifel/git-auto-commit-action@v5
+        uses: stefanzweifel/git-auto-commit-action@v7
         with:
           commit_message: "style: apply rustfmt"
 
@@ -148,7 +148,7 @@ jobs:
         run: cargo clippy --fix --allow-dirty --all-targets -- -D warnings
 
       - name: Commit changes
-        uses: stefanzweifel/git-auto-commit-action@v5
+        uses: stefanzweifel/git-auto-commit-action@v7
         with:
           commit_message: "fix: apply clippy suggestions"
 
