@@ -328,8 +328,75 @@ pub fn verify_host_key(
     key: &PublicKeyOrCertificate,
     vault_hosts: &[KnownHostEntry],
 ) -> HostKeyCheckResult {
+    let (algo, key_b64, _fp) = extract_key_info(key);
+
+    if let Some(path) = os_known_hosts_path()
+        && let Ok(content) = std::fs::read_to_string(path)
+        && is_key_revoked_in_str(&content, host, port, &algo, &key_b64)
+    {
+        return HostKeyCheckResult::Changed {
+            old_fingerprint: "REVOKED".to_string(),
+            old_algorithm: algo,
+        };
+    }
+
     let os_hosts = load_os_known_hosts_for(host, port);
     verify_host_key_with_os(host, port, key, vault_hosts, &os_hosts)
+}
+
+fn line_matches_host_and_algo(line: &str, host: &str, port: u16, algorithm: &str) -> bool {
+    if !line_matches_host(line, host, port) {
+        return false;
+    }
+    line.split_whitespace().nth(1) == Some(algorithm)
+}
+
+fn is_key_revoked_in_str(content: &str, host: &str, port: u16, algo: &str, key_b64: &str) -> bool {
+    for line in content.lines() {
+        let trimmed = line.trim();
+        let Some(rest) = trimmed.strip_prefix("@revoked") else {
+            continue;
+        };
+        let mut parts = rest.split_whitespace();
+        let (Some(hosts_part), Some(line_algo), Some(line_key)) =
+            (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        if line_algo == algo
+            && line_key == key_b64
+            && hosts_part.split(',').any(|token| {
+                parse_host_token(token)
+                    .is_some_and(|(h, p)| h.eq_ignore_ascii_case(host) && p == port)
+            })
+        {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn upsert_os_known_host_in_str(
+    existing: &str,
+    host: &str,
+    port: u16,
+    algorithm: &str,
+    public_key_b64: &str,
+) -> String {
+    let mut lines: Vec<String> = existing
+        .lines()
+        .filter(|l| !line_matches_host_and_algo(l, host, port, algorithm))
+        .map(|l| l.to_string())
+        .collect();
+
+    let pattern = format_host_pattern(host, port);
+    lines.push(format!("{pattern} {algorithm} {public_key_b64}"));
+
+    let mut out = lines.join("\n");
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out
 }
 
 pub fn upsert_os_known_host(
@@ -343,25 +410,14 @@ pub fn upsert_os_known_host(
         std::fs::create_dir_all(parent).context("Failed to create ~/.ssh directory")?;
     }
 
-    let mut lines: Vec<String> = if path.exists() {
-        std::fs::read_to_string(&path)
-            .unwrap_or_default()
-            .lines()
-            .filter(|l| !line_matches_host(l, host, port))
-            .map(|l| l.to_string())
-            .collect()
+    let existing = if path.exists() {
+        std::fs::read_to_string(&path).unwrap_or_default()
     } else {
-        Vec::new()
+        String::new()
     };
-
-    let pattern = format_host_pattern(host, port);
-    lines.push(format!("{pattern} {algorithm} {public_key_b64}"));
-
-    let mut out = lines.join("\n");
-    if !out.ends_with('\n') {
-        out.push('\n');
-    }
-    std::fs::write(&path, out).context("Failed to write ~/.ssh/known_hosts")?;
+    let out = upsert_os_known_host_in_str(&existing, host, port, algorithm, public_key_b64);
+    crate::storage::store::write_secure(&path, out.as_bytes())
+        .context("Failed to write ~/.ssh/known_hosts")?;
     Ok(())
 }
 
@@ -383,7 +439,8 @@ pub fn remove_os_known_host(host: &str, port: u16) -> Result<()> {
     if !out.is_empty() && !out.ends_with('\n') {
         out.push('\n');
     }
-    std::fs::write(&path, out).context("Failed to update ~/.ssh/known_hosts")?;
+    crate::storage::store::write_secure(&path, out.as_bytes())
+        .context("Failed to update ~/.ssh/known_hosts")?;
     Ok(())
 }
 
@@ -391,6 +448,46 @@ pub fn remove_os_known_host(host: &str, port: u16) -> Result<()> {
 mod tests {
     use super::*;
     use russh::keys::{Algorithm, PrivateKey};
+
+    #[test]
+    fn upsert_preserves_other_algorithms_for_same_host() {
+        let existing = "example.com ssh-rsa AAAAB3NzaC1yc2Eold\nexample.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5old\n";
+        let updated = upsert_os_known_host_in_str(
+            existing,
+            "example.com",
+            22,
+            "ssh-ed25519",
+            "AAAAC3NzaC1lZDI1NTE5new",
+        );
+        assert!(
+            updated.contains("example.com ssh-rsa AAAAB3NzaC1yc2Eold"),
+            "ssh-rsa entry for same host must be preserved"
+        );
+        assert!(
+            !updated.contains("AAAAC3NzaC1lZDI1NTE5old"),
+            "old ssh-ed25519 entry should be replaced"
+        );
+        assert!(updated.contains("example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5new"));
+    }
+
+    #[test]
+    fn detects_revoked_known_host_key() {
+        let content = "@revoked example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5revoked\n";
+        assert!(is_key_revoked_in_str(
+            content,
+            "example.com",
+            22,
+            "ssh-ed25519",
+            "AAAAC3NzaC1lZDI1NTE5revoked"
+        ));
+        assert!(!is_key_revoked_in_str(
+            content,
+            "example.com",
+            22,
+            "ssh-ed25519",
+            "AAAAC3NzaC1lZDI1NTE5other"
+        ));
+    }
 
     #[test]
     fn line_matches_host_supports_openssh_hashed_entries() {
