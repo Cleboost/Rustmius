@@ -229,6 +229,7 @@ pub fn load_plain_vault(path: &Path) -> Result<Vault> {
                 quarantine_corrupted_file(path);
                 return Ok(recovered);
             }
+            quarantine_corrupted_file(path);
             Err(primary_err.into())
         }
     }
@@ -370,6 +371,26 @@ mod tests {
         let recovered = load_plain_vault(&vault_path).unwrap();
         assert_eq!(recovered.hosts.len(), 1);
         assert_eq!(recovered.hosts[0].label, "alpha");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quarantines_unrecoverable_corrupted_vault_before_returning_err() {
+        let dir = std::env::temp_dir().join(format!("rustmius_test_unrec_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let vault_path = dir.join("vault.json");
+        fs::write(&vault_path, "not-json-at-all").unwrap();
+
+        assert!(load_plain_vault(&vault_path).is_err());
+        assert!(!vault_path.exists());
+        let has_quarantined = fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).any(|e| {
+            e.file_name()
+                .to_str()
+                .is_some_and(|n| n.starts_with("vault.json.corrupted."))
+        });
+        assert!(has_quarantined);
 
         let _ = fs::remove_dir_all(&dir);
     }
