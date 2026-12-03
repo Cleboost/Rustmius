@@ -40,6 +40,10 @@
 
             buildInputs = libs ++ (with pkgs; [ openssl aws-lc ]);
 
+            preCheck = ''
+              export HOME=$(mktemp -d)
+            '';
+
             postInstall = ''
               wrapProgram $out/bin/rustmius \
                 --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath libs}
