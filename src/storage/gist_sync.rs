@@ -51,12 +51,13 @@ pub fn decode_encrypted_vault(encoded: &str, password: &str) -> Result<Vault> {
     decrypt_vault(&raw, password)
 }
 
-/// Merges two vaults by `id`, keeping the entry with the most recent `updated_at`
-/// while respecting deletion tombstones (`deleted_hosts`).
-pub fn merge_vaults(local: &Vault, remote: &Vault) -> Vault {
-    let mut deleted_hosts: HashMap<Uuid, DateTime<Utc>> = local.deleted_hosts.clone();
-    for (&id, &ts) in &remote.deleted_hosts {
-        deleted_hosts
+fn merge_tombstones(
+    local: &HashMap<Uuid, DateTime<Utc>>,
+    remote: &HashMap<Uuid, DateTime<Utc>>,
+) -> HashMap<Uuid, DateTime<Utc>> {
+    let mut merged = local.clone();
+    for (&id, &ts) in remote {
+        merged
             .entry(id)
             .and_modify(|existing| {
                 if ts > *existing {
@@ -65,6 +66,14 @@ pub fn merge_vaults(local: &Vault, remote: &Vault) -> Vault {
             })
             .or_insert(ts);
     }
+    merged
+}
+
+/// Merges two vaults by `id`, keeping the entry with the most recent `updated_at`
+/// while respecting deletion tombstones (`deleted_hosts`, `deleted_groups`).
+pub fn merge_vaults(local: &Vault, remote: &Vault) -> Vault {
+    let deleted_hosts = merge_tombstones(&local.deleted_hosts, &remote.deleted_hosts);
+    let deleted_groups = merge_tombstones(&local.deleted_groups, &remote.deleted_groups);
 
     let mut hosts_map: HashMap<Uuid, Host> = HashMap::new();
     for h in &local.hosts {
@@ -101,6 +110,20 @@ pub fn merge_vaults(local: &Vault, remote: &Vault) -> Vault {
             })
             .or_insert_with(|| g.clone());
     }
+    groups_map.retain(|id, group| {
+        deleted_groups
+            .get(id)
+            .map(|del_ts| group.updated_at > *del_ts)
+            .unwrap_or(true)
+    });
+
+    for host in hosts_map.values_mut() {
+        if let Some(gid) = host.group_id
+            && !groups_map.contains_key(&gid)
+        {
+            host.group_id = None;
+        }
+    }
 
     let mut known_hosts_map: HashMap<
         (String, u16, String),
@@ -123,6 +146,7 @@ pub fn merge_vaults(local: &Vault, remote: &Vault) -> Vault {
         hosts: hosts_map.into_values().collect(),
         groups: groups_map.into_values().collect(),
         deleted_hosts,
+        deleted_groups,
         known_hosts: known_hosts_map.into_values().collect(),
     }
 }
@@ -344,6 +368,7 @@ mod tests {
             hosts: vec![h1],
             groups: vec![],
             deleted_hosts: HashMap::new(),
+            deleted_groups: HashMap::new(),
             known_hosts: vec![],
         };
         let remote = Vault {
@@ -351,6 +376,7 @@ mod tests {
             hosts: vec![h1_newer, h2.clone()],
             groups: vec![],
             deleted_hosts: HashMap::new(),
+            deleted_groups: HashMap::new(),
             known_hosts: vec![],
         };
 
@@ -433,6 +459,45 @@ mod tests {
         let pushed_raw = state.lock().unwrap().2.clone();
         let pushed = decode_encrypted_vault(&pushed_raw, "pw").unwrap();
         assert_eq!(pushed.hosts.len(), 2);
+    }
+
+    #[test]
+    fn clears_dangling_group_id_on_merge() {
+        let missing_group_id = Uuid::new_v4();
+        let mut h = Host::new("web", "1.1.1.1", "root");
+        h.group_id = Some(missing_group_id);
+
+        let mut local = Vault::new();
+        local.hosts.push(h);
+        let remote = Vault::new();
+
+        let merged = merge_vaults(&local, &remote);
+        assert_eq!(
+            merged.hosts[0].group_id, None,
+            "dangling group_id should be cleared when group does not exist"
+        );
+    }
+
+    #[test]
+    fn merges_vaults_respecting_deleted_group_tombstone() {
+        let mut g1 = Group::new("prod");
+        g1.updated_at = Utc::now() - Duration::minutes(10);
+        let g1_id = g1.id;
+
+        let mut h1 = Host::new("web", "1.1.1.1", "root");
+        h1.group_id = Some(g1_id);
+
+        let mut local = Vault::new();
+        local.deleted_groups.insert(g1_id, Utc::now());
+
+        let mut remote = Vault::new();
+        remote.groups.push(g1);
+        remote.hosts.push(h1);
+
+        let merged = merge_vaults(&local, &remote);
+        assert!(merged.groups.is_empty());
+        assert!(merged.deleted_groups.contains_key(&g1_id));
+        assert_eq!(merged.hosts[0].group_id, None);
     }
 
     #[test]
