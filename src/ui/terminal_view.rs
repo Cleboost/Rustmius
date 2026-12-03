@@ -131,6 +131,26 @@ fn brighten_ansi(color: AnsiColor) -> AnsiColor {
     }
 }
 
+const TERM_PAD: f32 = 12.0;
+
+pub fn compute_grid_size(avail: Vec2, cell_w: f32, cell_h: f32) -> (usize, usize) {
+    let inner_w = (avail.x - TERM_PAD * 2.0).max(cell_w * 10.0);
+    let inner_h = (avail.y - TERM_PAD * 2.0).max(cell_h * 4.0);
+    let cols = ((inner_w / cell_w).floor() as usize).max(10);
+    let rows = ((inner_h / cell_h).floor() as usize).max(4);
+    (cols, rows)
+}
+
+pub fn estimate_terminal_grid(ctx: &egui::Context, font_size: f32, avail: Vec2) -> (usize, usize) {
+    let font_id = FontId::monospace(font_size);
+    let (cell_w, cell_h) = ctx.fonts_mut(|f| {
+        let w = f.glyph_width(&font_id, 'W');
+        let h = f.row_height(&font_id);
+        (w.max(6.0), h.max(12.0))
+    });
+    compute_grid_size(avail, cell_w, cell_h)
+}
+
 pub fn render_terminal(
     ui: &mut Ui,
     terminal: &mut TerminalState,
@@ -147,12 +167,9 @@ pub fn render_terminal(
         (w.max(6.0), h.max(12.0))
     });
 
-    const PAD: f32 = 12.0;
+    const PAD: f32 = TERM_PAD;
     let avail = ui.available_size();
-    let inner_w = (avail.x - PAD * 2.0).max(cell_w * 10.0);
-    let inner_h = (avail.y - PAD * 2.0).max(cell_h * 4.0);
-    let cols = ((inner_w / cell_w).floor() as usize).max(10);
-    let rows = ((inner_h / cell_h).floor() as usize).max(4);
+    let (cols, rows) = compute_grid_size(avail, cell_w, cell_h);
 
     if terminal.resize(cols, rows) {
         let _ = cmd_tx.send(SshCommand::Resize {
@@ -210,10 +227,11 @@ pub fn render_terminal(
     let mut link_state: LinkHoverState =
         ui.data_mut(|d| d.get_temp(link_state_id).unwrap_or_default());
 
-    let (now, ctrl_down, pointer_pos) = ui.input(|i| {
+    let (now, ctrl_down, alt_down, pointer_pos) = ui.input(|i| {
         (
             i.time,
             i.modifiers.ctrl || i.modifiers.command,
+            i.modifiers.alt,
             i.pointer.hover_pos(),
         )
     });
@@ -511,7 +529,15 @@ pub fn render_terminal(
                     link_state.popover_open = false;
                 }
                 Event::Text(text) if has_focus => {
-                    let _ = cmd_tx.send(SshCommand::Data(text.into_bytes()));
+                    let bytes = if alt_down && !ctrl_down {
+                        let mut v = Vec::with_capacity(1 + text.len());
+                        v.push(0x1b);
+                        v.extend_from_slice(text.as_bytes());
+                        v
+                    } else {
+                        text.into_bytes()
+                    };
+                    let _ = cmd_tx.send(SshCommand::Data(bytes));
                     link_state.popover_open = false;
                 }
                 Event::Key {
@@ -540,12 +566,17 @@ pub fn render_terminal(
                     if modifiers.ctrl
                         && let Some(byte) = ctrl_key_byte(key)
                     {
-                        let _ = cmd_tx.send(SshCommand::Data(vec![byte]));
+                        let bytes = if modifiers.alt {
+                            vec![0x1b, byte]
+                        } else {
+                            vec![byte]
+                        };
+                        let _ = cmd_tx.send(SshCommand::Data(bytes));
                         link_state.popover_open = false;
                         continue;
                     }
-                    if let Some(seq) = special_key_bytes(key) {
-                        let _ = cmd_tx.send(SshCommand::Data(seq.to_vec()));
+                    if let Some(seq) = encode_key_event(key, modifiers, terminal.is_app_cursor()) {
+                        let _ = cmd_tx.send(SshCommand::Data(seq));
                         link_state.popover_open = false;
                     }
                 }
@@ -1299,22 +1330,166 @@ fn ctrl_key_byte(key: Key) -> Option<u8> {
     Some(b)
 }
 
-fn special_key_bytes(key: Key) -> Option<&'static [u8]> {
-    let seq: &'static [u8] = match key {
-        Key::Enter => b"\r",
-        Key::Backspace => b"\x7f",
-        Key::Tab => b"\t",
-        Key::Escape => b"\x1b",
-        Key::ArrowUp => b"\x1b[A",
-        Key::ArrowDown => b"\x1b[B",
-        Key::ArrowRight => b"\x1b[C",
-        Key::ArrowLeft => b"\x1b[D",
-        Key::Home => b"\x1b[H",
-        Key::End => b"\x1b[F",
-        Key::PageUp => b"\x1b[5~",
-        Key::PageDown => b"\x1b[6~",
-        Key::Delete => b"\x1b[3~",
-        _ => return None,
-    };
-    Some(seq)
+fn xterm_modifier(modifiers: egui::Modifiers) -> Option<u8> {
+    let mut code = 1u8;
+    if modifiers.shift {
+        code += 1;
+    }
+    if modifiers.alt {
+        code += 2;
+    }
+    if modifiers.ctrl {
+        code += 4;
+    }
+    (code > 1).then_some(code)
+}
+
+fn encode_key_event(key: Key, modifiers: egui::Modifiers, app_cursor: bool) -> Option<Vec<u8>> {
+    let mod_param = xterm_modifier(modifiers);
+    match key {
+        Key::Enter => Some(if modifiers.alt {
+            b"\x1b\r".to_vec()
+        } else {
+            b"\r".to_vec()
+        }),
+        Key::Backspace => Some(if modifiers.alt {
+            b"\x1b\x7f".to_vec()
+        } else {
+            b"\x7f".to_vec()
+        }),
+        Key::Tab => Some(if modifiers.shift {
+            b"\x1b[Z".to_vec()
+        } else {
+            b"\t".to_vec()
+        }),
+        Key::Escape => Some(b"\x1b".to_vec()),
+        Key::ArrowUp | Key::ArrowDown | Key::ArrowRight | Key::ArrowLeft | Key::Home | Key::End => {
+            let final_ch = match key {
+                Key::ArrowUp => 'A',
+                Key::ArrowDown => 'B',
+                Key::ArrowRight => 'C',
+                Key::ArrowLeft => 'D',
+                Key::Home => 'H',
+                Key::End => 'F',
+                _ => unreachable!(),
+            };
+            if let Some(m) = mod_param {
+                Some(format!("\x1b[1;{m}{final_ch}").into_bytes())
+            } else if app_cursor {
+                Some(format!("\x1bO{final_ch}").into_bytes())
+            } else {
+                Some(format!("\x1b[{final_ch}").into_bytes())
+            }
+        }
+        Key::Insert | Key::Delete | Key::PageUp | Key::PageDown => {
+            let num = match key {
+                Key::Insert => 2,
+                Key::Delete => 3,
+                Key::PageUp => 5,
+                Key::PageDown => 6,
+                _ => unreachable!(),
+            };
+            if let Some(m) = mod_param {
+                Some(format!("\x1b[{num};{m}~").into_bytes())
+            } else {
+                Some(format!("\x1b[{num}~").into_bytes())
+            }
+        }
+        Key::F1 | Key::F2 | Key::F3 | Key::F4 => {
+            let final_ch = match key {
+                Key::F1 => 'P',
+                Key::F2 => 'Q',
+                Key::F3 => 'R',
+                Key::F4 => 'S',
+                _ => unreachable!(),
+            };
+            if let Some(m) = mod_param {
+                Some(format!("\x1b[1;{m}{final_ch}").into_bytes())
+            } else {
+                Some(format!("\x1bO{final_ch}").into_bytes())
+            }
+        }
+        Key::F5 | Key::F6 | Key::F7 | Key::F8 | Key::F9 | Key::F10 | Key::F11 | Key::F12 => {
+            let num = match key {
+                Key::F5 => 15,
+                Key::F6 => 17,
+                Key::F7 => 18,
+                Key::F8 => 19,
+                Key::F9 => 20,
+                Key::F10 => 21,
+                Key::F11 => 23,
+                Key::F12 => 24,
+                _ => unreachable!(),
+            };
+            if let Some(m) = mod_param {
+                Some(format!("\x1b[{num};{m}~").into_bytes())
+            } else {
+                Some(format!("\x1b[{num}~").into_bytes())
+            }
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encodes_app_cursor_arrows_and_modifiers() {
+        let none = egui::Modifiers::NONE;
+        assert_eq!(
+            encode_key_event(Key::ArrowUp, none, false).unwrap(),
+            b"\x1b[A"
+        );
+        assert_eq!(
+            encode_key_event(Key::ArrowUp, none, true).unwrap(),
+            b"\x1bOA"
+        );
+
+        let ctrl = egui::Modifiers::CTRL;
+        assert_eq!(
+            encode_key_event(Key::ArrowRight, ctrl, false).unwrap(),
+            b"\x1b[1;5C"
+        );
+        assert_eq!(
+            encode_key_event(Key::ArrowLeft, egui::Modifiers::ALT, true).unwrap(),
+            b"\x1b[1;3D"
+        );
+    }
+
+    #[test]
+    fn encodes_function_keys_insert_shift_tab_and_alt_backspace() {
+        let none = egui::Modifiers::NONE;
+        assert_eq!(encode_key_event(Key::F1, none, false).unwrap(), b"\x1bOP");
+        assert_eq!(encode_key_event(Key::F5, none, false).unwrap(), b"\x1b[15~");
+        assert_eq!(
+            encode_key_event(Key::F12, none, false).unwrap(),
+            b"\x1b[24~"
+        );
+        assert_eq!(
+            encode_key_event(Key::Insert, none, false).unwrap(),
+            b"\x1b[2~"
+        );
+        assert_eq!(
+            encode_key_event(Key::Tab, egui::Modifiers::SHIFT, false).unwrap(),
+            b"\x1b[Z"
+        );
+        assert_eq!(
+            encode_key_event(Key::Backspace, egui::Modifiers::ALT, false).unwrap(),
+            b"\x1b\x7f"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compute_grid_size_scales_with_viewport() {
+        let (cols, rows) = compute_grid_size(vec2(1224.0, 744.0), 10.0, 20.0);
+        assert_eq!(cols, 120);
+        assert_eq!(rows, 36);
+    }
 }

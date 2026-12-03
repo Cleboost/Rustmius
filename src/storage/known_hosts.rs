@@ -277,43 +277,59 @@ fn load_os_known_hosts_for(host: &str, port: u16) -> Vec<KnownHostEntry> {
     load_os_known_hosts_for_str(&content, host, port)
 }
 
+fn check_entries_for_host(
+    entries: &[KnownHostEntry],
+    host: &str,
+    port: u16,
+    algo: &str,
+    key_b64: &str,
+) -> Option<HostKeyCheckResult> {
+    let mut mismatch: Option<&KnownHostEntry> = None;
+    for entry in entries
+        .iter()
+        .filter(|e| e.host.eq_ignore_ascii_case(host) && e.port == port && e.algorithm == algo)
+    {
+        if entry.public_key_b64 == key_b64 {
+            return Some(HostKeyCheckResult::Trusted);
+        }
+        if mismatch.is_none() {
+            mismatch = Some(entry);
+        }
+    }
+    mismatch.map(|entry| HostKeyCheckResult::Changed {
+        old_fingerprint: entry.fingerprint_sha256.clone(),
+        old_algorithm: entry.algorithm.clone(),
+    })
+}
+
+pub fn verify_host_key_with_os(
+    host: &str,
+    port: u16,
+    key: &PublicKeyOrCertificate,
+    vault_hosts: &[KnownHostEntry],
+    os_hosts: &[KnownHostEntry],
+) -> HostKeyCheckResult {
+    let (algo, key_b64, _fp) = extract_key_info(key);
+
+    if let Some(res) = check_entries_for_host(vault_hosts, host, port, &algo, &key_b64) {
+        return res;
+    }
+
+    if let Some(res) = check_entries_for_host(os_hosts, host, port, &algo, &key_b64) {
+        return res;
+    }
+
+    HostKeyCheckResult::Unknown
+}
+
 pub fn verify_host_key(
     host: &str,
     port: u16,
     key: &PublicKeyOrCertificate,
     vault_hosts: &[KnownHostEntry],
 ) -> HostKeyCheckResult {
-    let (_algo, key_b64, _fp) = extract_key_info(key);
-
-    // Check vault first, then OS ~/.ssh/known_hosts.
-    if let Some(entry) = vault_hosts
-        .iter()
-        .find(|e| e.host.eq_ignore_ascii_case(host) && e.port == port)
-    {
-        if entry.public_key_b64 == key_b64 {
-            return HostKeyCheckResult::Trusted;
-        }
-        return HostKeyCheckResult::Changed {
-            old_fingerprint: entry.fingerprint_sha256.clone(),
-            old_algorithm: entry.algorithm.clone(),
-        };
-    }
-
     let os_hosts = load_os_known_hosts_for(host, port);
-    if let Some(entry) = os_hosts
-        .iter()
-        .find(|e| e.host.eq_ignore_ascii_case(host) && e.port == port)
-    {
-        if entry.public_key_b64 == key_b64 {
-            return HostKeyCheckResult::Trusted;
-        }
-        return HostKeyCheckResult::Changed {
-            old_fingerprint: entry.fingerprint_sha256.clone(),
-            old_algorithm: entry.algorithm.clone(),
-        };
-    }
-
-    HostKeyCheckResult::Unknown
+    verify_host_key_with_os(host, port, key, vault_hosts, &os_hosts)
 }
 
 pub fn upsert_os_known_host(
@@ -374,6 +390,7 @@ pub fn remove_os_known_host(host: &str, port: u16) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use russh::keys::{Algorithm, PrivateKey};
 
     #[test]
     fn line_matches_host_supports_openssh_hashed_entries() {
@@ -393,6 +410,92 @@ mod tests {
         assert_eq!(
             entries[0].public_key_b64,
             "AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
+        );
+    }
+
+    fn make_test_ed25519_key() -> PublicKeyOrCertificate {
+        let sk = PrivateKey::random(&mut rand::rng(), Algorithm::Ed25519).unwrap();
+        PublicKeyOrCertificate::PublicKey {
+            key: sk.public_key().clone(),
+            hash_alg: None,
+        }
+    }
+
+    #[test]
+    fn verify_host_key_matches_by_algorithm_when_multiple_algorithms_exist() {
+        let ed_key = make_test_ed25519_key();
+        let (ed_algo, ed_b64, ed_fp) = extract_key_info(&ed_key);
+
+        let vault_hosts = vec![
+            KnownHostEntry {
+                host: "example.com".to_string(),
+                port: 22,
+                algorithm: "ssh-rsa".to_string(),
+                public_key_b64: "AAAAB3NzaC1yc2EAAAADAQABAAABAQCfakeRsaKey".to_string(),
+                fingerprint_sha256: "SHA256:fakeRsa".to_string(),
+                added_at: 100,
+            },
+            KnownHostEntry {
+                host: "example.com".to_string(),
+                port: 22,
+                algorithm: ed_algo,
+                public_key_b64: ed_b64,
+                fingerprint_sha256: ed_fp,
+                added_at: 100,
+            },
+        ];
+
+        let res = verify_host_key_with_os("example.com", 22, &ed_key, &vault_hosts, &[]);
+        assert!(
+            matches!(res, HostKeyCheckResult::Trusted),
+            "expected Trusted when matching algorithm exists after another algorithm, got {res:?}"
+        );
+    }
+
+    #[test]
+    fn verify_host_key_returns_unknown_for_unseen_algorithm() {
+        let ed_key = make_test_ed25519_key();
+        let os_hosts = vec![KnownHostEntry {
+            host: "example.com".to_string(),
+            port: 22,
+            algorithm: "ssh-rsa".to_string(),
+            public_key_b64: "AAAAB3NzaC1yc2EAAAADAQABAAABAQCfakeRsaKey".to_string(),
+            fingerprint_sha256: "SHA256:fakeRsa".to_string(),
+            added_at: 100,
+        }];
+
+        let res = verify_host_key_with_os("example.com", 22, &ed_key, &[], &os_hosts);
+        assert!(
+            matches!(res, HostKeyCheckResult::Unknown),
+            "expected Unknown when only another algorithm is known, got {res:?}"
+        );
+    }
+
+    #[test]
+    fn verify_host_key_detects_changed_key_for_same_algorithm() {
+        let old_key = make_test_ed25519_key();
+        let new_key = make_test_ed25519_key();
+        let (algo, old_b64, old_fp) = extract_key_info(&old_key);
+
+        let vault_hosts = vec![KnownHostEntry {
+            host: "example.com".to_string(),
+            port: 22,
+            algorithm: algo.clone(),
+            public_key_b64: old_b64,
+            fingerprint_sha256: old_fp.clone(),
+            added_at: 100,
+        }];
+
+        let res = verify_host_key_with_os("example.com", 22, &new_key, &vault_hosts, &[]);
+        assert!(
+            matches!(
+                res,
+                HostKeyCheckResult::Changed {
+                    ref old_fingerprint,
+                    ref old_algorithm
+                } if old_fingerprint == &old_fp && old_algorithm == &algo
+            ),
+            "expected Changed for mismatched key of same algorithm, got {res:?}"
         );
     }
 }

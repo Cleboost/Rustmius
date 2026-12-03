@@ -1,10 +1,37 @@
-use alacritty_terminal::event::VoidListener;
+use alacritty_terminal::event::{Event as AlacrittyEvent, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::{Config, Term, TermMode, test::TermSize};
 use alacritty_terminal::vte::ansi::Processor;
+use std::sync::{Arc, Mutex};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TermEvent {
+    PtyWrite(String),
+    Title(String),
+    ClipboardStore(String),
+}
+
+#[derive(Clone, Default)]
+pub struct TermEventListener {
+    events: Arc<Mutex<Vec<TermEvent>>>,
+}
+
+impl EventListener for TermEventListener {
+    fn send_event(&self, event: AlacrittyEvent) {
+        let mapped = match event {
+            AlacrittyEvent::PtyWrite(text) => TermEvent::PtyWrite(text),
+            AlacrittyEvent::Title(title) if !title.is_empty() => TermEvent::Title(title),
+            AlacrittyEvent::ClipboardStore(_, text) => TermEvent::ClipboardStore(text),
+            _ => return,
+        };
+        if let Ok(mut guard) = self.events.lock() {
+            guard.push(mapped);
+        }
+    }
+}
 
 /// A detected clickable link in the visible terminal viewport.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,7 +43,8 @@ pub struct DetectedLink {
 }
 
 pub struct TerminalState {
-    term: Term<VoidListener>,
+    term: Term<TermEventListener>,
+    listener: TermEventListener,
     processor: Processor,
     cols: usize,
     rows: usize,
@@ -26,12 +54,22 @@ impl TerminalState {
     pub fn new(cols: usize, rows: usize) -> Self {
         let size = TermSize::new(cols.max(1), rows.max(1));
         let config = Config::default();
-        let term = Term::new(config, &size, VoidListener);
+        let listener = TermEventListener::default();
+        let term = Term::new(config, &size, listener.clone());
         Self {
             term,
+            listener,
             processor: Processor::new(),
             cols: cols.max(1),
             rows: rows.max(1),
+        }
+    }
+
+    pub fn drain_events(&self) -> Vec<TermEvent> {
+        if let Ok(mut guard) = self.listener.events.lock() {
+            std::mem::take(&mut *guard)
+        } else {
+            Vec::new()
         }
     }
 
@@ -72,7 +110,7 @@ impl TerminalState {
         }
     }
 
-    pub fn term(&self) -> &Term<VoidListener> {
+    pub fn term(&self) -> &Term<TermEventListener> {
         &self.term
     }
 
@@ -106,6 +144,10 @@ impl TerminalState {
 
     pub fn is_bracketed_paste(&self) -> bool {
         self.term.mode().contains(TermMode::BRACKETED_PASTE)
+    }
+
+    pub fn is_app_cursor(&self) -> bool {
+        self.term.mode().contains(TermMode::APP_CURSOR)
     }
 
     /// Detects a link (OSC 8 hyperlink or plain-text URL, including wrapped lines)
@@ -410,5 +452,15 @@ mod tests {
         assert_eq!(link.url, "https://rustmius.dev");
         assert_eq!(link.segments, vec![(0, 6, 9)]);
         assert!(state.link_at(0, 0).is_none());
+    }
+
+    #[test]
+    fn emits_pty_write_title_and_clipboard_events() {
+        let mut term = TerminalState::new(80, 24);
+        term.feed_bytes(b"\x1b[6n\x1b]0;my-ssh-title\x07\x1b]52;c;aGVsbG8=\x07");
+        let events = term.drain_events();
+        assert!(events.contains(&TermEvent::PtyWrite("\x1b[1;1R".to_string())));
+        assert!(events.contains(&TermEvent::Title("my-ssh-title".to_string())));
+        assert!(events.contains(&TermEvent::ClipboardStore("hello".to_string())));
     }
 }
