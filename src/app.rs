@@ -1,5 +1,6 @@
 use crate::core::ssh::{
-    HostKeyDecision, HostKeyPrompt, SshCommand, SshEvent, SshSession, spawn_ssh_session,
+    CredentialKind, CredentialPrompt, HostKeyDecision, HostKeyPrompt, SshCommand, SshEvent,
+    SshSession, spawn_ssh_session,
 };
 use crate::core::terminal::{TermEvent, TerminalState};
 use crate::i18n::tr;
@@ -133,6 +134,14 @@ pub struct RustmiusApp {
     sync_tx: mpsc::UnboundedSender<SyncEvent>,
     sync_rx: mpsc::UnboundedReceiver<SyncEvent>,
     pending_host_key: Option<PendingHostKey>,
+    pending_credentials: std::collections::VecDeque<PendingCredential>,
+}
+
+struct PendingCredential {
+    tab_id: Uuid,
+    prompt: CredentialPrompt,
+    input: String,
+    reply: std::sync::Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<Option<String>>>>>,
 }
 
 struct PendingHostKey {
@@ -209,6 +218,7 @@ impl RustmiusApp {
             sync_tx,
             sync_rx,
             pending_host_key: None,
+            pending_credentials: std::collections::VecDeque::new(),
         };
         if initial_pull {
             app.spawn_pull(cc.egui_ctx.clone());
@@ -471,6 +481,7 @@ impl RustmiusApp {
     fn close_session(&mut self, id: Uuid) {
         if let Some(pos) = self.tabs.iter().position(|t| t.id == id) {
             let removed = self.tabs.remove(pos);
+            self.pending_credentials.retain(|c| c.tab_id != id);
             if removed.state.is_connected() {
                 let _ = removed.ssh.cmd_tx.send(SshCommand::Close);
             } else {
@@ -537,6 +548,14 @@ impl RustmiusApp {
                     }
                     SshEvent::HostKeyVerification(prompt, reply) => {
                         self.pending_host_key = Some(PendingHostKey { prompt, reply });
+                    }
+                    SshEvent::CredentialPrompt(prompt, reply) => {
+                        self.pending_credentials.push_back(PendingCredential {
+                            tab_id: tab.id,
+                            prompt,
+                            input: String::new(),
+                            reply,
+                        });
                     }
                 }
             }
@@ -1057,6 +1076,99 @@ impl RustmiusApp {
             }
         } else {
             self.pending_host_key = Some(pending);
+        }
+    }
+
+    fn render_credential_modal(&mut self, ctx: &egui::Context) {
+        let Some(mut pending) = self.pending_credentials.pop_front() else {
+            return;
+        };
+        let screen = ctx.content_rect();
+        egui::Area::new(egui::Id::new("credential_prompt_backdrop"))
+            .order(egui::Order::Middle)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let _ = ui.allocate_response(screen.size(), egui::Sense::click());
+                ui.painter()
+                    .rect_filled(screen, 0.0, Color32::from_black_alpha(95));
+            });
+
+        let mut outcome: Option<Option<String>> = None;
+        egui::Window::new("credential_prompt_modal")
+            .title_bar(false)
+            .resizable(false)
+            .collapsible(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .fixed_size(egui::vec2(400.0, 0.0))
+            .order(egui::Order::Foreground)
+            .frame(
+                egui::Frame::NONE
+                    .fill(Color32::from_rgb(0xE8, 0xED, 0xEF))
+                    .stroke(Stroke::new(1.0, theme::SEPARATOR))
+                    .corner_radius(CornerRadius::same(12))
+                    .inner_margin(egui::Margin::same(22)),
+            )
+            .show(ctx, |ui| {
+                let title = match &pending.prompt.kind {
+                    CredentialKind::Password => "SSH Password Required",
+                    CredentialKind::KeyPassphrase { .. } => "Private Key Passphrase",
+                };
+                ui.label(
+                    RichText::new(title)
+                        .font(theme::semibold(15.0))
+                        .color(theme::TEXT_PRIMARY),
+                );
+                ui.add_space(6.0);
+                let subtitle = match &pending.prompt.kind {
+                    CredentialKind::Password => {
+                        format!("{}@{}", pending.prompt.username, pending.prompt.host)
+                    }
+                    CredentialKind::KeyPassphrase { key_path } => {
+                        format!(
+                            "{}@{} ({key_path})",
+                            pending.prompt.username, pending.prompt.host
+                        )
+                    }
+                };
+                ui.label(
+                    RichText::new(subtitle)
+                        .font(egui::FontId::proportional(12.5))
+                        .color(theme::TEXT_MUTED),
+                );
+                ui.add_space(12.0);
+                let resp = ui.add(
+                    egui::TextEdit::singleline(&mut pending.input)
+                        .password(true)
+                        .desired_width(f32::INFINITY),
+                );
+                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    outcome = Some(Some(pending.input.clone()));
+                }
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Cancel").clicked() {
+                        outcome = Some(None);
+                    }
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("Connect").color(Color32::WHITE))
+                                .fill(theme::ACCENT_BLUE),
+                        )
+                        .clicked()
+                    {
+                        outcome = Some(Some(pending.input.clone()));
+                    }
+                });
+            });
+
+        if let Some(res) = outcome {
+            if let Ok(mut guard) = pending.reply.lock()
+                && let Some(tx) = guard.take()
+            {
+                let _ = tx.send(res);
+            }
+        } else {
+            self.pending_credentials.push_front(pending);
         }
     }
 
@@ -1667,6 +1779,7 @@ impl eframe::App for RustmiusApp {
             let _ = save_app_settings(&self.settings_path, &self.app_settings);
         }
         self.render_host_key_modal(ctx);
+        self.render_credential_modal(ctx);
         match sync_action {
             SyncUiAction::CreateNew { token, password } => {
                 if let Err(err) = validate_master_password(&password) {
