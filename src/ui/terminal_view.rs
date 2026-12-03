@@ -131,6 +131,26 @@ fn brighten_ansi(color: AnsiColor) -> AnsiColor {
     }
 }
 
+const TERM_PAD: f32 = 12.0;
+
+pub fn compute_grid_size(avail: Vec2, cell_w: f32, cell_h: f32) -> (usize, usize) {
+    let inner_w = (avail.x - TERM_PAD * 2.0).max(cell_w * 10.0);
+    let inner_h = (avail.y - TERM_PAD * 2.0).max(cell_h * 4.0);
+    let cols = ((inner_w / cell_w).floor() as usize).max(10);
+    let rows = ((inner_h / cell_h).floor() as usize).max(4);
+    (cols, rows)
+}
+
+pub fn estimate_terminal_grid(ctx: &egui::Context, font_size: f32, avail: Vec2) -> (usize, usize) {
+    let font_id = FontId::monospace(font_size);
+    let (cell_w, cell_h) = ctx.fonts_mut(|f| {
+        let w = f.glyph_width(&font_id, 'W');
+        let h = f.row_height(&font_id);
+        (w.max(6.0), h.max(12.0))
+    });
+    compute_grid_size(avail, cell_w, cell_h)
+}
+
 pub fn render_terminal(
     ui: &mut Ui,
     terminal: &mut TerminalState,
@@ -147,12 +167,9 @@ pub fn render_terminal(
         (w.max(6.0), h.max(12.0))
     });
 
-    const PAD: f32 = 12.0;
+    const PAD: f32 = TERM_PAD;
     let avail = ui.available_size();
-    let inner_w = (avail.x - PAD * 2.0).max(cell_w * 10.0);
-    let inner_h = (avail.y - PAD * 2.0).max(cell_h * 4.0);
-    let cols = ((inner_w / cell_w).floor() as usize).max(10);
-    let rows = ((inner_h / cell_h).floor() as usize).max(4);
+    let (cols, rows) = compute_grid_size(avail, cell_w, cell_h);
 
     if terminal.resize(cols, rows) {
         let _ = cmd_tx.send(SshCommand::Resize {
@@ -1462,5 +1479,17 @@ mod tests {
             encode_key_event(Key::Backspace, egui::Modifiers::ALT, false).unwrap(),
             b"\x1b\x7f"
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compute_grid_size_scales_with_viewport() {
+        let (cols, rows) = compute_grid_size(vec2(1224.0, 744.0), 10.0, 20.0);
+        assert_eq!(cols, 120);
+        assert_eq!(rows, 36);
     }
 }
