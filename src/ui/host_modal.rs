@@ -17,6 +17,7 @@ pub struct HostModalState {
     pub show_password: bool,
     pub key_path: String,
     pub source: HostSource,
+    pub ssh_config_alias: Option<String>,
     pub os: OsKind,
 }
 
@@ -33,6 +34,7 @@ impl HostModalState {
             show_password: false,
             key_path: "~/.ssh/id_ed25519".to_string(),
             source: HostSource::Manual,
+            ssh_config_alias: None,
             os: OsKind::Unknown,
         }
     }
@@ -54,6 +56,7 @@ impl HostModalState {
             show_password: false,
             key_path,
             source: host.source.clone(),
+            ssh_config_alias: host.ssh_config_alias.clone(),
             os: host.os,
         }
     }
@@ -88,6 +91,7 @@ impl HostModalState {
             },
             group_id: None,
             source: self.source.clone(),
+            ssh_config_alias: self.ssh_config_alias.clone(),
             os: self.os,
             updated_at: Utc::now(),
         }
