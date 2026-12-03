@@ -69,7 +69,7 @@ pub fn render_sidebar(ui: &mut Ui, active: &mut NavSection, lang: Language) {
             vec2(rect.width() - 12.0, 34.0),
         );
         let resp = ui
-            .interact(item, ui.id().with(("nav", i)), Sense::click())
+            .interact(item, ui.scope_id().with(("nav", i)), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         let selected = *active == *section;
         if selected {
