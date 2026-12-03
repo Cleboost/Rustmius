@@ -7,7 +7,7 @@ use crate::i18n::tr;
 use crate::storage::gist_sync::{
     SyncConfig, create_vault_gist, decode_encrypted_vault, encode_encrypted_vault,
     fetch_vault_gist, find_existing_vault_gist, load_sync_config, merge_vaults, push_vault_merged,
-    save_sync_config,
+    save_sync_config, vaults_equivalent,
 };
 use crate::storage::known_hosts::{
     HostKeyCheckResult, KnownHostEntry, load_os_known_hosts, now_unix_secs, remove_os_known_host,
@@ -136,6 +136,7 @@ pub struct RustmiusApp {
     sync_tx: mpsc::UnboundedSender<SyncEvent>,
     sync_rx: mpsc::UnboundedReceiver<SyncEvent>,
     pending_host_key: Option<PendingHostKey>,
+    os_known_hosts_cache: Option<Vec<KnownHostEntry>>,
     pending_credentials: std::collections::VecDeque<PendingCredential>,
 }
 
@@ -222,6 +223,7 @@ impl RustmiusApp {
             sync_tx,
             sync_rx,
             pending_host_key: None,
+            os_known_hosts_cache: None,
             pending_credentials: std::collections::VecDeque::new(),
         };
         if initial_pull {
@@ -425,21 +427,26 @@ impl RustmiusApp {
                     self.spawn_push(token, gist_id, password, ctx.clone());
                 }
                 SyncEvent::Pulled { remote_vault } => {
-                    self.vault = merge_vaults(&self.vault, &remote_vault);
+                    let merged = merge_vaults(&self.vault, &remote_vault);
+                    let local_changed = !vaults_equivalent(&merged, &self.vault);
+                    let remote_needs_update = !vaults_equivalent(&merged, &remote_vault);
+                    self.vault = merged;
                     self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
-                    if let Err(e) = save_plain_vault(&self.vault_path, &self.vault) {
+                    if local_changed && let Err(e) = save_plain_vault(&self.vault_path, &self.vault)
+                    {
                         self.report_write_error("Failed to save vault", e);
                     }
                     if let (Some(cfg), Some(pw)) = (&mut self.sync_cfg, &self.master_password) {
                         cfg.last_sync = Some(Utc::now());
                         let save_res = save_sync_config(&self.sync_path, cfg, pw);
-                        let token = cfg.github_token.clone();
-                        let gist_id = cfg.gist_id.clone();
-                        let password = pw.clone();
+                        let push_args = remote_needs_update
+                            .then(|| (cfg.github_token.clone(), cfg.gist_id.clone(), pw.clone()));
                         if let Err(e) = save_res {
                             self.report_write_error("Failed to save sync config", e);
                         }
-                        self.spawn_push(token, gist_id, password, ctx.clone());
+                        if let Some((token, gist_id, password)) = push_args {
+                            self.spawn_push(token, gist_id, password, ctx.clone());
+                        }
                     }
                     self.settings_modal.sync_busy = false;
                     self.settings_modal.sync_status = Some(s.sync_status_synced.to_string());
@@ -1141,6 +1148,7 @@ impl RustmiusApp {
                     !(e.host.eq_ignore_ascii_case(&entry.host) && e.port == entry.port)
                 });
                 self.vault.known_hosts.push(entry);
+                self.os_known_hosts_cache = None;
                 self.persist_vault(Some(ctx));
             }
             if let Ok(mut guard) = pending.reply.lock()
@@ -1248,7 +1256,10 @@ impl RustmiusApp {
 
     fn render_known_hosts_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let s = tr(self.app_settings.language);
-        let os_entries = load_os_known_hosts();
+        let os_entries = self
+            .os_known_hosts_cache
+            .get_or_insert_with(load_os_known_hosts)
+            .clone();
         let mut combined: Vec<(KnownHostEntry, bool)> = self
             .vault
             .known_hosts
@@ -1460,6 +1471,7 @@ impl RustmiusApp {
                 .known_hosts
                 .retain(|e| !(e.host.eq_ignore_ascii_case(&h) && e.port == p));
             let _ = remove_os_known_host(&h, p);
+            self.os_known_hosts_cache = None;
             self.persist_vault(Some(ctx));
         }
     }
