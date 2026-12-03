@@ -47,7 +47,7 @@ pub enum OsKind {
     Windows,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Host {
     pub id: Uuid,
     pub label: String,
@@ -97,7 +97,7 @@ impl Host {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Group {
     pub id: Uuid,
     pub name: String,
@@ -115,7 +115,7 @@ impl Group {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 pub struct Vault {
     pub version: u32,
     pub hosts: Vec<Host>,

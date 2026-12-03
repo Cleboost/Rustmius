@@ -7,7 +7,7 @@ use crate::i18n::tr;
 use crate::storage::gist_sync::{
     SyncConfig, create_vault_gist, decode_encrypted_vault, encode_encrypted_vault,
     fetch_vault_gist, find_existing_vault_gist, load_sync_config, merge_vaults, push_vault_merged,
-    save_sync_config,
+    save_sync_config, vaults_equivalent,
 };
 use crate::storage::known_hosts::{
     HostKeyCheckResult, KnownHostEntry, load_os_known_hosts, now_unix_secs, remove_os_known_host,
@@ -411,16 +411,23 @@ impl RustmiusApp {
                     self.spawn_push(token, gist_id, password, ctx.clone());
                 }
                 SyncEvent::Pulled { remote_vault } => {
-                    self.vault = merge_vaults(&self.vault, &remote_vault);
+                    let merged = merge_vaults(&self.vault, &remote_vault);
+                    let local_changed = !vaults_equivalent(&merged, &self.vault);
+                    let remote_needs_update = !vaults_equivalent(&merged, &remote_vault);
+                    self.vault = merged;
                     self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
-                    let _ = save_plain_vault(&self.vault_path, &self.vault);
+                    if local_changed {
+                        let _ = save_plain_vault(&self.vault_path, &self.vault);
+                    }
                     if let (Some(cfg), Some(pw)) = (&mut self.sync_cfg, &self.master_password) {
                         cfg.last_sync = Some(Utc::now());
                         let _ = save_sync_config(&self.sync_path, cfg, pw);
-                        let token = cfg.github_token.clone();
-                        let gist_id = cfg.gist_id.clone();
-                        let password = pw.clone();
-                        self.spawn_push(token, gist_id, password, ctx.clone());
+                        if remote_needs_update {
+                            let token = cfg.github_token.clone();
+                            let gist_id = cfg.gist_id.clone();
+                            let password = pw.clone();
+                            self.spawn_push(token, gist_id, password, ctx.clone());
+                        }
                     }
                     self.settings_modal.sync_busy = false;
                     self.settings_modal.sync_status = Some(s.sync_status_synced.to_string());
