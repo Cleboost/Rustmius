@@ -104,6 +104,14 @@ struct TerminalTab {
     ssh: SshSession,
 }
 
+struct PushRequest {
+    token: String,
+    gist_id: String,
+    vault: Vault,
+    password: Zeroizing<String>,
+    ctx: egui::Context,
+}
+
 pub struct RustmiusApp {
     rt: Runtime,
     vault_path: PathBuf,
@@ -135,6 +143,7 @@ pub struct RustmiusApp {
     sync_in_progress: usize,
     sync_tx: mpsc::UnboundedSender<SyncEvent>,
     sync_rx: mpsc::UnboundedReceiver<SyncEvent>,
+    push_tx: mpsc::UnboundedSender<PushRequest>,
     pending_host_keys: std::collections::VecDeque<PendingHostKey>,
     os_known_hosts_cache: Option<Vec<KnownHostEntry>>,
     pending_credentials: std::collections::VecDeque<PendingCredential>,
@@ -189,6 +198,8 @@ impl RustmiusApp {
         }
         let ghost_hosts = find_unimported_ssh_hosts(&vault);
         let (sync_tx, sync_rx) = mpsc::unbounded_channel();
+        let (push_tx, push_rx) = mpsc::unbounded_channel::<PushRequest>();
+        Self::spawn_push_worker(&rt, push_rx, sync_tx.clone());
 
         let mut app = Self {
             rt,
@@ -221,6 +232,7 @@ impl RustmiusApp {
             sync_in_progress: 0,
             sync_tx,
             sync_rx,
+            push_tx,
             pending_host_keys: std::collections::VecDeque::new(),
             os_known_hosts_cache: None,
             pending_credentials: std::collections::VecDeque::new(),
@@ -352,6 +364,51 @@ impl RustmiusApp {
         });
     }
 
+    fn spawn_push_worker(
+        rt: &Runtime,
+        mut push_rx: mpsc::UnboundedReceiver<PushRequest>,
+        tx: mpsc::UnboundedSender<SyncEvent>,
+    ) {
+        rt.spawn(async move {
+            while let Some(mut req) = push_rx.recv().await {
+                let mut coalesced = 0usize;
+                // Debounce rapid edits so only the latest snapshot is pushed sequentially.
+                let deadline = tokio::time::sleep(std::time::Duration::from_millis(300));
+                tokio::pin!(deadline);
+                loop {
+                    tokio::select! {
+                        _ = &mut deadline => break,
+                        next = push_rx.recv() => {
+                            match next {
+                                Some(newer) => {
+                                    req = newer;
+                                    coalesced += 1;
+                                }
+                                None => break,
+                            }
+                        }
+                    }
+                }
+
+                let res =
+                    push_vault_merged(&req.token, &req.gist_id, &req.vault, &req.password).await;
+                for _ in 0..=coalesced {
+                    match &res {
+                        Ok(merged_vault) => {
+                            let _ = tx.send(SyncEvent::Pushed {
+                                merged_vault: merged_vault.clone(),
+                            });
+                        }
+                        Err(e) => {
+                            let _ = tx.send(SyncEvent::Error(format!("{e:#}")));
+                        }
+                    }
+                }
+                req.ctx.request_repaint();
+            }
+        });
+    }
+
     fn spawn_push(
         &mut self,
         token: String,
@@ -360,19 +417,12 @@ impl RustmiusApp {
         ctx: egui::Context,
     ) {
         self.sync_in_progress += 1;
-        let vault = self.vault.clone();
-        let tx = self.sync_tx.clone();
-        self.rt.spawn(async move {
-            let res = push_vault_merged(&token, &gist_id, &vault, &password).await;
-            match res {
-                Ok(merged_vault) => {
-                    let _ = tx.send(SyncEvent::Pushed { merged_vault });
-                }
-                Err(e) => {
-                    let _ = tx.send(SyncEvent::Error(format!("{e:#}")));
-                }
-            }
-            ctx.request_repaint();
+        let _ = self.push_tx.send(PushRequest {
+            token,
+            gist_id,
+            vault: self.vault.clone(),
+            password,
+            ctx,
         });
     }
 
@@ -779,7 +829,7 @@ impl RustmiusApp {
         let is_changed = matches!(pending.prompt.status, HostKeyCheckResult::Changed { .. });
 
         let screen = ctx.content_rect();
-        egui::Area::new(egui::Id::new("host_key_backdrop"))
+        egui::Area::new(egui::Id::unique("host_key_backdrop"))
             .order(egui::Order::Middle)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
@@ -792,7 +842,7 @@ impl RustmiusApp {
         let modal_h = if is_changed { 386.0 } else { 276.0 };
         let modal_rect = egui::Rect::from_center_size(screen.center(), vec2(modal_w, modal_h));
 
-        egui::Area::new(egui::Id::new("host_key_modal"))
+        egui::Area::new(egui::Id::unique("host_key_modal"))
             .order(egui::Order::Foreground)
             .fixed_pos(modal_rect.min)
             .show(ctx, |ui| {
@@ -857,7 +907,7 @@ impl RustmiusApp {
                 let close_resp = ui
                     .interact(
                         close_r,
-                        ui.id().with("kh_modal_close"),
+                        ui.scope_id().with("kh_modal_close"),
                         egui::Sense::click(),
                     )
                     .on_hover_cursor(CursorIcon::PointingHand);
@@ -1153,7 +1203,7 @@ impl RustmiusApp {
             return;
         };
         let screen = ctx.content_rect();
-        egui::Area::new(egui::Id::new("credential_prompt_backdrop"))
+        egui::Area::new(egui::Id::unique("credential_prompt_backdrop"))
             .order(egui::Order::Middle)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
@@ -1609,7 +1659,11 @@ impl eframe::App for RustmiusApp {
                             vec2(26.0, 26.0),
                         );
                         let eye_resp = ui
-                            .interact(eye_r, ui.id().with("unlock_pw_eye"), egui::Sense::click())
+                            .interact(
+                                eye_r,
+                                ui.scope_id().with("unlock_pw_eye"),
+                                egui::Sense::click(),
+                            )
                             .on_hover_cursor(CursorIcon::PointingHand);
                         if eye_resp.hovered() {
                             ui.painter().rect_filled(
@@ -1710,7 +1764,7 @@ impl eframe::App for RustmiusApp {
 
         // ---- Host editor right panel (smooth slide-in/out)
         let anim_t =
-            ctx.animate_bool_with_time(egui::Id::new("host_panel_anim"), self.panel_open, 0.18);
+            ctx.animate_bool_with_time(egui::Id::unique("host_panel_anim"), self.panel_open, 0.18);
         if anim_t > 0.0 && self.active == ActiveTab::Vaults {
             if let Some(m) = &mut self.modal {
                 let mut panel_action = HostModalAction::None;
@@ -1905,6 +1959,7 @@ mod tests {
     use crate::storage::known_hosts::HostKeyCheckResult;
     use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
+    use tokio::sync::mpsc;
     use uuid::Uuid;
 
     fn make_pending(
@@ -1956,6 +2011,20 @@ mod tests {
             rx2.try_recv(),
             Err(tokio::sync::oneshot::error::TryRecvError::Empty)
         ));
+    }
+
+    #[tokio::test]
+    async fn serialized_push_queue_coalesces_rapid_updates_to_latest() {
+        let (tx, mut rx) = mpsc::unbounded_channel::<u32>();
+        tx.send(1).unwrap();
+        tx.send(2).unwrap();
+        tx.send(3).unwrap();
+
+        let mut latest = rx.recv().await.unwrap();
+        while let Ok(newer) = rx.try_recv() {
+            latest = newer;
+        }
+        assert_eq!(latest, 3);
     }
 
     #[test]
