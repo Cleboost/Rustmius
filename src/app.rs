@@ -426,13 +426,40 @@ impl RustmiusApp {
         });
     }
 
+    fn spawn_save_sync_config(
+        &self,
+        cfg: SyncConfig,
+        password: Zeroizing<String>,
+        ctx: egui::Context,
+    ) {
+        let path = self.sync_path.clone();
+        let tx = self.sync_tx.clone();
+        self.rt.spawn(async move {
+            let res =
+                tokio::task::spawn_blocking(move || save_sync_config(&path, &cfg, &password)).await;
+            match res {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => {
+                    let _ = tx.send(SyncEvent::Error(format!(
+                        "Failed to save sync config: {e:#}"
+                    )));
+                    ctx.request_repaint();
+                }
+                Err(e) => {
+                    let _ = tx.send(SyncEvent::Error(format!("Sync config task failed: {e}")));
+                    ctx.request_repaint();
+                }
+            }
+        });
+    }
+
     fn drain_sync_events(&mut self, ctx: &egui::Context) {
         let s = tr(self.app_settings.language);
         while let Ok(evt) = self.sync_rx.try_recv() {
             self.sync_in_progress = self.sync_in_progress.saturating_sub(1);
             match evt {
                 SyncEvent::Created { cfg, password } => {
-                    let _ = save_sync_config(&self.sync_path, &cfg, &password);
+                    self.spawn_save_sync_config(cfg.clone(), password.clone(), ctx.clone());
                     self.sync_cfg = Some(cfg);
                     self.master_password = Some(password);
                     self.settings_modal.sync_busy = false;
@@ -450,7 +477,7 @@ impl RustmiusApp {
                     self.vault = merge_vaults(&self.vault, &remote_vault);
                     self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
                     let _ = save_plain_vault(&self.vault_path, &self.vault);
-                    let _ = save_sync_config(&self.sync_path, &cfg, &password);
+                    self.spawn_save_sync_config(cfg.clone(), password.clone(), ctx.clone());
                     let token = cfg.github_token.clone();
                     let gist_id = cfg.gist_id.clone();
                     self.sync_cfg = Some(cfg);
@@ -474,11 +501,13 @@ impl RustmiusApp {
                     }
                     if let (Some(cfg), Some(pw)) = (&mut self.sync_cfg, &self.master_password) {
                         cfg.last_sync = Some(Utc::now());
-                        let _ = save_sync_config(&self.sync_path, cfg, pw);
+                        let cfg_clone = cfg.clone();
+                        let pw_clone = pw.clone();
+                        let token = cfg.github_token.clone();
+                        let gist_id = cfg.gist_id.clone();
+                        let password = pw.clone();
+                        self.spawn_save_sync_config(cfg_clone, pw_clone, ctx.clone());
                         if remote_needs_update {
-                            let token = cfg.github_token.clone();
-                            let gist_id = cfg.gist_id.clone();
-                            let password = pw.clone();
                             self.spawn_push(token, gist_id, password, ctx.clone());
                         }
                     }
@@ -491,7 +520,9 @@ impl RustmiusApp {
                     let _ = save_plain_vault(&self.vault_path, &self.vault);
                     if let (Some(cfg), Some(pw)) = (&mut self.sync_cfg, &self.master_password) {
                         cfg.last_sync = Some(Utc::now());
-                        let _ = save_sync_config(&self.sync_path, cfg, pw);
+                        let cfg_clone = cfg.clone();
+                        let pw_clone = pw.clone();
+                        self.spawn_save_sync_config(cfg_clone, pw_clone, ctx.clone());
                     }
                     self.settings_modal.sync_busy = false;
                     self.settings_modal.sync_status = Some(s.sync_status_synced.to_string());
@@ -1927,7 +1958,9 @@ impl eframe::App for RustmiusApp {
             SyncUiAction::ToggleAutoSync(enabled) => {
                 if let (Some(cfg), Some(pw)) = (&mut self.sync_cfg, &self.master_password) {
                     cfg.auto_sync = enabled;
-                    let _ = save_sync_config(&self.sync_path, cfg, pw);
+                    let cfg_clone = cfg.clone();
+                    let pw_clone = pw.clone();
+                    self.spawn_save_sync_config(cfg_clone, pw_clone, ctx.clone());
                 }
             }
             SyncUiAction::ToggleAutoUnlock(enabled) => {
@@ -1959,6 +1992,7 @@ mod tests {
     use super::{PendingHostKey, TabConnectionState, parse_quick_connect, resolve_startup_paths};
     use crate::core::ssh::{HostKeyDecision, HostKeyPrompt};
     use crate::storage::AuthMethod;
+    use crate::storage::gist_sync::{SyncConfig, load_sync_config, save_sync_config};
     use crate::storage::known_hosts::HostKeyCheckResult;
     use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
@@ -2014,6 +2048,31 @@ mod tests {
             rx2.try_recv(),
             Err(tokio::sync::oneshot::error::TryRecvError::Empty)
         ));
+    }
+
+    #[tokio::test]
+    async fn save_sync_config_runs_cleanly_on_blocking_pool() {
+        let dir =
+            std::env::temp_dir().join(format!("rustmius_test_async_cfg_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sync.enc");
+        let cfg = SyncConfig {
+            github_token: "tok".to_string(),
+            gist_id: "gist1".to_string(),
+            auto_sync: true,
+            last_sync: None,
+        };
+        let p_save = path.clone();
+        let cfg_save = cfg.clone();
+        tokio::task::spawn_blocking(move || save_sync_config(&p_save, &cfg_save, "pw-12345"))
+            .await
+            .unwrap()
+            .unwrap();
+
+        let loaded = load_sync_config(&path, "pw-12345").unwrap();
+        assert_eq!(loaded.gist_id, "gist1");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
