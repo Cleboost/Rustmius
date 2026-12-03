@@ -157,7 +157,7 @@ fn render_header(
     let enabled = !quick_connect.trim().is_empty();
     let mut cresp = ui.interact(
         connect,
-        ui.id().with("qc_connect"),
+        ui.scope_id().with("qc_connect"),
         if enabled {
             Sense::click()
         } else {
@@ -211,7 +211,7 @@ fn render_header(
         pos2(l + 113.0, cy + btn_h / 2.0),
     );
     let nresp = ui
-        .interact(new_host, ui.id().with("tb_new_host"), Sense::click())
+        .interact(new_host, ui.scope_id().with("tb_new_host"), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     painter.rect_filled(
         new_host,
@@ -255,7 +255,7 @@ fn render_header(
         pos2(l + 145.0, cy + btn_h / 2.0),
     );
     let chresp = ui
-        .interact(chevron, ui.id().with("tb_new_menu"), Sense::click())
+        .interact(chevron, ui.scope_id().with("tb_new_menu"), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     painter.rect_filled(
         chevron,
@@ -272,7 +272,7 @@ fn render_header(
         }),
     );
     let chevron_t = ui.ctx().animate_bool_with_time(
-        ui.id().with("tb_new_menu_anim"),
+        ui.scope_id().with("tb_new_menu_anim"),
         *new_host_menu_open,
         0.14,
     );
@@ -296,7 +296,7 @@ fn render_header(
     // Right-aligned view toggles
     let view_btn_rect = Rect::from_center_size(pos2(r - 103.0, cy), vec2(30.0, 30.0));
     let vresp = ui
-        .interact(view_btn_rect, ui.id().with("tb_grid"), Sense::click())
+        .interact(view_btn_rect, ui.scope_id().with("tb_grid"), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     if vresp.hovered() || *view_menu_open {
         painter.rect_filled(
@@ -326,7 +326,7 @@ fn render_header(
 
     let tags_rect = Rect::from_center_size(pos2(r - 65.0, cy), vec2(30.0, 30.0));
     let tresp = ui
-        .interact(tags_rect, ui.id().with("tb_tags"), Sense::click())
+        .interact(tags_rect, ui.scope_id().with("tb_tags"), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     if tresp.hovered() {
         painter.rect_filled(tags_rect, CornerRadius::same(6), theme::shade(12));
@@ -342,7 +342,7 @@ fn render_header(
 
     let sort_btn_rect = Rect::from_center_size(pos2(r - 27.0, cy), vec2(30.0, 30.0));
     let sresp = ui
-        .interact(sort_btn_rect, ui.id().with("tb_sort"), Sense::click())
+        .interact(sort_btn_rect, ui.scope_id().with("tb_sort"), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     if sresp.hovered() || *sort_menu_open {
         painter.rect_filled(
@@ -444,7 +444,7 @@ fn render_empty_state(
     // Continue
     let button = Rect::from_min_size(pos2(cx - 196.0, top + 222.0), vec2(392.0, 36.0));
     let bresp = ui
-        .interact(button, ui.id().with("empty_continue"), Sense::click())
+        .interact(button, ui.scope_id().with("empty_continue"), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     let (t, b) = if bresp.hovered() {
         (
@@ -535,7 +535,11 @@ fn render_cards(
                     vec2(card_w, card_h),
                 );
                 let resp = ui
-                    .interact(rect, ui.id().with(("host_card", host.id)), Sense::click())
+                    .interact(
+                        rect,
+                        ui.scope_id().with(("host_card", host.id)),
+                        Sense::click(),
+                    )
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
                 let edit_rect = Rect::from_center_size(
                     pos2(rect.right() - 22.0, rect.center().y),
@@ -544,7 +548,7 @@ fn render_cards(
                 let edit_resp = ui
                     .interact(
                         edit_rect,
-                        ui.id().with(("host_edit", host.id)),
+                        ui.scope_id().with(("host_edit", host.id)),
                         Sense::click(),
                     )
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -618,7 +622,7 @@ fn render_cards(
                         .unwrap_or_else(|| resp.rect.center());
                     ui.ctx().data_mut(|d| {
                         d.insert_temp(
-                            egui::Id::new("host_ctx_menu_state"),
+                            egui::Id::unique("host_ctx_menu_state"),
                             HostContextMenuState {
                                 open: true,
                                 host_id: Some(host.id),
@@ -661,7 +665,7 @@ fn render_cards(
                     );
                     let resp = ui.interact(
                         rect,
-                        ui.id().with(("ghost_card", &host.label, idx)),
+                        ui.scope_id().with(("ghost_card", &host.label, idx)),
                         Sense::hover(),
                     );
                     let bg = if resp.hovered() {
@@ -698,7 +702,7 @@ fn render_cards(
                     let imp_resp = ui
                         .interact(
                             import_rect,
-                            ui.id().with(("ghost_import", &host.label, idx)),
+                            ui.scope_id().with(("ghost_import", &host.label, idx)),
                             Sense::click(),
                         )
                         .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -888,7 +892,7 @@ pub fn render_host_grid(
         };
     }
 
-    let ctx_menu_id = egui::Id::new("host_ctx_menu_state");
+    let ctx_menu_id = egui::Id::unique("host_ctx_menu_state");
     let mut ctx_state = ui
         .ctx()
         .data_mut(|d| d.get_temp::<HostContextMenuState>(ctx_menu_id))
