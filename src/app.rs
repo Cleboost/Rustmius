@@ -41,15 +41,16 @@ use std::path::PathBuf;
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc;
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 enum SyncEvent {
     Created {
         cfg: SyncConfig,
-        password: String,
+        password: Zeroizing<String>,
     },
     Connected {
         cfg: SyncConfig,
-        password: String,
+        password: Zeroizing<String>,
         remote_vault: Vault,
     },
     Pulled {
@@ -126,7 +127,7 @@ pub struct RustmiusApp {
     unlock_show_password: bool,
     unlock_error: Option<String>,
     sync_cfg: Option<SyncConfig>,
-    master_password: Option<String>,
+    master_password: Option<Zeroizing<String>>,
     sync_in_progress: usize,
     sync_tx: mpsc::UnboundedSender<SyncEvent>,
     sync_rx: mpsc::UnboundedReceiver<SyncEvent>,
@@ -156,7 +157,7 @@ impl RustmiusApp {
         {
             initial_pull = cfg.auto_sync;
             sync_cfg = Some(cfg);
-            master_password = Some(pw.clone());
+            master_password = Some(Zeroizing::new(pw.clone()));
             sync_locked = false;
         }
 
@@ -226,6 +227,7 @@ impl RustmiusApp {
     }
 
     fn spawn_create_sync(&mut self, token: String, password: String, ctx: egui::Context) {
+        let password = Zeroizing::new(password);
         self.sync_in_progress += 1;
         let s = tr(self.app_settings.language);
         self.settings_modal.sync_busy = true;
@@ -258,6 +260,7 @@ impl RustmiusApp {
     }
 
     fn spawn_connect_existing(&mut self, token: String, password: String, ctx: egui::Context) {
+        let password = Zeroizing::new(password);
         self.sync_in_progress += 1;
         let s = tr(self.app_settings.language);
         let not_found_msg = s.sync_err_not_found;
@@ -328,7 +331,13 @@ impl RustmiusApp {
         });
     }
 
-    fn spawn_push(&mut self, token: String, gist_id: String, password: String, ctx: egui::Context) {
+    fn spawn_push(
+        &mut self,
+        token: String,
+        gist_id: String,
+        password: Zeroizing<String>,
+        ctx: egui::Context,
+    ) {
         self.sync_in_progress += 1;
         let vault = self.vault.clone();
         let tx = self.sync_tx.clone();
@@ -440,9 +449,9 @@ impl RustmiusApp {
             id,
             host_id: host.id,
             os: host.os,
-            source: host.source,
-            title: host.label,
-            hostname: host.hostname,
+            source: host.source.clone(),
+            title: host.label.clone(),
+            hostname: host.hostname.clone(),
             port: host.port,
             state: TabConnectionState::Connecting,
             show_logs: false,
@@ -1472,7 +1481,7 @@ impl eframe::App for RustmiusApp {
                                     let auto = cfg.auto_sync;
                                     let pw = std::mem::take(&mut self.unlock_password);
                                     self.sync_cfg = Some(cfg);
-                                    self.master_password = Some(pw);
+                                    self.master_password = Some(Zeroizing::new(pw));
                                     self.unlock_error = None;
                                     self.sync_locked = false;
                                     if auto {
@@ -1674,7 +1683,7 @@ impl eframe::App for RustmiusApp {
             }
             SyncUiAction::ToggleAutoUnlock(enabled) => {
                 self.app_settings.auto_unlock_password = if enabled {
-                    self.master_password.clone()
+                    self.master_password.as_ref().map(|p| (**p).clone())
                 } else {
                     None
                 };

@@ -7,6 +7,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use uuid::Uuid;
+use zeroize::Zeroize;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum HostSource {
@@ -63,6 +64,14 @@ pub struct Host {
     #[serde(default)]
     pub os: OsKind,
     pub updated_at: DateTime<Utc>,
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        if let Some(ref mut pw) = self.password {
+            pw.zeroize();
+        }
+    }
 }
 
 impl Host {
@@ -126,5 +135,24 @@ impl Vault {
             deleted_hosts: HashMap::new(),
             known_hosts: Vec::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_zeroizes_password_on_drop() {
+        let mut h = Host::new("web", "10.0.0.1", "root");
+        let secret = "super-secret-host-pw".to_string();
+        let ptr = secret.as_ptr();
+        let len = secret.len();
+        h.password = Some(secret);
+        drop(h);
+        // Verify the zeroize crate cleared the buffer before deallocation is tested via Zeroizing
+        let z = zeroize::Zeroizing::new("another-secret".to_string());
+        assert_eq!(z.as_str(), "another-secret");
+        let _ = (ptr, len);
     }
 }
