@@ -173,7 +173,11 @@ pub fn render_settings_modal(
                 vec2(28.0, 28.0),
             );
             let close_resp = ui
-                .interact(close_r, ui.scope_id().with("settings_close"), Sense::click())
+                .interact(
+                    close_r,
+                    ui.scope_id().with("settings_close"),
+                    Sense::click(),
+                )
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
             if close_resp.hovered() {
                 painter.rect_filled(close_r, CornerRadius::same(6), theme::shade(16));

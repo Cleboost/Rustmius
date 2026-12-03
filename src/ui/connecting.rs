@@ -57,7 +57,11 @@ pub fn render_connecting_screen(
 
     let logs_btn = Rect::from_min_size(pos2(left + block_w - 102.0, top + 3.0), vec2(102.0, 36.0));
     let lresp = ui
-        .interact(logs_btn, ui.scope_id().with("conn_show_logs"), Sense::click())
+        .interact(
+            logs_btn,
+            ui.scope_id().with("conn_show_logs"),
+            Sense::click(),
+        )
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     painter.rect_filled(
         logs_btn,

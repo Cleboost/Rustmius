@@ -108,7 +108,11 @@ pub fn render_titlebar(
     paint_gradient(&painter, rect);
 
     // Window drag / double-click maximize (registered first => lowest priority).
-    let drag = ui.interact(rect, ui.scope_id().with("titlebar_drag"), Sense::click_and_drag());
+    let drag = ui.interact(
+        rect,
+        ui.scope_id().with("titlebar_drag"),
+        Sense::click_and_drag(),
+    );
     if drag.drag_started_by(PointerButton::Primary) {
         ctx.send_viewport_cmd(ViewportCommand::StartDrag);
     }

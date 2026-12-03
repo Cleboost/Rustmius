@@ -1537,7 +1537,11 @@ impl eframe::App for RustmiusApp {
                             vec2(26.0, 26.0),
                         );
                         let eye_resp = ui
-                            .interact(eye_r, ui.scope_id().with("unlock_pw_eye"), egui::Sense::click())
+                            .interact(
+                                eye_r,
+                                ui.scope_id().with("unlock_pw_eye"),
+                                egui::Sense::click(),
+                            )
                             .on_hover_cursor(CursorIcon::PointingHand);
                         if eye_resp.hovered() {
                             ui.painter().rect_filled(

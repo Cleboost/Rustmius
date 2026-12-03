@@ -535,7 +535,11 @@ fn render_cards(
                     vec2(card_w, card_h),
                 );
                 let resp = ui
-                    .interact(rect, ui.scope_id().with(("host_card", host.id)), Sense::click())
+                    .interact(
+                        rect,
+                        ui.scope_id().with(("host_card", host.id)),
+                        Sense::click(),
+                    )
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
                 let edit_rect = Rect::from_center_size(
                     pos2(rect.right() - 22.0, rect.center().y),
