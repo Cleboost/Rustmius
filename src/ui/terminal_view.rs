@@ -263,9 +263,32 @@ pub fn render_terminal(
         }
     }
 
-    // Mouse selection & Ctrl+Click link opening
+    // Mouse selection & Ctrl+Click link opening (or mouse reporting when enabled)
+    let mouse_mode = terminal.is_mouse_mode();
+    let sgr_mouse = terminal.is_sgr_mouse();
     let ctrl_link_hovered = ctrl_down && hovered_cell_and_link.is_some();
-    if response.drag_started_by(PointerButton::Primary) {
+    if mouse_mode && !ctrl_link_hovered {
+        let report_pos = pointer_pos.or_else(|| response.interact_pointer_pos());
+        if let Some(pos) = report_pos
+            && grid_rect.contains(pos)
+        {
+            let (col, row) = pos_to_cell(pos);
+            for (btn, code) in [
+                (PointerButton::Primary, 0u8),
+                (PointerButton::Middle, 1u8),
+                (PointerButton::Secondary, 2u8),
+            ] {
+                if ui.input(|i| i.pointer.button_pressed(btn)) {
+                    let seq = encode_mouse_event(code, col, row, true, sgr_mouse);
+                    let _ = cmd_tx.send(SshCommand::Data(seq));
+                }
+                if ui.input(|i| i.pointer.button_released(btn)) {
+                    let seq = encode_mouse_event(code, col, row, false, sgr_mouse);
+                    let _ = cmd_tx.send(SshCommand::Data(seq));
+                }
+            }
+        }
+    } else if response.drag_started_by(PointerButton::Primary) {
         if !ctrl_link_hovered
             && let Some(pos) = ui
                 .input(|i| i.pointer.press_origin())
@@ -587,7 +610,29 @@ pub fn render_terminal(
                         egui::MouseWheelUnit::Page => (delta.y * rows as f32).round() as i32,
                     };
                     if lines != 0 {
-                        terminal.scroll_display(lines);
+                        if terminal.is_mouse_mode() {
+                            let (col, row) = pointer_pos.map(&pos_to_cell).unwrap_or((0, 0));
+                            let btn = if lines > 0 { 64 } else { 65 };
+                            let steps = lines.abs().min(10);
+                            for _ in 0..steps {
+                                let seq = encode_mouse_event(
+                                    btn,
+                                    col,
+                                    row,
+                                    true,
+                                    terminal.is_sgr_mouse(),
+                                );
+                                let _ = cmd_tx.send(SshCommand::Data(seq));
+                            }
+                        } else if terminal.is_alt_screen() {
+                            let seq = encode_alt_scroll_bytes(lines > 0, terminal.is_app_cursor());
+                            let steps = lines.abs().min(10);
+                            for _ in 0..steps {
+                                let _ = cmd_tx.send(SshCommand::Data(seq.to_vec()));
+                            }
+                        } else {
+                            terminal.scroll_display(lines);
+                        }
                         link_state.popover_open = false;
                         link_state.active_link = None;
                     }
@@ -1431,6 +1476,29 @@ fn encode_key_event(key: Key, modifiers: egui::Modifiers, app_cursor: bool) -> O
     }
 }
 
+fn encode_mouse_event(btn: u8, col: usize, row: usize, pressed: bool, sgr: bool) -> Vec<u8> {
+    let cx = col + 1;
+    let cy = row + 1;
+    if sgr {
+        let suffix = if pressed { 'M' } else { 'm' };
+        format!("\x1b[<{btn};{cx};{cy}{suffix}").into_bytes()
+    } else {
+        let b = if pressed { btn } else { 3 }.saturating_add(32);
+        let x = (cx.min(223) as u8).saturating_add(32);
+        let y = (cy.min(223) as u8).saturating_add(32);
+        vec![0x1b, b'[', b'M', b, x, y]
+    }
+}
+
+fn encode_alt_scroll_bytes(scroll_up: bool, app_cursor: bool) -> &'static [u8] {
+    match (scroll_up, app_cursor) {
+        (true, true) => b"\x1bOA",
+        (true, false) => b"\x1b[A",
+        (false, true) => b"\x1bOB",
+        (false, false) => b"\x1b[B",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1486,5 +1554,21 @@ mod tests {
         let (cols, rows) = compute_grid_size(vec2(1224.0, 744.0), 10.0, 20.0);
         assert_eq!(cols, 120);
         assert_eq!(rows, 36);
+    }
+
+    #[test]
+    fn encodes_sgr_and_x10_mouse_events() {
+        assert_eq!(encode_mouse_event(64, 4, 9, true, true), b"\x1b[<64;5;10M");
+        assert_eq!(encode_mouse_event(0, 4, 9, false, true), b"\x1b[<0;5;10m");
+        assert_eq!(
+            encode_mouse_event(0, 0, 0, true, false),
+            vec![0x1b, b'[', b'M', 32, 33, 33]
+        );
+    }
+
+    #[test]
+    fn encodes_alt_screen_scroll_as_arrow_keys() {
+        assert_eq!(encode_alt_scroll_bytes(true, false), b"\x1b[A");
+        assert_eq!(encode_alt_scroll_bytes(false, true), b"\x1bOB");
     }
 }
