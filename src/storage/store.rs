@@ -5,7 +5,7 @@ use aes_gcm::{
     aead::{Aead, KeyInit},
 };
 use anyhow::{Context, Result, bail};
-use argon2::Argon2;
+use argon2::{Algorithm, Argon2, Params, Version};
 use directories::ProjectDirs;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -15,8 +15,17 @@ use zeroize::Zeroizing;
 
 const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 12;
-const MAGIC: &[u8; 4] = b"RMV3";
+const MAGIC: &[u8; 4] = b"RMV4";
+const V3_MAGIC: &[u8; 4] = b"RMV3";
 const LEGACY_MAGIC: &[u8; 4] = b"RMV2";
+const MIN_MASTER_PASSWORD_LEN: usize = 8;
+
+pub fn validate_master_password(password: &str) -> Result<()> {
+    if password.chars().count() < MIN_MASTER_PASSWORD_LEN {
+        bail!("Master password must be at least {MIN_MASTER_PASSWORD_LEN} characters long");
+    }
+    Ok(())
+}
 
 pub fn default_vault_path() -> Result<PathBuf> {
     let dirs = ProjectDirs::from("com", "cleboost", "rustmius")
@@ -230,14 +239,22 @@ pub fn load_plain_vault(path: &Path) -> Result<Vault> {
                 quarantine_corrupted_file(path);
                 return Ok(recovered);
             }
+            quarantine_corrupted_file(path);
             Err(primary_err.into())
         }
     }
 }
 
-fn derive_key(password: &str, salt: &[u8]) -> Result<Zeroizing<[u8; 32]>> {
+fn derive_key(password: &str, salt: &[u8], strong: bool) -> Result<Zeroizing<[u8; 32]>> {
     let mut key = Zeroizing::new([0u8; 32]);
-    Argon2::default()
+    let argon2 = if strong {
+        let params = Params::new(64 * 1024, 3, 4, Some(32))
+            .map_err(|e| anyhow::anyhow!("Invalid Argon2 parameters: {e}"))?;
+        Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+    } else {
+        Argon2::default()
+    };
+    argon2
         .hash_password_into(password.as_bytes(), salt, key.as_mut())
         .map_err(|e| anyhow::anyhow!("Argon2 key derivation failed: {e}"))?;
     Ok(key)
@@ -249,7 +266,7 @@ pub fn encrypt_bytes(plaintext: &[u8], password: &str) -> Result<Vec<u8>> {
     rand::rng().fill_bytes(&mut salt);
     rand::rng().fill_bytes(&mut nonce_bytes);
 
-    let key_bytes = derive_key(password, &salt)?;
+    let key_bytes = derive_key(password, &salt, true)?;
     let key = Key::<Aes256Gcm>::try_from(key_bytes.as_ref())?;
     let cipher = Aes256Gcm::new(&key);
     let nonce = Nonce::try_from(nonce_bytes.as_slice())?;
@@ -268,17 +285,23 @@ pub fn encrypt_bytes(plaintext: &[u8], password: &str) -> Result<Vec<u8>> {
 
 pub fn decrypt_bytes(data: &[u8], password: &str) -> Result<Zeroizing<Vec<u8>>> {
     let header_len = MAGIC.len() + SALT_LEN + NONCE_LEN;
-    if data.len() < header_len
-        || (&data[..MAGIC.len()] != MAGIC && &data[..MAGIC.len()] != LEGACY_MAGIC)
-    {
+    if data.len() < header_len {
         bail!("Invalid encrypted file format");
     }
+    let magic = &data[..MAGIC.len()];
+    let strong = if magic == MAGIC {
+        true
+    } else if magic == V3_MAGIC || magic == LEGACY_MAGIC {
+        false
+    } else {
+        bail!("Invalid encrypted file format");
+    };
 
     let salt = &data[MAGIC.len()..MAGIC.len() + SALT_LEN];
     let nonce_bytes = &data[MAGIC.len() + SALT_LEN..header_len];
     let ciphertext = &data[header_len..];
 
-    let key_bytes = derive_key(password, salt)?;
+    let key_bytes = derive_key(password, salt, strong)?;
     let key = Key::<Aes256Gcm>::try_from(key_bytes.as_ref())?;
     let cipher = Aes256Gcm::new(&key);
     let nonce = Nonce::try_from(nonce_bytes)?;
@@ -313,11 +336,38 @@ mod tests {
             .push(Host::new("prod-web", "10.0.0.1", "ubuntu"));
 
         let encrypted = encrypt_vault(&vault, "super-secret-password").unwrap();
+        assert_eq!(&encrypted[..4], b"RMV4");
         let decrypted = decrypt_vault(&encrypted, "super-secret-password").unwrap();
 
         assert_eq!(decrypted.hosts.len(), 1);
         assert_eq!(decrypted.hosts[0].label, "prod-web");
         assert_eq!(decrypted.hosts[0].hostname, "10.0.0.1");
+    }
+
+    #[test]
+    fn validates_master_password_length() {
+        assert!(validate_master_password("short").is_err());
+        assert!(validate_master_password("long-enough-pw").is_ok());
+    }
+
+    #[test]
+    fn decrypts_legacy_rmv3_format() {
+        let salt = [7u8; SALT_LEN];
+        let nonce_bytes = [9u8; NONCE_LEN];
+        let key_bytes = derive_key("legacy-pass", &salt, false).unwrap();
+        let key = Key::<Aes256Gcm>::try_from(key_bytes.as_ref()).unwrap();
+        let cipher = Aes256Gcm::new(&key);
+        let nonce = Nonce::try_from(nonce_bytes.as_slice()).unwrap();
+        let ct = cipher.encrypt(&nonce, b"hello-v3".as_slice()).unwrap();
+
+        let mut payload = Vec::new();
+        payload.extend_from_slice(V3_MAGIC);
+        payload.extend_from_slice(&salt);
+        payload.extend_from_slice(&nonce_bytes);
+        payload.extend_from_slice(&ct);
+
+        let dec = decrypt_bytes(&payload, "legacy-pass").unwrap();
+        assert_eq!(dec.as_slice(), b"hello-v3");
     }
 
     #[test]
@@ -371,6 +421,26 @@ mod tests {
         let recovered = load_plain_vault(&vault_path).unwrap();
         assert_eq!(recovered.hosts.len(), 1);
         assert_eq!(recovered.hosts[0].label, "alpha");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn quarantines_unrecoverable_corrupted_vault_before_returning_err() {
+        let dir = std::env::temp_dir().join(format!("rustmius_test_unrec_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let vault_path = dir.join("vault.json");
+        fs::write(&vault_path, "not-json-at-all").unwrap();
+
+        assert!(load_plain_vault(&vault_path).is_err());
+        assert!(!vault_path.exists());
+        let has_quarantined = fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).any(|e| {
+            e.file_name()
+                .to_str()
+                .is_some_and(|n| n.starts_with("vault.json.corrupted."))
+        });
+        assert!(has_quarantined);
 
         let _ = fs::remove_dir_all(&dir);
     }
