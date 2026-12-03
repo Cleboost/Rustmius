@@ -206,23 +206,54 @@ pub async fn create_vault_gist(token: &str, encrypted_b64: &str) -> Result<Strin
     Ok(created.id)
 }
 
+const GISTS_PER_PAGE: usize = 100;
+
+async fn find_existing_vault_gist_id_with<F, Fut>(mut fetch_page: F) -> Result<Option<String>>
+where
+    F: FnMut(u32) -> Fut,
+    Fut: std::future::Future<Output = Result<Vec<GistResp>>>,
+{
+    let mut page = 1u32;
+    loop {
+        let gists = fetch_page(page).await?;
+        let count = gists.len();
+        for g in gists {
+            if g.files.contains_key(GIST_FILENAME) {
+                return Ok(Some(g.id));
+            }
+        }
+        if count < GISTS_PER_PAGE {
+            break;
+        }
+        page += 1;
+    }
+    Ok(None)
+}
+
 pub async fn find_existing_vault_gist(token: &str) -> Result<Option<(String, String)>> {
     let client = github_client(token)?;
-    let resp = client
-        .get(format!("{GITHUB_API}?per_page=100"))
-        .send()
-        .await?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        bail!("GitHub API ({status}): {text}");
-    }
-    let gists: Vec<GistResp> = resp.json().await?;
-    for g in gists {
-        if g.files.contains_key(GIST_FILENAME) {
-            let content = fetch_vault_gist(token, &g.id).await?;
-            return Ok(Some((g.id, content)));
+    let found_id = find_existing_vault_gist_id_with(|page| {
+        let client = &client;
+        async move {
+            let resp = client
+                .get(format!(
+                    "{GITHUB_API}?per_page={GISTS_PER_PAGE}&page={page}"
+                ))
+                .send()
+                .await?;
+            if !resp.status().is_success() {
+                let status = resp.status();
+                let text = resp.text().await.unwrap_or_default();
+                bail!("GitHub API ({status}): {text}");
+            }
+            Ok(resp.json::<Vec<GistResp>>().await?)
         }
+    })
+    .await?;
+
+    if let Some(id) = found_id {
+        let content = fetch_vault_gist(token, &id).await?;
+        return Ok(Some((id, content)));
     }
     Ok(None)
 }
@@ -411,6 +442,33 @@ mod tests {
         let dec = decode_encrypted_vault(&enc, "master-pass").unwrap();
         assert_eq!(dec.hosts.len(), 1);
         assert_eq!(dec.hosts[0].label, "prod");
+    }
+
+    #[tokio::test]
+    async fn find_existing_vault_gist_paginates_beyond_first_100() {
+        let found = find_existing_vault_gist_id_with(|page| async move {
+            if page == 1 {
+                Ok((0..GISTS_PER_PAGE)
+                    .map(|i| GistResp {
+                        id: format!("other-{i}"),
+                        files: HashMap::new(),
+                    })
+                    .collect())
+            } else if page == 2 {
+                let mut files = HashMap::new();
+                files.insert(GIST_FILENAME.to_string(), GistFileResp { content: None });
+                Ok(vec![GistResp {
+                    id: "vault-gist-page-2".to_string(),
+                    files,
+                }])
+            } else {
+                Ok(vec![])
+            }
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(found.as_deref(), Some("vault-gist-page-2"));
     }
 
     #[tokio::test]
