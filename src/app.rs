@@ -1,12 +1,13 @@
 use crate::core::ssh::{
-    HostKeyDecision, HostKeyPrompt, SshCommand, SshEvent, SshSession, spawn_ssh_session,
+    CredentialKind, CredentialPrompt, HostKeyDecision, HostKeyPrompt, SshCommand, SshEvent,
+    SshSession, spawn_ssh_session,
 };
 use crate::core::terminal::{TermEvent, TerminalState};
 use crate::i18n::tr;
 use crate::storage::gist_sync::{
     SyncConfig, create_vault_gist, decode_encrypted_vault, encode_encrypted_vault,
-    fetch_vault_gist, find_existing_vault_gist, load_sync_config, merge_vaults, save_sync_config,
-    update_vault_gist,
+    fetch_vault_gist, find_existing_vault_gist, load_sync_config, merge_vaults, push_vault_merged,
+    save_sync_config,
 };
 use crate::storage::known_hosts::{
     HostKeyCheckResult, KnownHostEntry, load_os_known_hosts, now_unix_secs, remove_os_known_host,
@@ -32,6 +33,7 @@ use crate::ui::theme;
 use crate::ui::titlebar::{
     ActiveTab, GistSyncState, SessionTabView, TitlebarAction, render_titlebar,
 };
+use anyhow::Context;
 use chrono::Utc;
 use egui::{
     Align2, Color32, CornerRadius, CursorIcon, ResizeDirection, RichText, Stroke, ViewportCommand,
@@ -56,7 +58,9 @@ enum SyncEvent {
     Pulled {
         remote_vault: Vault,
     },
-    Pushed,
+    Pushed {
+        merged_vault: Vault,
+    },
     Error(String),
 }
 
@@ -133,6 +137,14 @@ pub struct RustmiusApp {
     sync_rx: mpsc::UnboundedReceiver<SyncEvent>,
     pending_host_key: Option<PendingHostKey>,
     os_known_hosts_cache: Option<Vec<KnownHostEntry>>,
+    pending_credentials: std::collections::VecDeque<PendingCredential>,
+}
+
+struct PendingCredential {
+    tab_id: Uuid,
+    prompt: CredentialPrompt,
+    input: String,
+    reply: std::sync::Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<Option<String>>>>>,
 }
 
 struct PendingHostKey {
@@ -140,13 +152,18 @@ struct PendingHostKey {
     reply: std::sync::Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<HostKeyDecision>>>>,
 }
 
+fn resolve_startup_paths() -> anyhow::Result<(PathBuf, PathBuf, PathBuf)> {
+    let vault_path = default_vault_path().context("Failed to resolve vault.json path")?;
+    let sync_path = default_sync_config_path().context("Failed to resolve sync.enc path")?;
+    let settings_path = default_settings_path().context("Failed to resolve settings.json path")?;
+    Ok((vault_path, sync_path, settings_path))
+}
+
 impl RustmiusApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> anyhow::Result<Self> {
         theme::apply_termius_theme(&cc.egui_ctx);
-        let rt = Runtime::new().expect("Failed to start Tokio runtime");
-        let vault_path = default_vault_path().expect("Failed to resolve vault path");
-        let sync_path = default_sync_config_path().expect("Failed to resolve sync.enc path");
-        let settings_path = default_settings_path().expect("Failed to resolve settings.json path");
+        let rt = Runtime::new().context("Failed to start Tokio runtime")?;
+        let (vault_path, sync_path, settings_path) = resolve_startup_paths()?;
         let app_settings = load_app_settings(&settings_path);
         let mut sync_locked = sync_path.exists();
         let mut sync_cfg = None;
@@ -205,11 +222,12 @@ impl RustmiusApp {
             sync_rx,
             pending_host_key: None,
             os_known_hosts_cache: None,
+            pending_credentials: std::collections::VecDeque::new(),
         };
         if initial_pull {
             app.spawn_pull(cc.egui_ctx.clone());
         }
-        app
+        Ok(app)
     }
 
     fn persist_vault(&mut self, ctx: Option<&egui::Context>) {
@@ -344,14 +362,10 @@ impl RustmiusApp {
         let vault = self.vault.clone();
         let tx = self.sync_tx.clone();
         self.rt.spawn(async move {
-            let res = async {
-                let b64 = encode_encrypted_vault(&vault, &password)?;
-                update_vault_gist(&token, &gist_id, &b64).await
-            }
-            .await;
+            let res = push_vault_merged(&token, &gist_id, &vault, &password).await;
             match res {
-                Ok(()) => {
-                    let _ = tx.send(SyncEvent::Pushed);
+                Ok(merged_vault) => {
+                    let _ = tx.send(SyncEvent::Pushed { merged_vault });
                 }
                 Err(e) => {
                     let _ = tx.send(SyncEvent::Error(format!("{e:#}")));
@@ -413,7 +427,10 @@ impl RustmiusApp {
                     self.settings_modal.sync_busy = false;
                     self.settings_modal.sync_status = Some(s.sync_status_synced.to_string());
                 }
-                SyncEvent::Pushed => {
+                SyncEvent::Pushed { merged_vault } => {
+                    self.vault = merge_vaults(&self.vault, &merged_vault);
+                    self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
+                    let _ = save_plain_vault(&self.vault_path, &self.vault);
                     if let (Some(cfg), Some(pw)) = (&mut self.sync_cfg, &self.master_password) {
                         cfg.last_sync = Some(Utc::now());
                         let _ = save_sync_config(&self.sync_path, cfg, pw);
@@ -467,6 +484,7 @@ impl RustmiusApp {
     fn close_session(&mut self, id: Uuid) {
         if let Some(pos) = self.tabs.iter().position(|t| t.id == id) {
             let removed = self.tabs.remove(pos);
+            self.pending_credentials.retain(|c| c.tab_id != id);
             if removed.state.is_connected() {
                 let _ = removed.ssh.cmd_tx.send(SshCommand::Close);
             } else {
@@ -533,6 +551,14 @@ impl RustmiusApp {
                     }
                     SshEvent::HostKeyVerification(prompt, reply) => {
                         self.pending_host_key = Some(PendingHostKey { prompt, reply });
+                    }
+                    SshEvent::CredentialPrompt(prompt, reply) => {
+                        self.pending_credentials.push_back(PendingCredential {
+                            tab_id: tab.id,
+                            prompt,
+                            input: String::new(),
+                            reply,
+                        });
                     }
                 }
             }
@@ -1054,6 +1080,99 @@ impl RustmiusApp {
             }
         } else {
             self.pending_host_key = Some(pending);
+        }
+    }
+
+    fn render_credential_modal(&mut self, ctx: &egui::Context) {
+        let Some(mut pending) = self.pending_credentials.pop_front() else {
+            return;
+        };
+        let screen = ctx.content_rect();
+        egui::Area::new(egui::Id::new("credential_prompt_backdrop"))
+            .order(egui::Order::Middle)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let _ = ui.allocate_response(screen.size(), egui::Sense::click());
+                ui.painter()
+                    .rect_filled(screen, 0.0, Color32::from_black_alpha(95));
+            });
+
+        let mut outcome: Option<Option<String>> = None;
+        egui::Window::new("credential_prompt_modal")
+            .title_bar(false)
+            .resizable(false)
+            .collapsible(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .fixed_size(egui::vec2(400.0, 0.0))
+            .order(egui::Order::Foreground)
+            .frame(
+                egui::Frame::NONE
+                    .fill(Color32::from_rgb(0xE8, 0xED, 0xEF))
+                    .stroke(Stroke::new(1.0, theme::SEPARATOR))
+                    .corner_radius(CornerRadius::same(12))
+                    .inner_margin(egui::Margin::same(22)),
+            )
+            .show(ctx, |ui| {
+                let title = match &pending.prompt.kind {
+                    CredentialKind::Password => "SSH Password Required",
+                    CredentialKind::KeyPassphrase { .. } => "Private Key Passphrase",
+                };
+                ui.label(
+                    RichText::new(title)
+                        .font(theme::semibold(15.0))
+                        .color(theme::TEXT_PRIMARY),
+                );
+                ui.add_space(6.0);
+                let subtitle = match &pending.prompt.kind {
+                    CredentialKind::Password => {
+                        format!("{}@{}", pending.prompt.username, pending.prompt.host)
+                    }
+                    CredentialKind::KeyPassphrase { key_path } => {
+                        format!(
+                            "{}@{} ({key_path})",
+                            pending.prompt.username, pending.prompt.host
+                        )
+                    }
+                };
+                ui.label(
+                    RichText::new(subtitle)
+                        .font(egui::FontId::proportional(12.5))
+                        .color(theme::TEXT_MUTED),
+                );
+                ui.add_space(12.0);
+                let resp = ui.add(
+                    egui::TextEdit::singleline(&mut pending.input)
+                        .password(true)
+                        .desired_width(f32::INFINITY),
+                );
+                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    outcome = Some(Some(pending.input.clone()));
+                }
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Cancel").clicked() {
+                        outcome = Some(None);
+                    }
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new("Connect").color(Color32::WHITE))
+                                .fill(theme::ACCENT_BLUE),
+                        )
+                        .clicked()
+                    {
+                        outcome = Some(Some(pending.input.clone()));
+                    }
+                });
+            });
+
+        if let Some(res) = outcome {
+            if let Ok(mut guard) = pending.reply.lock()
+                && let Some(tx) = guard.take()
+            {
+                let _ = tx.send(res);
+            }
+        } else {
+            self.pending_credentials.push_front(pending);
         }
     }
 
@@ -1668,6 +1787,7 @@ impl eframe::App for RustmiusApp {
             let _ = save_app_settings(&self.settings_path, &self.app_settings);
         }
         self.render_host_key_modal(ctx);
+        self.render_credential_modal(ctx);
         match sync_action {
             SyncUiAction::CreateNew { token, password } => {
                 if let Err(err) = validate_master_password(&password) {
@@ -1714,7 +1834,13 @@ impl eframe::App for RustmiusApp {
 
 #[cfg(test)]
 mod tests {
-    use super::TabConnectionState;
+    use super::{TabConnectionState, resolve_startup_paths};
+
+    #[test]
+    fn resolve_startup_paths_returns_ok_without_panicking() {
+        let res = resolve_startup_paths();
+        assert!(res.is_ok());
+    }
 
     #[test]
     fn tab_connection_state_distinguishes_connected_from_disconnected_terminal() {
