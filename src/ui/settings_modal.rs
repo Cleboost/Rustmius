@@ -78,7 +78,7 @@ fn toggle_switch(ui: &mut Ui, id: &str, value: &mut bool) -> bool {
     }
     let anim = ui
         .ctx()
-        .animate_bool_with_time(ui.id().with(id), *value, 0.12);
+        .animate_bool_with_time(ui.scope_id().with(id), *value, 0.12);
     let bg = theme::shade(36).lerp_to_gamma(theme::ACCENT_BLUE, anim);
     ui.painter().rect_filled(rect, CornerRadius::same(11), bg);
     let knob_x = rect.left() + 11.0 + anim * 16.0;
@@ -113,7 +113,7 @@ pub fn render_settings_modal(
     let s = tr(settings.language);
 
     let screen = ctx.content_rect();
-    egui::Area::new(egui::Id::new("settings_backdrop"))
+    egui::Area::new(egui::Id::unique("settings_backdrop"))
         .order(egui::Order::Middle)
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
@@ -129,7 +129,7 @@ pub fn render_settings_modal(
     let modal_h = (screen.height() - 80.0).min(540.0);
     let modal_rect = Rect::from_center_size(screen.center(), vec2(modal_w, modal_h));
 
-    egui::Area::new(egui::Id::new("settings_modal"))
+    egui::Area::new(egui::Id::unique("settings_modal"))
         .order(egui::Order::Foreground)
         .fixed_pos(modal_rect.min)
         .show(ctx, |ui| {
@@ -173,7 +173,7 @@ pub fn render_settings_modal(
                 vec2(28.0, 28.0),
             );
             let close_resp = ui
-                .interact(close_r, ui.id().with("settings_close"), Sense::click())
+                .interact(close_r, ui.scope_id().with("settings_close"), Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
             if close_resp.hovered() {
                 painter.rect_filled(close_r, CornerRadius::same(6), theme::shade(16));
@@ -241,7 +241,7 @@ pub fn render_settings_modal(
                     vec2(side_w - 20.0, 34.0),
                 );
                 let resp = ui
-                    .interact(item, ui.id().with(("set_tab", i)), Sense::click())
+                    .interact(item, ui.scope_id().with(("set_tab", i)), Sense::click())
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
                 if state.tab == *t {
                     painter.rect_filled(item, CornerRadius::same(7), theme::shade(18));
@@ -570,7 +570,7 @@ fn styled_secret_field(
         let eye_r =
             Rect::from_center_size(pos2(rect.right() - 18.0, rect.center().y), vec2(26.0, 26.0));
         let eye_resp = ui
-            .interact(eye_r, ui.id().with((id, "eye")), Sense::click())
+            .interact(eye_r, ui.scope_id().with((id, "eye")), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         if eye_resp.hovered() {
             ui.painter()
