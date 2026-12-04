@@ -206,9 +206,15 @@ fn render_header(
     let cy = t + 79.5;
     let btn_h = 30.0;
 
+    let new_host_galley = painter.layout_no_wrap(
+        s.new_host.to_string(),
+        theme::medium(13.0),
+        theme::TEXT_PRIMARY,
+    );
+    let new_host_w = (30.0 + new_host_galley.size().x + 12.0).max(100.0);
     let new_host = Rect::from_min_max(
         pos2(l + 13.0, cy - btn_h / 2.0),
-        pos2(l + 113.0, cy + btn_h / 2.0),
+        pos2(l + 13.0 + new_host_w, cy + btn_h / 2.0),
     );
     let nresp = ui
         .interact(new_host, ui.scope_id().with("tb_new_host"), Sense::click())
@@ -250,9 +256,10 @@ fn render_header(
         *action = HostGridAction::NewHost;
     }
 
+    let chevron_l = new_host.right() + 2.0;
     let chevron = Rect::from_min_max(
-        pos2(l + 115.0, cy - btn_h / 2.0),
-        pos2(l + 145.0, cy + btn_h / 2.0),
+        pos2(chevron_l, cy - btn_h / 2.0),
+        pos2(chevron_l + 30.0, cy + btn_h / 2.0),
     );
     let chresp = ui
         .interact(chevron, ui.scope_id().with("tb_new_menu"), Sense::click())
