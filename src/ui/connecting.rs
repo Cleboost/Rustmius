@@ -55,7 +55,17 @@ pub fn render_connecting_screen(
         theme::TEXT_MUTED,
     );
 
-    let logs_btn = Rect::from_min_size(pos2(left + block_w - 102.0, top + 3.0), vec2(102.0, 36.0));
+    let logs_label = if show_logs { s.hide_logs } else { s.show_logs };
+    let logs_galley = painter.layout_no_wrap(
+        logs_label.to_string(),
+        theme::semibold(13.0),
+        theme::TEXT_PRIMARY,
+    );
+    let logs_btn_w = (logs_galley.size().x + 28.0).max(102.0);
+    let logs_btn = Rect::from_min_size(
+        pos2(left + block_w - logs_btn_w, top + 3.0),
+        vec2(logs_btn_w, 36.0),
+    );
     let lresp = ui
         .interact(
             logs_btn,
