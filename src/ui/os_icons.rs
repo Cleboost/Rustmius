@@ -3,7 +3,7 @@
 use crate::storage::{HostSource, OsKind};
 use crate::ui::icons::{self, IconStyle, fill};
 use crate::ui::theme;
-use egui::{Align2, Color32, CornerRadius, Painter, Pos2, Rect, Stroke, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, Painter, Pos2, Rect, pos2, vec2};
 
 pub fn os_badge_color(os: OsKind, source: &HostSource) -> Color32 {
     match os {
@@ -134,6 +134,10 @@ fn os_svg(os: OsKind) -> Option<(&'static str, &'static [u8])> {
             "bytes://os_rocky.svg",
             include_bytes!("../../assets/icons/os/rocky.svg"),
         )),
+        OsKind::Ubuntu => Some((
+            "bytes://os_ubuntu.svg",
+            include_bytes!("../../assets/icons/os/ubuntu.svg"),
+        )),
         _ => None,
     }
 }
@@ -158,7 +162,6 @@ fn paint_os_symbol(painter: &Painter, c: Pos2, os: OsKind, scale: f32) {
 
     let fg = Color32::WHITE;
     match os {
-        OsKind::Ubuntu => paint_ubuntu(painter, c, fg, scale),
         OsKind::Windows => paint_windows(painter, c, fg, scale),
         OsKind::FreeBsd => {
             painter.text(
@@ -199,15 +202,6 @@ fn paint_os_symbol(painter: &Painter, c: Pos2, os: OsKind, scale: f32) {
             );
         }
         _ => {}
-    }
-}
-
-fn paint_ubuntu(painter: &Painter, c: Pos2, fg: Color32, scale: f32) {
-    painter.circle_stroke(c, 7.5 * scale, Stroke::new((2.2 * scale).max(1.2), fg));
-    for k in 0..3 {
-        let a = (k as f32) * std::f32::consts::TAU / 3.0 - std::f32::consts::FRAC_PI_2;
-        let p = c + vec2(a.cos(), a.sin()) * (9.0 * scale);
-        painter.circle_filled(p, (2.5 * scale).max(1.3), fg);
     }
 }
 
