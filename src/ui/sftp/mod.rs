@@ -433,7 +433,11 @@ fn render_drag_and_drop(
                         IconStyle::Regular
                     },
                 );
-                p.text(
+                let text_clip = Rect::from_min_max(
+                    pos2(r.left() + 34.0, r.top()),
+                    pos2(r.right() - 10.0, r.bottom()),
+                );
+                p.with_clip_rect(text_clip).text(
                     pos2(r.left() + 34.0, r.center().y),
                     Align2::LEFT_CENTER,
                     &drag.entry.name,
