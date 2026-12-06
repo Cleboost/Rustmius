@@ -4,11 +4,12 @@ use super::state::{
     PaneSide, PanelState, SftpDialog, SftpUiState, SftpViewAction, join_path, parse_perms_mode,
 };
 use crate::i18n::{Language, tr};
+use crate::ui::icons::{self, IconStyle, regular};
 use crate::ui::theme;
 use egui::{Align2, Color32, CornerRadius, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 const ITEM_H: f32 = 34.0;
-const MENU_W: f32 = 220.0;
+const MENU_W: f32 = 236.0;
 
 fn paint_menu_card(p: &egui::Painter, rect: Rect) {
     p.rect_filled(
@@ -63,8 +64,30 @@ fn draw_menu_item(
     } else {
         theme::TEXT_PRIMARY
     };
+    let icon = match id_suffix {
+        "open" => regular::FOLDER_SIMPLE,
+        "open_with" => regular::ARROW_SQUARE_OUT,
+        "copy" => regular::COPY,
+        "rename" => regular::PENCIL_SIMPLE,
+        "delete" => regular::TRASH,
+        "refresh" => regular::REFRESH,
+        "new_folder" => regular::PLUS,
+        "hidden" => regular::EYE,
+        "perms" => regular::LOCK,
+        "select_all" => regular::CHECK,
+        "close" => regular::X,
+        _ => regular::FILE,
+    };
+    icons::paint(
+        p,
+        pos2(item_rect.left() + 18.0, item_rect.center().y),
+        icon,
+        14.0,
+        color,
+        IconStyle::Regular,
+    );
     p.text(
-        pos2(item_rect.left() + 12.0, item_rect.center().y),
+        pos2(item_rect.left() + 34.0, item_rect.center().y),
         Align2::LEFT_CENTER,
         label,
         theme::regular(13.0),
