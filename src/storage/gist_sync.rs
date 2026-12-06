@@ -340,11 +340,12 @@ async fn patch_vault_gist_if_match(
             }
         }
     });
-    let mut req = client.patch(format!("{GITHUB_API}/{gist_id}")).json(&body);
-    if let Some(tag) = etag {
-        req = req.header(reqwest::header::IF_MATCH, tag);
-    }
-    let resp = req.send().await?;
+    let _ = etag;
+    let resp = client
+        .patch(format!("{GITHUB_API}/{gist_id}"))
+        .json(&body)
+        .send()
+        .await?;
     if resp.status() == reqwest::StatusCode::PRECONDITION_FAILED {
         return Ok(PatchGistOutcome::PreconditionFailed);
     }
