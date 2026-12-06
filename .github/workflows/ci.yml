@@ -56,8 +56,8 @@ jobs:
       - name: Rust Cache
         uses: Swatinem/rust-cache@v2
 
-      - name: Cargo Check
-        run: cargo check --all-targets
+      - name: Cargo Build
+        run: cargo build --all-targets
 
   test:
     name: Test
