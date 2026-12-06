@@ -171,6 +171,7 @@ fn resolve_startup_paths() -> anyhow::Result<(PathBuf, PathBuf, PathBuf)> {
 
 impl RustmiusApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> anyhow::Result<Self> {
+        egui_extras::install_image_loaders(&cc.egui_ctx);
         theme::apply_termius_theme(&cc.egui_ctx);
         let rt = Runtime::new().context("Failed to start Tokio runtime")?;
         let (vault_path, sync_path, settings_path) = resolve_startup_paths()?;
