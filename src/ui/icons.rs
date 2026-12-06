@@ -75,6 +75,7 @@ pub mod regular {
     pub const COPY: &str = "\u{ea7a}"; // copy
     pub const EYE: &str = "\u{ea9a}"; // eye
     pub const EYE_SLASH: &str = "\u{ecf0}"; // eye-off
+    pub const FILE: &str = "\u{eaa4}"; // file
     pub const FOLDER_SIMPLE: &str = "\u{eaad}"; // folder
     pub const GEAR: &str = "\u{eb20}"; // settings
     pub const GLOBE: &str = "\u{eb54}"; // world
@@ -88,6 +89,7 @@ pub mod regular {
     pub const PENCIL_SIMPLE: &str = "\u{eb04}"; // pencil
     pub const PLUG: &str = "\u{ebd9}"; // plug
     pub const PLUS: &str = "\u{eb0b}"; // plus
+    pub const SEARCH: &str = "\u{eb1c}"; // search
     pub const SHARE_FAT: &str = "\u{eb21}"; // share
     pub const SQUARE: &str = "\u{eb2c}"; // square
     pub const SQUARES_FOUR: &str = "\u{edba}"; // layout-grid

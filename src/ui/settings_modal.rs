@@ -68,7 +68,7 @@ pub enum SyncUiAction {
     Disconnect,
 }
 
-fn toggle_switch(ui: &mut Ui, id: &str, value: &mut bool) -> bool {
+pub(crate) fn toggle_switch(ui: &mut Ui, id: &str, value: &mut bool) -> bool {
     let (rect, resp) = ui.allocate_exact_size(vec2(38.0, 22.0), Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let mut changed = false;
