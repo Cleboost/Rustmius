@@ -453,10 +453,13 @@ pub(super) fn render_file_panel(
             if state.loading && state.entries.is_empty() {
                 ui.add_space(24.0);
                 ui.centered_and_justified(|ui| {
-                    ui.label(
-                        egui::RichText::new(s.sftp_loading)
-                            .font(theme::regular(13.0))
-                            .color(theme::TEXT_MUTED),
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(s.sftp_loading)
+                                .font(theme::regular(13.0))
+                                .color(theme::TEXT_MUTED),
+                        )
+                        .selectable(false),
                     );
                 });
                 return;
@@ -466,10 +469,13 @@ pub(super) fn render_file_panel(
             if !state.loading && visible.is_empty() {
                 ui.add_space(24.0);
                 ui.centered_and_justified(|ui| {
-                    ui.label(
-                        egui::RichText::new(s.sftp_empty_dir)
-                            .font(theme::regular(13.0))
-                            .color(theme::TEXT_MUTED),
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(s.sftp_empty_dir)
+                                .font(theme::regular(13.0))
+                                .color(theme::TEXT_MUTED),
+                        )
+                        .selectable(false),
                     );
                 });
             }
