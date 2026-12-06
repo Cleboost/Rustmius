@@ -24,26 +24,18 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
 
-    if let Err(err) = eframe::run_native(
+    #[cfg(target_os = "macos")]
+    let renderer = eframe::Renderer::Wgpu;
+    #[cfg(not(target_os = "macos"))]
+    let renderer = eframe::Renderer::Glow;
+
+    eframe::run_native(
         "Rustmius",
-        make_options(eframe::Renderer::Wgpu),
+        make_options(renderer),
         Box::new(|cc| {
             Ok(Box::new(
                 RustmiusApp::new(cc).map_err(|e| format!("{e:#}"))?,
             ))
         }),
-    ) {
-        tracing::warn!("WGPU renderer failed ({err}), falling back to Glow (OpenGL)");
-        eframe::run_native(
-            "Rustmius",
-            make_options(eframe::Renderer::Glow),
-            Box::new(|cc| {
-                Ok(Box::new(
-                    RustmiusApp::new(cc).map_err(|e| format!("{e:#}"))?,
-                ))
-            }),
-        )
-    } else {
-        Ok(())
-    }
+    )
 }
