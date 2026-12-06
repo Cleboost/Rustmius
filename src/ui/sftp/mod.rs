@@ -7,8 +7,8 @@ mod picker;
 mod state;
 
 pub use state::{
-    PaneSide, PaneStatus, PaneViewInfo, PanelState, ReuploadChoice, SftpDialog, SftpUiState,
-    SftpViewAction, join_path, parent_path,
+    PaneSide, PaneStatus, PaneViewInfo, PanelState, ReuploadChoice, SftpDialog, SftpTransfer,
+    SftpUiState, SftpViewAction, join_path, parent_path,
 };
 
 use crate::i18n::{Language, tr};
@@ -38,12 +38,18 @@ pub fn render_sftp_view(
 
     ui.painter().rect_filled(total, 0.0, theme::light(48));
 
+    let bar_h = if ui_state.transfers.is_empty() {
+        0.0
+    } else {
+        36.0
+    };
+    let panes_h = (total.height() - bar_h).max(160.0);
     let half_w = ((total.width() - 1.0) * 0.5).max(160.0);
-    let left_rect = Rect::from_min_size(total.min, vec2(half_w, total.height()));
+    let left_rect = Rect::from_min_size(total.min, vec2(half_w, panes_h));
     let divider_x = left_rect.right();
     let right_rect = Rect::from_min_size(
         pos2(divider_x + 1.0, total.top()),
-        vec2((total.width() - half_w - 1.0).max(160.0), total.height()),
+        vec2((total.width() - half_w - 1.0).max(160.0), panes_h),
     );
 
     let mut left_ui = ui.new_child(egui::UiBuilder::new().max_rect(left_rect));
@@ -124,6 +130,100 @@ pub fn render_sftp_view(
         render_action_dialog(ui.ctx(), ui_state, left_panel, right_panel, lang)
     {
         out = dlg_action;
+    }
+
+    if let Some(t) = ui_state.transfers.last().cloned() {
+        let bar_rect = Rect::from_min_max(pos2(total.left(), total.bottom() - 36.0), total.max);
+        let p = ui.painter();
+        p.rect_filled(bar_rect, 0.0, theme::light(80));
+        p.line_segment(
+            [bar_rect.left_top(), bar_rect.right_top()],
+            Stroke::new(1.0, theme::SEPARATOR),
+        );
+        let frac = if t.total > 0 {
+            (t.transferred as f32 / t.total as f32).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let arrow = if t.is_upload { "↑" } else { "↓" };
+        let stats = format!(
+            "({} / {} — {:.0}%)",
+            crate::core::sftp::format_size(Some(t.transferred), false),
+            crate::core::sftp::format_size(Some(t.total), false),
+            frac * 100.0
+        );
+        let cancel_rect = Rect::from_center_size(
+            pos2(bar_rect.right() - 22.0, bar_rect.center().y),
+            vec2(24.0, 24.0),
+        );
+        let prog_w = 180.0_f32.min((bar_rect.width() * 0.25).max(60.0));
+        let prog_rect = Rect::from_min_size(
+            pos2(
+                cancel_rect.left() - prog_w - 10.0,
+                bar_rect.center().y - 4.0,
+            ),
+            vec2(prog_w, 8.0),
+        );
+        let stats_galley = p.layout_no_wrap(stats, theme::regular(12.0), theme::TEXT_MUTED);
+        let stats_x = prog_rect.left() - stats_galley.size().x - 12.0;
+        p.galley(
+            pos2(stats_x, bar_rect.center().y - stats_galley.size().y * 0.5),
+            stats_galley,
+            theme::TEXT_MUTED,
+        );
+
+        let name_clip = Rect::from_min_max(
+            pos2(bar_rect.left() + 14.0, bar_rect.top()),
+            pos2(
+                (stats_x - 10.0).max(bar_rect.left() + 40.0),
+                bar_rect.bottom(),
+            ),
+        );
+        p.with_clip_rect(name_clip).text(
+            pos2(bar_rect.left() + 14.0, bar_rect.center().y),
+            Align2::LEFT_CENTER,
+            format!("{arrow} {}", t.file_name),
+            theme::medium(12.5),
+            theme::TEXT_PRIMARY,
+        );
+
+        let c_resp = ui
+            .interact(
+                cancel_rect,
+                Id::unique("sftp_cancel_transfer"),
+                Sense::click(),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if c_resp.hovered() {
+            ui.painter()
+                .rect_filled(cancel_rect, CornerRadius::same(6), theme::shade(18));
+        }
+        icons::paint(
+            ui.painter(),
+            cancel_rect.center(),
+            regular::X,
+            13.0,
+            if c_resp.hovered() {
+                theme::DANGER
+            } else {
+                theme::TEXT_MUTED
+            },
+            IconStyle::Regular,
+        );
+        ui.painter()
+            .rect_filled(prog_rect, CornerRadius::same(4), theme::shade(22));
+        if frac > 0.0 {
+            let fill_rect = Rect::from_min_size(
+                prog_rect.min,
+                vec2((prog_rect.width() * frac).max(6.0), prog_rect.height()),
+            );
+            ui.painter()
+                .rect_filled(fill_rect, CornerRadius::same(4), theme::ACCENT_BLUE);
+        }
+        if c_resp.clicked() {
+            crate::core::sftp::remote::cancel_transfer(t.id);
+            ui_state.transfers.retain(|x| x.id != t.id);
+        }
     }
 
     out

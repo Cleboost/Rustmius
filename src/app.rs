@@ -882,6 +882,8 @@ impl RustmiusApp {
         let mut refresh_other_local = false;
         let mut relays: Vec<(PathBuf, String, bool)> = Vec::new();
         let mut open_files: Vec<PathBuf> = Vec::new();
+        let mut transfer_updates: Vec<crate::ui::sftp::SftpTransfer> = Vec::new();
+        let mut transfer_done: Vec<u64> = Vec::new();
 
         {
             let pane = self.sftp.pane_mut(side);
@@ -961,6 +963,24 @@ impl RustmiusApp {
                         SftpEvent::OpenLocalFile(path) => {
                             open_files.push(path);
                         }
+                        SftpEvent::TransferProgress {
+                            id,
+                            file_name,
+                            transferred,
+                            total,
+                            is_upload,
+                        } => {
+                            transfer_updates.push(crate::ui::sftp::SftpTransfer {
+                                id,
+                                file_name,
+                                transferred,
+                                total,
+                                is_upload,
+                            });
+                        }
+                        SftpEvent::TransferDone(id) => {
+                            transfer_done.push(id);
+                        }
                         SftpEvent::OpError(err) => {
                             pane.panel.error = Some(err);
                         }
@@ -970,6 +990,24 @@ impl RustmiusApp {
             if clear_handle {
                 pane.handle = None;
             }
+        }
+
+        for upd in transfer_updates {
+            if let Some(t) = self
+                .sftp
+                .ui_state
+                .transfers
+                .iter_mut()
+                .find(|t| t.id == upd.id)
+            {
+                t.transferred = upd.transferred;
+                t.total = upd.total;
+            } else {
+                self.sftp.ui_state.transfers.push(upd);
+            }
+        }
+        for id in transfer_done {
+            self.sftp.ui_state.transfers.retain(|t| t.id != id);
         }
 
         for path in open_files {

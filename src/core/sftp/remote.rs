@@ -12,8 +12,22 @@ use chrono::{DateTime, Local};
 use russh::Disconnect;
 use russh_sftp::client::SftpSession;
 use std::collections::HashMap;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
+
+static NEXT_TRANSFER_ID: AtomicU64 = AtomicU64::new(1);
+static CANCELLED_TRANSFER_ID: AtomicU64 = AtomicU64::new(0);
+
+fn next_transfer_id() -> u64 {
+    NEXT_TRANSFER_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+pub fn cancel_transfer(id: u64) {
+    CANCELLED_TRANSFER_ID.store(id, Ordering::Relaxed);
+}
 
 const SFTP_EVENT_CHANNEL_CAPACITY: usize = 128;
 
@@ -84,6 +98,14 @@ pub enum SftpEvent {
         is_dir: bool,
     },
     OpenLocalFile(PathBuf),
+    TransferProgress {
+        id: u64,
+        file_name: String,
+        transferred: u64,
+        total: u64,
+        is_upload: bool,
+    },
+    TransferDone(u64),
     OpError(String),
 }
 
@@ -311,9 +333,9 @@ async fn run_sftp(
                 cleanup_local,
             } => {
                 let res = if is_dir {
-                    upload_dir_recursive(&sftp, &local_path, &remote_path).await
+                    upload_dir_recursive(&sftp, &local_path, &remote_path, &evt_tx, &ctx).await
                 } else {
-                    upload_file(&sftp, &local_path, &remote_path).await
+                    upload_file(&sftp, &local_path, &remote_path, &evt_tx, &ctx).await
                 };
                 if cleanup_local {
                     let _ = local_delete(&local_path, is_dir);
@@ -337,9 +359,9 @@ async fn run_sftp(
                 is_dir,
             } => {
                 let res = if is_dir {
-                    download_dir_recursive(&sftp, &remote_path, &local_path).await
+                    download_dir_recursive(&sftp, &remote_path, &local_path, &evt_tx, &ctx).await
                 } else {
-                    download_file(&sftp, &remote_path, &local_path).await
+                    download_file(&sftp, &remote_path, &local_path, &evt_tx, &ctx).await
                 };
                 if let Err(e) = res {
                     let _ = evt_tx.send(SftpEvent::OpError(format!("{e}"))).await;
@@ -355,9 +377,9 @@ async fn run_sftp(
                 target_name,
             } => {
                 let res = if is_dir {
-                    download_dir_recursive(&sftp, &remote_path, &temp_path).await
+                    download_dir_recursive(&sftp, &remote_path, &temp_path, &evt_tx, &ctx).await
                 } else {
-                    download_file(&sftp, &remote_path, &temp_path).await
+                    download_file(&sftp, &remote_path, &temp_path, &evt_tx, &ctx).await
                 };
                 if let Err(e) = res {
                     let _ = evt_tx.send(SftpEvent::OpError(format!("{e}"))).await;
@@ -379,7 +401,8 @@ async fn run_sftp(
                 if let Some(parent) = temp_path.parent() {
                     let _ = std::fs::create_dir_all(parent);
                 }
-                if let Err(e) = download_file(&sftp, &remote_path, &temp_path).await {
+                if let Err(e) = download_file(&sftp, &remote_path, &temp_path, &evt_tx, &ctx).await
+                {
                     let _ = evt_tx.send(SftpEvent::OpError(format!("{e}"))).await;
                 } else {
                     let _ = evt_tx.send(SftpEvent::OpenLocalFile(temp_path)).await;
@@ -498,17 +521,68 @@ async fn remove_remote_dir_recursive(sftp: &SftpSession, path: &str) -> Result<(
         .map_err(|e| anyhow::anyhow!("{e}"))
 }
 
-async fn upload_file(sftp: &SftpSession, local_path: &Path, remote_path: &str) -> Result<()> {
-    let data = std::fs::read(local_path)?;
-    sftp.write(remote_path, &data)
+async fn upload_file(
+    sftp: &SftpSession,
+    local_path: &Path,
+    remote_path: &str,
+    evt_tx: &mpsc::Sender<SftpEvent>,
+    ctx: &egui::Context,
+) -> Result<()> {
+    let total = std::fs::metadata(local_path)?.len();
+    let file_name = local_path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| remote_path.to_string());
+    let id = next_transfer_id();
+    let mut src = std::fs::File::open(local_path)?;
+    let mut dst = sftp
+        .create(remote_path)
         .await
-        .map_err(|e| anyhow::anyhow!("{e}"))
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut transferred = 0u64;
+    let mut last_reported = 0u64;
+
+    loop {
+        if CANCELLED_TRANSFER_ID.load(Ordering::Relaxed) == id {
+            let _ = dst.close().await;
+            let _ = evt_tx.send(SftpEvent::TransferDone(id)).await;
+            ctx.request_repaint();
+            return Ok(());
+        }
+        let n = src.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        dst.write_all(&buf[..n]).await?;
+        transferred += n as u64;
+        if transferred - last_reported >= 128 * 1024 || transferred == total {
+            last_reported = transferred;
+            let _ = evt_tx
+                .send(SftpEvent::TransferProgress {
+                    id,
+                    file_name: file_name.clone(),
+                    transferred,
+                    total,
+                    is_upload: true,
+                })
+                .await;
+            ctx.request_repaint();
+        }
+    }
+    dst.close().await?;
+    let _ = evt_tx.send(SftpEvent::TransferDone(id)).await;
+    ctx.request_repaint();
+    Ok(())
 }
 
 async fn upload_dir_recursive(
     sftp: &SftpSession,
     local_dir: &Path,
     remote_dir: &str,
+    evt_tx: &mpsc::Sender<SftpEvent>,
+    ctx: &egui::Context,
 ) -> Result<()> {
     let _ = sftp.create_dir(remote_dir).await;
     for entry in std::fs::read_dir(local_dir)? {
@@ -518,20 +592,79 @@ async fn upload_dir_recursive(
         let child_remote = format!("{}/{}", remote_dir.trim_end_matches('/'), name);
         let meta = std::fs::metadata(&child_local)?;
         if meta.is_dir() {
-            Box::pin(upload_dir_recursive(sftp, &child_local, &child_remote)).await?;
+            Box::pin(upload_dir_recursive(
+                sftp,
+                &child_local,
+                &child_remote,
+                evt_tx,
+                ctx,
+            ))
+            .await?;
         } else {
-            upload_file(sftp, &child_local, &child_remote).await?;
+            upload_file(sftp, &child_local, &child_remote, evt_tx, ctx).await?;
         }
     }
     Ok(())
 }
 
-async fn download_file(sftp: &SftpSession, remote_path: &str, local_path: &Path) -> Result<()> {
-    let data = sftp
-        .read(remote_path)
+async fn download_file(
+    sftp: &SftpSession,
+    remote_path: &str,
+    local_path: &Path,
+    evt_tx: &mpsc::Sender<SftpEvent>,
+    ctx: &egui::Context,
+) -> Result<()> {
+    let total = sftp
+        .metadata(remote_path)
+        .await
+        .ok()
+        .and_then(|m| m.size)
+        .unwrap_or(0);
+    let file_name = local_path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| remote_path.to_string());
+    let id = next_transfer_id();
+    let mut src = sftp
+        .open(remote_path)
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;
-    std::fs::write(local_path, &data)?;
+    let mut dst = std::fs::File::create(local_path)?;
+
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut transferred = 0u64;
+    let mut last_reported = 0u64;
+
+    loop {
+        if CANCELLED_TRANSFER_ID.load(Ordering::Relaxed) == id {
+            let _ = src.close().await;
+            let _ = evt_tx.send(SftpEvent::TransferDone(id)).await;
+            ctx.request_repaint();
+            return Ok(());
+        }
+        let n = src.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        dst.write_all(&buf[..n])?;
+        transferred += n as u64;
+        if transferred - last_reported >= 128 * 1024 || (total > 0 && transferred >= total) {
+            last_reported = transferred;
+            let _ = evt_tx
+                .send(SftpEvent::TransferProgress {
+                    id,
+                    file_name: file_name.clone(),
+                    transferred,
+                    total: total.max(transferred),
+                    is_upload: false,
+                })
+                .await;
+            ctx.request_repaint();
+        }
+    }
+    src.close().await?;
+    let _ = evt_tx.send(SftpEvent::TransferDone(id)).await;
+    ctx.request_repaint();
     Ok(())
 }
 
@@ -539,6 +672,8 @@ async fn download_dir_recursive(
     sftp: &SftpSession,
     remote_dir: &str,
     local_dir: &Path,
+    evt_tx: &mpsc::Sender<SftpEvent>,
+    ctx: &egui::Context,
 ) -> Result<()> {
     std::fs::create_dir_all(local_dir)?;
     let entries = sftp
@@ -550,9 +685,16 @@ async fn download_dir_recursive(
         let child_remote = entry.path();
         let child_local = local_dir.join(&name);
         if entry.file_type().is_dir() {
-            Box::pin(download_dir_recursive(sftp, &child_remote, &child_local)).await?;
+            Box::pin(download_dir_recursive(
+                sftp,
+                &child_remote,
+                &child_local,
+                evt_tx,
+                ctx,
+            ))
+            .await?;
         } else {
-            download_file(sftp, &child_remote, &child_local).await?;
+            download_file(sftp, &child_remote, &child_local, evt_tx, ctx).await?;
         }
     }
     Ok(())

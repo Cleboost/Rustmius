@@ -222,12 +222,22 @@ pub struct SftpDragState {
     pub entry: FileEntry,
 }
 
+#[derive(Debug, Clone)]
+pub struct SftpTransfer {
+    pub id: u64,
+    pub file_name: String,
+    pub transferred: u64,
+    pub total: u64,
+    pub is_upload: bool,
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct SftpUiState {
     pub context_menu: Option<SftpContextMenu>,
     pub actions_menu: Option<SftpActionsMenu>,
     pub dialog: Option<SftpDialog>,
     pub dragging: Option<SftpDragState>,
+    pub transfers: Vec<SftpTransfer>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
