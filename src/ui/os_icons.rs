@@ -78,20 +78,62 @@ fn paint_svg(
 
 fn os_svg(os: OsKind) -> Option<(&'static str, &'static [u8])> {
     match os {
-        OsKind::Alma => Some(("bytes://os_alma.svg", include_bytes!("../../assets/icons/os/alma.svg"))),
-        OsKind::Alpine => Some(("bytes://os_alpine.svg", include_bytes!("../../assets/icons/os/alpine.svg"))),
-        OsKind::Arch => Some(("bytes://os_archlinux.svg", include_bytes!("../../assets/icons/os/archlinux.svg"))),
-        OsKind::CentOs => Some(("bytes://os_centos.svg", include_bytes!("../../assets/icons/os/centos.svg"))),
-        OsKind::Debian => Some(("bytes://os_debian.svg", include_bytes!("../../assets/icons/os/debian.svg"))),
-        OsKind::Fedora => Some(("bytes://os_fedora.svg", include_bytes!("../../assets/icons/os/fedora.svg"))),
-        OsKind::Gentoo => Some(("bytes://os_gentoo.svg", include_bytes!("../../assets/icons/os/gentoo.svg"))),
-        OsKind::Kali => Some(("bytes://os_kali.svg", include_bytes!("../../assets/icons/os/kali.svg"))),
-        OsKind::Manjaro => Some(("bytes://os_manjaro.svg", include_bytes!("../../assets/icons/os/manjaro.svg"))),
-        OsKind::Mint => Some(("bytes://os_mint.svg", include_bytes!("../../assets/icons/os/mint.svg"))),
-        OsKind::NixOS => Some(("bytes://os_nixos.svg", include_bytes!("../../assets/icons/os/nixos.svg"))),
-        OsKind::OpenSuse => Some(("bytes://os_opensuse.svg", include_bytes!("../../assets/icons/os/opensuse.svg"))),
-        OsKind::RedHat => Some(("bytes://os_redhat.svg", include_bytes!("../../assets/icons/os/redhat.svg"))),
-        OsKind::Rocky => Some(("bytes://os_rocky.svg", include_bytes!("../../assets/icons/os/rocky.svg"))),
+        OsKind::Alma => Some((
+            "bytes://os_alma.svg",
+            include_bytes!("../../assets/icons/os/alma.svg"),
+        )),
+        OsKind::Alpine => Some((
+            "bytes://os_alpine.svg",
+            include_bytes!("../../assets/icons/os/alpine.svg"),
+        )),
+        OsKind::Arch => Some((
+            "bytes://os_archlinux.svg",
+            include_bytes!("../../assets/icons/os/archlinux.svg"),
+        )),
+        OsKind::CentOs => Some((
+            "bytes://os_centos.svg",
+            include_bytes!("../../assets/icons/os/centos.svg"),
+        )),
+        OsKind::Debian => Some((
+            "bytes://os_debian.svg",
+            include_bytes!("../../assets/icons/os/debian.svg"),
+        )),
+        OsKind::Fedora => Some((
+            "bytes://os_fedora.svg",
+            include_bytes!("../../assets/icons/os/fedora.svg"),
+        )),
+        OsKind::Gentoo => Some((
+            "bytes://os_gentoo.svg",
+            include_bytes!("../../assets/icons/os/gentoo.svg"),
+        )),
+        OsKind::Kali => Some((
+            "bytes://os_kali.svg",
+            include_bytes!("../../assets/icons/os/kali.svg"),
+        )),
+        OsKind::Manjaro => Some((
+            "bytes://os_manjaro.svg",
+            include_bytes!("../../assets/icons/os/manjaro.svg"),
+        )),
+        OsKind::Mint => Some((
+            "bytes://os_mint.svg",
+            include_bytes!("../../assets/icons/os/mint.svg"),
+        )),
+        OsKind::NixOS => Some((
+            "bytes://os_nixos.svg",
+            include_bytes!("../../assets/icons/os/nixos.svg"),
+        )),
+        OsKind::OpenSuse => Some((
+            "bytes://os_opensuse.svg",
+            include_bytes!("../../assets/icons/os/opensuse.svg"),
+        )),
+        OsKind::RedHat => Some((
+            "bytes://os_redhat.svg",
+            include_bytes!("../../assets/icons/os/redhat.svg"),
+        )),
+        OsKind::Rocky => Some((
+            "bytes://os_rocky.svg",
+            include_bytes!("../../assets/icons/os/rocky.svg"),
+        )),
         _ => None,
     }
 }
