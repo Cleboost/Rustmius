@@ -202,24 +202,6 @@ fn paint_os_symbol(painter: &Painter, c: Pos2, os: OsKind, scale: f32) {
     }
 }
 
-fn paint_debian_swirl(painter: &Painter, c: Pos2, fg: Color32, scale: f32) {
-    let mut pts = Vec::with_capacity(48);
-    let steps = 44;
-    for i in 0..=steps {
-        let t = i as f32 / steps as f32;
-        let angle = -0.4 + t * std::f32::consts::TAU * 1.45;
-        let r = (1.5 + t * 9.5) * scale;
-        pts.push(pos2(
-            c.x + r * angle.cos(),
-            c.y + r * angle.sin() - 0.5 * scale,
-        ));
-    }
-    painter.add(egui::Shape::line(
-        pts,
-        Stroke::new((2.0 * scale).max(1.2), fg),
-    ));
-}
-
 fn paint_ubuntu(painter: &Painter, c: Pos2, fg: Color32, scale: f32) {
     painter.circle_stroke(c, 7.5 * scale, Stroke::new((2.2 * scale).max(1.2), fg));
     for k in 0..3 {
@@ -229,62 +211,6 @@ fn paint_ubuntu(painter: &Painter, c: Pos2, fg: Color32, scale: f32) {
     }
 }
 
-fn paint_arch(painter: &Painter, c: Pos2, fg: Color32, scale: f32) {
-    let s = Stroke::new((2.0 * scale).max(1.2), fg);
-    let top = pos2(c.x, c.y - 10.0 * scale);
-    let bl = pos2(c.x - 9.0 * scale, c.y + 9.0 * scale);
-    let br = pos2(c.x + 9.0 * scale, c.y + 9.0 * scale);
-    painter.line_segment([top, bl], s);
-    painter.line_segment([top, br], s);
-    painter.line_segment(
-        [
-            pos2(c.x - 5.0 * scale, c.y + 3.0 * scale),
-            pos2(c.x + 5.0 * scale, c.y + 3.0 * scale),
-        ],
-        s,
-    );
-}
-
-fn paint_nixos(painter: &Painter, c: Pos2, fg: Color32, scale: f32) {
-    let s = Stroke::new((1.8 * scale).max(1.1), fg);
-    for k in 0..6 {
-        let a = (k as f32) * std::f32::consts::FRAC_PI_3;
-        let dir = vec2(a.cos(), a.sin());
-        painter.line_segment([c + dir * (2.5 * scale), c + dir * (10.0 * scale)], s);
-    }
-}
-
-fn paint_alpine(painter: &Painter, c: Pos2, fg: Color32, scale: f32) {
-    let s = Stroke::new((2.0 * scale).max(1.2), fg);
-    painter.line_segment(
-        [
-            pos2(c.x - 10.0 * scale, c.y + 6.0 * scale),
-            pos2(c.x - 2.0 * scale, c.y - 6.0 * scale),
-        ],
-        s,
-    );
-    painter.line_segment(
-        [
-            pos2(c.x - 2.0 * scale, c.y - 6.0 * scale),
-            pos2(c.x + 4.0 * scale, c.y + 6.0 * scale),
-        ],
-        s,
-    );
-    painter.line_segment(
-        [
-            pos2(c.x + 1.0 * scale, c.y + 1.0 * scale),
-            pos2(c.x + 5.0 * scale, c.y - 4.0 * scale),
-        ],
-        s,
-    );
-    painter.line_segment(
-        [
-            pos2(c.x + 5.0 * scale, c.y - 4.0 * scale),
-            pos2(c.x + 10.0 * scale, c.y + 6.0 * scale),
-        ],
-        s,
-    );
-}
 
 fn paint_windows(painter: &Painter, c: Pos2, fg: Color32, scale: f32) {
     let gap = 1.5 * scale;
