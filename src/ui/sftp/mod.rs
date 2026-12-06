@@ -7,8 +7,8 @@ mod picker;
 mod state;
 
 pub use state::{
-    PaneSide, PaneStatus, PaneViewInfo, PanelState, SftpDialog, SftpUiState, SftpViewAction,
-    join_path, parent_path,
+    PaneSide, PaneStatus, PaneViewInfo, PanelState, ReuploadChoice, SftpDialog, SftpUiState,
+    SftpViewAction, join_path, parent_path,
 };
 
 use crate::i18n::{Language, tr};

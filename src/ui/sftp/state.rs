@@ -4,6 +4,7 @@ use crate::core::sftp::{FileEntry, SortColumn, default_local_dir, sort_entries};
 use crate::storage::{Host, HostSource, OsKind};
 use egui::{Color32, Pos2, Rect};
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 pub(super) const FOLDER_BLUE: Color32 = Color32::from_rgb(0x4A, 0xA8, 0xEA);
 
@@ -203,6 +204,10 @@ pub enum SftpDialog {
         from: PaneSide,
         entry: FileEntry,
     },
+    ReuploadConfirm {
+        file_name: String,
+        local_path: PathBuf,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -217,6 +222,13 @@ pub struct SftpUiState {
     pub actions_menu: Option<SftpActionsMenu>,
     pub dialog: Option<SftpDialog>,
     pub dragging: Option<SftpDragState>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReuploadChoice {
+    Cancel,
+    UploadOnce,
+    AlwaysUpload,
 }
 
 pub enum SftpViewAction {
@@ -262,6 +274,14 @@ pub enum SftpViewAction {
         from: PaneSide,
         entry: FileEntry,
         target_name: String,
+    },
+    OpenWith {
+        side: PaneSide,
+        entry: FileEntry,
+    },
+    ReuploadDecision {
+        local_path: PathBuf,
+        choice: ReuploadChoice,
     },
 }
 

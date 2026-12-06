@@ -168,16 +168,24 @@ pub(super) fn render_actions_menu(
                 close_menu = true;
             }
 
-            let _ = draw_menu_item(
+            let can_open_with = single_entry.as_ref().is_some_and(|e| !e.is_dir);
+            if draw_menu_item(
                 ui,
                 rect,
                 &mut y,
                 "sftp_act",
                 "open_with",
                 s.sftp_ctx_open_with,
+                can_open_with,
                 false,
-                false,
-            );
+            ) && let Some(entry) = single_entry.clone()
+            {
+                out = Some(SftpViewAction::OpenWith {
+                    side: menu.side,
+                    entry,
+                });
+                close_menu = true;
+            }
 
             if draw_menu_item(
                 ui,
@@ -369,7 +377,14 @@ pub(super) fn render_context_menu(
     };
 
     let is_target = menu.target.is_some();
-    let item_count = if is_target { 6 } else { 8 };
+    let is_file_target = menu.target.as_ref().is_some_and(|e| !e.is_dir);
+    let item_count = if is_file_target {
+        7
+    } else if is_target {
+        6
+    } else {
+        8
+    };
     let menu_h = item_count as f32 * ITEM_H + 12.0;
 
     let screen = ctx.content_rect();
@@ -406,6 +421,24 @@ pub(super) fn render_context_menu(
                     false,
                     false,
                 );
+            } else if is_file_target
+                && draw_menu_item(
+                    ui,
+                    rect,
+                    &mut y,
+                    "sftp_ctx",
+                    "open_with",
+                    s.sftp_ctx_open_with,
+                    true,
+                    false,
+                )
+                && let Some(entry) = menu.target.clone()
+            {
+                out = Some(SftpViewAction::OpenWith {
+                    side: menu.side,
+                    entry,
+                });
+                close_menu = true;
             }
 
             if draw_menu_item(

@@ -208,6 +208,10 @@ pub struct Strings {
     pub sftp_hide_hidden: &'static str,
     pub sftp_select_all: &'static str,
     pub sftp_local_desc: &'static str,
+    pub sftp_reupload_title: &'static str,
+    pub sftp_reupload_body: &'static str,
+    pub sftp_reupload_upload: &'static str,
+    pub sftp_reupload_always: &'static str,
 }
 
 pub const EN: Strings = Strings {
@@ -388,6 +392,10 @@ pub const EN: Strings = Strings {
     sftp_hide_hidden: "Hide Hidden Files",
     sftp_select_all: "Select All",
     sftp_local_desc: "Browse files on this computer",
+    sftp_reupload_title: "File modified",
+    sftp_reupload_body: "has been modified locally. Do you want to upload the changes to the remote server?",
+    sftp_reupload_upload: "Upload",
+    sftp_reupload_always: "Always upload this file",
 };
 
 pub const FR: Strings = Strings {
@@ -568,6 +576,10 @@ pub const FR: Strings = Strings {
     sftp_hide_hidden: "Masquer les fichiers cachés",
     sftp_select_all: "Tout sélectionner",
     sftp_local_desc: "Parcourir les fichiers de cet ordinateur",
+    sftp_reupload_title: "Fichier modifié",
+    sftp_reupload_body: "a été modifié localement. Voulez-vous envoyer les modifications sur le serveur distant ?",
+    sftp_reupload_upload: "Envoyer",
+    sftp_reupload_always: "Toujours envoyer ce fichier",
 };
 
 pub fn tr(lang: Language) -> &'static Strings {

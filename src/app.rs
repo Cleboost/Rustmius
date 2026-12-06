@@ -32,8 +32,8 @@ use crate::ui::settings_modal::{
     SettingsModalState, SyncOnboardingStep, SyncUiAction, render_settings_modal,
 };
 use crate::ui::sftp::{
-    PaneSide, PaneStatus, PaneViewInfo, PanelState, SftpDialog, SftpUiState, SftpViewAction,
-    join_path, parent_path, render_sftp_view,
+    PaneSide, PaneStatus, PaneViewInfo, PanelState, ReuploadChoice, SftpDialog, SftpUiState,
+    SftpViewAction, join_path, parent_path, render_sftp_view,
 };
 use crate::ui::sidebar::{NavSection, render_sidebar};
 use crate::ui::terminal_view::{estimate_terminal_grid, render_terminal};
@@ -95,6 +95,18 @@ impl TabConnectionState {
     fn on_disconnected(&mut self) {
         *self = Self::Disconnected;
     }
+}
+
+fn open_with_os(path: &std::path::Path) {
+    #[cfg(target_os = "linux")]
+    let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(path).spawn();
+    #[cfg(target_os = "windows")]
+    let _ = std::process::Command::new("cmd")
+        .args(["/C", "start", ""])
+        .arg(path)
+        .spawn();
 }
 
 const SFTP_LEFT_TAB_ID: Uuid = Uuid::from_u128(1);
@@ -159,10 +171,23 @@ impl SftpPaneState {
     }
 }
 
+struct WatchedOpenFile {
+    side: PaneSide,
+    file_name: String,
+    remote_path: String,
+    remote_dir: String,
+    local_path: PathBuf,
+    last_modified: Option<std::time::SystemTime>,
+    always_upload: bool,
+    prompted_modified: Option<std::time::SystemTime>,
+}
+
 struct SftpTabState {
     left: SftpPaneState,
     right: SftpPaneState,
     ui_state: SftpUiState,
+    watched_files: Vec<WatchedOpenFile>,
+    last_watch_check: std::time::Instant,
 }
 
 impl SftpTabState {
@@ -171,6 +196,8 @@ impl SftpTabState {
             left: SftpPaneState::new_local(),
             right: SftpPaneState::new_empty(),
             ui_state: SftpUiState::default(),
+            watched_files: Vec::new(),
+            last_watch_check: std::time::Instant::now(),
         }
     }
 
@@ -854,6 +881,7 @@ impl RustmiusApp {
         let mut clear_handle = false;
         let mut refresh_other_local = false;
         let mut relays: Vec<(PathBuf, String, bool)> = Vec::new();
+        let mut open_files: Vec<PathBuf> = Vec::new();
 
         {
             let pane = self.sftp.pane_mut(side);
@@ -930,6 +958,9 @@ impl RustmiusApp {
                         } => {
                             relays.push((temp_path, target_name, is_dir));
                         }
+                        SftpEvent::OpenLocalFile(path) => {
+                            open_files.push(path);
+                        }
                         SftpEvent::OpError(err) => {
                             pane.panel.error = Some(err);
                         }
@@ -939,6 +970,21 @@ impl RustmiusApp {
             if clear_handle {
                 pane.handle = None;
             }
+        }
+
+        for path in open_files {
+            if let Some(w) = self
+                .sftp
+                .watched_files
+                .iter_mut()
+                .find(|w| w.local_path == path)
+            {
+                w.last_modified = std::fs::metadata(&path)
+                    .ok()
+                    .and_then(|m| m.modified().ok());
+                w.prompted_modified = None;
+            }
+            open_with_os(&path);
         }
 
         let other = side.opposite();
@@ -977,6 +1023,62 @@ impl RustmiusApp {
     fn drain_sftp_events(&mut self, ctx: &egui::Context) {
         self.drain_sftp_pane_events(PaneSide::Left, ctx);
         self.drain_sftp_pane_events(PaneSide::Right, ctx);
+        self.poll_watched_open_files();
+    }
+
+    fn poll_watched_open_files(&mut self) {
+        if self.sftp.watched_files.is_empty()
+            || self.sftp.last_watch_check.elapsed() < std::time::Duration::from_millis(800)
+        {
+            return;
+        }
+        self.sftp.last_watch_check = std::time::Instant::now();
+        let mut auto_uploads: Vec<(PaneSide, PathBuf, String, String)> = Vec::new();
+        let mut prompt_target: Option<(String, PathBuf)> = None;
+
+        for w in &mut self.sftp.watched_files {
+            let Ok(meta) = std::fs::metadata(&w.local_path) else {
+                continue;
+            };
+            let Ok(mtime) = meta.modified() else {
+                continue;
+            };
+            if w.last_modified.is_some_and(|prev| mtime > prev) {
+                if w.always_upload {
+                    w.last_modified = Some(mtime);
+                    w.prompted_modified = None;
+                    auto_uploads.push((
+                        w.side,
+                        w.local_path.clone(),
+                        w.remote_path.clone(),
+                        w.remote_dir.clone(),
+                    ));
+                } else if w.prompted_modified != Some(mtime) && self.sftp.ui_state.dialog.is_none()
+                {
+                    w.prompted_modified = Some(mtime);
+                    prompt_target = Some((w.file_name.clone(), w.local_path.clone()));
+                }
+            }
+        }
+
+        for (side, local_path, remote_path, refresh_dir) in auto_uploads {
+            if let Some(handle) = &self.sftp.pane(side).handle {
+                let _ = handle.cmd_tx.send(SftpCommand::Upload {
+                    local_path,
+                    remote_path,
+                    is_dir: false,
+                    refresh_dir,
+                    cleanup_local: false,
+                });
+            }
+        }
+
+        if let Some((file_name, local_path)) = prompt_target {
+            self.sftp.ui_state.dialog = Some(SftpDialog::ReuploadConfirm {
+                file_name,
+                local_path,
+            });
+        }
     }
 
     fn copy_between_sftp_panes(&mut self, from: PaneSide, entry: FileEntry, target_name: String) {
@@ -2458,6 +2560,84 @@ impl eframe::App for RustmiusApp {
                 target_name,
             } => {
                 self.copy_between_sftp_panes(from, entry, target_name);
+            }
+            SftpViewAction::OpenWith { side, entry } => {
+                let pane = self.sftp.pane(side);
+                if pane.status == PaneStatus::Local {
+                    let path = std::path::Path::new(&pane.panel.path).join(&entry.name);
+                    open_with_os(&path);
+                } else if let Some(handle) = &pane.handle {
+                    let remote_dir = pane.panel.path.clone();
+                    let remote_path = join_path(&remote_dir, &entry.name);
+                    let temp_path = std::env::temp_dir().join("rustmius_open").join(format!(
+                        "{}_{}",
+                        Uuid::new_v4(),
+                        entry.name
+                    ));
+                    let tx = handle.cmd_tx.clone();
+                    self.sftp.watched_files.push(WatchedOpenFile {
+                        side,
+                        file_name: entry.name.clone(),
+                        remote_path: remote_path.clone(),
+                        remote_dir,
+                        local_path: temp_path.clone(),
+                        last_modified: None,
+                        always_upload: false,
+                        prompted_modified: None,
+                    });
+                    let _ = tx.send(SftpCommand::DownloadAndOpen {
+                        remote_path,
+                        temp_path,
+                    });
+                }
+            }
+            SftpViewAction::ReuploadDecision { local_path, choice } => {
+                let mtime = std::fs::metadata(&local_path)
+                    .ok()
+                    .and_then(|m| m.modified().ok());
+                let mut upload_info = None;
+                if let Some(w) = self
+                    .sftp
+                    .watched_files
+                    .iter_mut()
+                    .find(|w| w.local_path == local_path)
+                {
+                    if let Some(t) = mtime {
+                        w.last_modified = Some(t);
+                    }
+                    w.prompted_modified = None;
+                    match choice {
+                        ReuploadChoice::Cancel => {}
+                        ReuploadChoice::UploadOnce => {
+                            upload_info = Some((
+                                w.side,
+                                w.local_path.clone(),
+                                w.remote_path.clone(),
+                                w.remote_dir.clone(),
+                            ));
+                        }
+                        ReuploadChoice::AlwaysUpload => {
+                            w.always_upload = true;
+                            upload_info = Some((
+                                w.side,
+                                w.local_path.clone(),
+                                w.remote_path.clone(),
+                                w.remote_dir.clone(),
+                            ));
+                        }
+                    }
+                }
+                if let Some((side, lpath, rpath, rdir)) = upload_info
+                    && let Some(handle) = &self.sftp.pane(side).handle
+                {
+                    let _ = handle.cmd_tx.send(SftpCommand::Upload {
+                        local_path: lpath,
+                        remote_path: rpath,
+                        is_dir: false,
+                        refresh_dir: rdir,
+                        cleanup_local: false,
+                    });
+                }
             }
             SftpViewAction::None => {}
         }

@@ -57,6 +57,10 @@ pub enum SftpCommand {
         is_dir: bool,
         target_name: String,
     },
+    DownloadAndOpen {
+        remote_path: String,
+        temp_path: PathBuf,
+    },
     Close,
 }
 
@@ -79,6 +83,7 @@ pub enum SftpEvent {
         target_name: String,
         is_dir: bool,
     },
+    OpenLocalFile(PathBuf),
     OpError(String),
 }
 
@@ -364,6 +369,20 @@ async fn run_sftp(
                             is_dir,
                         })
                         .await;
+                }
+                ctx.request_repaint();
+            }
+            SftpCommand::DownloadAndOpen {
+                remote_path,
+                temp_path,
+            } => {
+                if let Some(parent) = temp_path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                if let Err(e) = download_file(&sftp, &remote_path, &temp_path).await {
+                    let _ = evt_tx.send(SftpEvent::OpError(format!("{e}"))).await;
+                } else {
+                    let _ = evt_tx.send(SftpEvent::OpenLocalFile(temp_path)).await;
                 }
                 ctx.request_repaint();
             }

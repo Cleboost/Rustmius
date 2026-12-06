@@ -1,7 +1,8 @@
 //! Termius-style modal dialogs for SFTP actions (New Folder, Rename, Delete, Permissions, File Exists).
 
 use super::state::{
-    PaneSide, PanelState, SftpDialog, SftpUiState, SftpViewAction, unique_duplicate_name,
+    PaneSide, PanelState, ReuploadChoice, SftpDialog, SftpUiState, SftpViewAction,
+    unique_duplicate_name,
 };
 use crate::i18n::{Language, tr};
 use crate::ui::icons::{self, IconStyle, regular};
@@ -379,6 +380,66 @@ pub(super) fn render_action_dialog(
                             .add(egui::Button::new(s.sftp_exists_skip).frame(false))
                             .clicked()
                         {
+                            keep_open = false;
+                        }
+                    });
+                });
+            }
+            SftpDialog::ReuploadConfirm {
+                file_name,
+                local_path,
+            } => {
+                if render_dark_modal_header(ui, s.sftp_reupload_title, "sftp_reup_close") {
+                    out = Some(SftpViewAction::ReuploadDecision {
+                        local_path: local_path.clone(),
+                        choice: ReuploadChoice::Cancel,
+                    });
+                    keep_open = false;
+                }
+                ui.add_space(12.0);
+                ui.label(
+                    egui::RichText::new(format!("\"{}\" {}", file_name, s.sftp_reupload_body))
+                        .font(theme::regular(13.0))
+                        .color(theme::TEXT_PRIMARY),
+                );
+                ui.add_space(18.0);
+                ui.horizontal(|ui| {
+                    if ui.button(s.kh_btn_cancel).clicked() {
+                        out = Some(SftpViewAction::ReuploadDecision {
+                            local_path: local_path.clone(),
+                            choice: ReuploadChoice::Cancel,
+                        });
+                        keep_open = false;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    egui::RichText::new(s.sftp_reupload_always)
+                                        .color(Color32::WHITE),
+                                )
+                                .fill(theme::ACCENT_BLUE)
+                                .corner_radius(CornerRadius::same(8)),
+                            )
+                            .clicked()
+                        {
+                            out = Some(SftpViewAction::ReuploadDecision {
+                                local_path: local_path.clone(),
+                                choice: ReuploadChoice::AlwaysUpload,
+                            });
+                            keep_open = false;
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new(s.sftp_reupload_upload)
+                                    .corner_radius(CornerRadius::same(8)),
+                            )
+                            .clicked()
+                        {
+                            out = Some(SftpViewAction::ReuploadDecision {
+                                local_path: local_path.clone(),
+                                choice: ReuploadChoice::UploadOnce,
+                            });
                             keep_open = false;
                         }
                     });
