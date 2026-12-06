@@ -211,7 +211,6 @@ fn paint_ubuntu(painter: &Painter, c: Pos2, fg: Color32, scale: f32) {
     }
 }
 
-
 fn paint_windows(painter: &Painter, c: Pos2, fg: Color32, scale: f32) {
     let gap = 1.5 * scale;
     let sz = 7.0 * scale;
