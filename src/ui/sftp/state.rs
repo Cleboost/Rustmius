@@ -33,6 +33,8 @@ pub struct PanelState {
     pub selected: Option<String>,
     pub selected_items: HashSet<String>,
     pub show_hidden: bool,
+    pub filter_open: bool,
+    pub filter_query: String,
     pub loading: bool,
     pub error: Option<String>,
 }
@@ -48,6 +50,8 @@ impl PanelState {
             selected: None,
             selected_items: HashSet::new(),
             show_hidden: false,
+            filter_open: false,
+            filter_query: String::new(),
             loading: false,
             error: None,
         }
@@ -112,9 +116,11 @@ impl PanelState {
     }
 
     pub fn visible_entries(&self) -> Vec<&FileEntry> {
+        let q = self.filter_query.trim().to_ascii_lowercase();
         self.entries
             .iter()
             .filter(|e| self.show_hidden || !e.name.starts_with('.'))
+            .filter(|e| q.is_empty() || e.name.to_ascii_lowercase().contains(&q))
             .collect()
     }
 

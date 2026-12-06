@@ -143,33 +143,76 @@ pub(super) fn render_file_panel(
         theme::medium(12.5),
         theme::TEXT_PRIMARY,
     );
-    let filter_w = filter_galley.size().x + 28.0;
+    let collapsed_w = filter_galley.size().x + 28.0;
+    let expanded_w = 165.0_f32;
+    let filter_t =
+        ui.ctx()
+            .animate_bool_with_time(panel_id.with("filter_anim"), state.filter_open, 0.14);
+    let filter_w = collapsed_w + (expanded_w - collapsed_w) * filter_t;
     right_x -= filter_w;
     let filter_rect = Rect::from_min_size(
         pos2(right_x, header_rect.center().y - 14.0),
         vec2(filter_w, 28.0),
     );
-    let f_resp = ui
-        .interact(filter_rect, panel_id.with("filter"), Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    if f_resp.hovered() {
-        painter.rect_filled(filter_rect, CornerRadius::same(6), theme::shade(16));
+
+    if state.filter_open {
+        painter.rect_filled(filter_rect, CornerRadius::same(6), theme::shade(12));
+        icons::paint(
+            painter,
+            pos2(filter_rect.left() + 12.0, filter_rect.center().y),
+            regular::SEARCH,
+            13.0,
+            theme::TEXT_PRIMARY,
+            IconStyle::Regular,
+        );
+        let input_rect = Rect::from_min_max(
+            pos2(filter_rect.left() + 24.0, filter_rect.top() + 3.0),
+            pos2(filter_rect.right() - 6.0, filter_rect.bottom() - 3.0),
+        );
+        let mut input_ui = ui.new_child(egui::UiBuilder::new().max_rect(input_rect));
+        let resp = input_ui.add(
+            egui::TextEdit::singleline(&mut state.filter_query)
+                .frame(egui::Frame::NONE)
+                .font(theme::regular(12.5))
+                .hint_text(s.sftp_filter)
+                .desired_width(input_rect.width()),
+        );
+        if filter_t < 0.2 {
+            resp.request_focus();
+        }
+        if ui.input(|i| i.key_pressed(egui::Key::Escape))
+            || (resp.lost_focus() && state.filter_query.trim().is_empty())
+        {
+            state.filter_query.clear();
+            state.filter_open = false;
+        }
+    } else {
+        let f_resp = ui
+            .interact(filter_rect, panel_id.with("filter"), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if f_resp.hovered() {
+            painter.rect_filled(filter_rect, CornerRadius::same(6), theme::shade(16));
+        }
+        icons::paint(
+            painter,
+            pos2(filter_rect.left() + 12.0, filter_rect.center().y),
+            regular::SEARCH,
+            13.0,
+            theme::TEXT_PRIMARY,
+            IconStyle::Regular,
+        );
+        painter.text(
+            pos2(filter_rect.left() + 23.0, filter_rect.center().y),
+            Align2::LEFT_CENTER,
+            s.sftp_filter,
+            theme::medium(12.5),
+            theme::TEXT_PRIMARY,
+        );
+        if f_resp.clicked() {
+            state.filter_open = true;
+        }
     }
-    icons::paint(
-        painter,
-        pos2(filter_rect.left() + 12.0, filter_rect.center().y),
-        regular::SEARCH,
-        13.0,
-        theme::TEXT_PRIMARY,
-        IconStyle::Regular,
-    );
-    painter.text(
-        pos2(filter_rect.left() + 23.0, filter_rect.center().y),
-        Align2::LEFT_CENTER,
-        s.sftp_filter,
-        theme::medium(12.5),
-        theme::TEXT_PRIMARY,
-    );
+    let painter = ui.painter();
 
     // 2. Back / Forward + Breadcrumb bar (38px)
     let nav_rect = Rect::from_min_size(
