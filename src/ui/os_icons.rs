@@ -3,7 +3,7 @@
 use crate::storage::{HostSource, OsKind};
 use crate::ui::icons::{self, IconStyle, fill};
 use crate::ui::theme;
-use egui::{Align2, Color32, CornerRadius, Painter, Pos2, Rect, Stroke, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, Painter, Pos2, Rect, pos2, vec2};
 
 pub fn os_badge_color(os: OsKind, source: &HostSource) -> Color32 {
     match os {
@@ -34,6 +34,10 @@ pub fn os_badge_color(os: OsKind, source: &HostSource) -> Color32 {
 }
 
 pub fn paint_os_tile(painter: &Painter, rect: Rect, os: OsKind, source: &HostSource) {
+    if let Some((uri, bytes)) = os_svg(os) {
+        paint_svg(painter, rect, CornerRadius::same(8), uri, bytes);
+        return;
+    }
     let bg = os_badge_color(os, source);
     painter.rect_filled(rect, CornerRadius::same(8), bg);
     paint_os_symbol(painter, rect.center(), os, 1.0);
@@ -41,110 +45,124 @@ pub fn paint_os_tile(painter: &Painter, rect: Rect, os: OsKind, source: &HostSou
 
 pub fn paint_os_mini_badge(painter: &Painter, center: Pos2, os: OsKind) {
     let rect = Rect::from_center_size(center, vec2(18.0, 18.0));
+    if let Some((uri, bytes)) = os_svg(os) {
+        paint_svg(painter, rect, CornerRadius::same(4), uri, bytes);
+        return;
+    }
     let bg = os_badge_color(os, &HostSource::Manual);
     painter.rect_filled(rect, CornerRadius::same(4), bg);
     paint_os_symbol(painter, center, os, 0.52);
 }
 
+fn paint_svg(
+    painter: &Painter,
+    rect: Rect,
+    corner_radius: CornerRadius,
+    uri: &'static str,
+    bytes: &'static [u8],
+) {
+    let image = egui::Image::from_bytes(uri, bytes);
+    let target_size = rect.size() * painter.ctx().pixels_per_point() * 2.0;
+    if let Ok(egui::load::TexturePoll::Ready { texture }) =
+        image.load_for_size(painter.ctx(), target_size)
+    {
+        let margin = 36.0 / 512.0;
+        let shape = egui::epaint::RectShape::filled(rect, corner_radius, Color32::WHITE)
+            .with_texture(
+                texture.id,
+                Rect::from_min_max(pos2(margin, margin), pos2(1.0 - margin, 1.0 - margin)),
+            );
+        painter.add(shape);
+    }
+}
+
+fn os_svg(os: OsKind) -> Option<(&'static str, &'static [u8])> {
+    match os {
+        OsKind::Alma => Some((
+            "bytes://os_alma.svg",
+            include_bytes!("../../assets/icons/os/alma.svg"),
+        )),
+        OsKind::Alpine => Some((
+            "bytes://os_alpine.svg",
+            include_bytes!("../../assets/icons/os/alpine.svg"),
+        )),
+        OsKind::Arch => Some((
+            "bytes://os_archlinux.svg",
+            include_bytes!("../../assets/icons/os/archlinux.svg"),
+        )),
+        OsKind::CentOs => Some((
+            "bytes://os_centos.svg",
+            include_bytes!("../../assets/icons/os/centos.svg"),
+        )),
+        OsKind::Debian => Some((
+            "bytes://os_debian.svg",
+            include_bytes!("../../assets/icons/os/debian.svg"),
+        )),
+        OsKind::Fedora => Some((
+            "bytes://os_fedora.svg",
+            include_bytes!("../../assets/icons/os/fedora.svg"),
+        )),
+        OsKind::Gentoo => Some((
+            "bytes://os_gentoo.svg",
+            include_bytes!("../../assets/icons/os/gentoo.svg"),
+        )),
+        OsKind::Kali => Some((
+            "bytes://os_kali.svg",
+            include_bytes!("../../assets/icons/os/kali.svg"),
+        )),
+        OsKind::Manjaro => Some((
+            "bytes://os_manjaro.svg",
+            include_bytes!("../../assets/icons/os/manjaro.svg"),
+        )),
+        OsKind::Mint => Some((
+            "bytes://os_mint.svg",
+            include_bytes!("../../assets/icons/os/mint.svg"),
+        )),
+        OsKind::NixOS => Some((
+            "bytes://os_nixos.svg",
+            include_bytes!("../../assets/icons/os/nixos.svg"),
+        )),
+        OsKind::OpenSuse => Some((
+            "bytes://os_opensuse.svg",
+            include_bytes!("../../assets/icons/os/opensuse.svg"),
+        )),
+        OsKind::RedHat => Some((
+            "bytes://os_redhat.svg",
+            include_bytes!("../../assets/icons/os/redhat.svg"),
+        )),
+        OsKind::Rocky => Some((
+            "bytes://os_rocky.svg",
+            include_bytes!("../../assets/icons/os/rocky.svg"),
+        )),
+        OsKind::Ubuntu => Some((
+            "bytes://os_ubuntu.svg",
+            include_bytes!("../../assets/icons/os/ubuntu.svg"),
+        )),
+        _ => None,
+    }
+}
+
 fn paint_os_symbol(painter: &Painter, c: Pos2, os: OsKind, scale: f32) {
+    if let Some((uri, bytes)) = os_svg(os) {
+        let icon_size = vec2(22.0 * scale, 22.0 * scale);
+        let rect = Rect::from_center_size(c, icon_size);
+        let image = egui::Image::from_bytes(uri, bytes);
+        if let Ok(egui::load::TexturePoll::Ready { texture }) =
+            image.load_for_size(painter.ctx(), icon_size)
+        {
+            painter.image(
+                texture.id,
+                rect,
+                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
+        return;
+    }
+
     let fg = Color32::WHITE;
     match os {
-        OsKind::Debian => paint_debian_swirl(painter, c, fg, scale),
-        OsKind::Ubuntu => paint_ubuntu(painter, c, fg, scale),
-        OsKind::Arch => paint_arch(painter, c, fg, scale),
-        OsKind::NixOS => paint_nixos(painter, c, fg, scale),
-        OsKind::Alpine => paint_alpine(painter, c, fg, scale),
         OsKind::Windows => paint_windows(painter, c, fg, scale),
-        OsKind::Fedora => {
-            painter.text(
-                c,
-                Align2::CENTER_CENTER,
-                "f",
-                theme::semibold(22.0 * scale),
-                fg,
-            );
-        }
-        OsKind::RedHat => {
-            painter.text(
-                c,
-                Align2::CENTER_CENTER,
-                "RH",
-                theme::semibold(14.0 * scale),
-                fg,
-            );
-        }
-        OsKind::CentOs => {
-            painter.text(
-                c,
-                Align2::CENTER_CENTER,
-                "C",
-                theme::semibold(19.0 * scale),
-                fg,
-            );
-        }
-        OsKind::Rocky => {
-            painter.text(
-                c,
-                Align2::CENTER_CENTER,
-                "R",
-                theme::semibold(19.0 * scale),
-                fg,
-            );
-        }
-        OsKind::Alma => {
-            painter.text(
-                c,
-                Align2::CENTER_CENTER,
-                "A",
-                theme::semibold(19.0 * scale),
-                fg,
-            );
-        }
-        OsKind::Kali => {
-            painter.text(
-                c,
-                Align2::CENTER_CENTER,
-                "K",
-                theme::semibold(19.0 * scale),
-                fg,
-            );
-        }
-        OsKind::Mint => {
-            painter.text(
-                c,
-                Align2::CENTER_CENTER,
-                "lm",
-                theme::semibold(15.0 * scale),
-                fg,
-            );
-        }
-        OsKind::OpenSuse => {
-            painter.text(
-                c,
-                Align2::CENTER_CENTER,
-                "S",
-                theme::semibold(19.0 * scale),
-                fg,
-            );
-        }
-        OsKind::Gentoo => {
-            painter.text(
-                c,
-                Align2::CENTER_CENTER,
-                "g",
-                theme::semibold(20.0 * scale),
-                fg,
-            );
-        }
-        OsKind::Manjaro => {
-            painter.text(
-                c,
-                Align2::CENTER_CENTER,
-                "M",
-                theme::semibold(18.0 * scale),
-                fg,
-            );
-        }
         OsKind::FreeBsd => {
             painter.text(
                 c,
@@ -183,91 +201,8 @@ fn paint_os_symbol(painter: &Painter, c: Pos2, os: OsKind, scale: f32) {
                 IconStyle::Fill,
             );
         }
+        _ => {}
     }
-}
-
-fn paint_debian_swirl(painter: &Painter, c: Pos2, fg: Color32, scale: f32) {
-    let mut pts = Vec::with_capacity(48);
-    let steps = 44;
-    for i in 0..=steps {
-        let t = i as f32 / steps as f32;
-        let angle = -0.4 + t * std::f32::consts::TAU * 1.45;
-        let r = (1.5 + t * 9.5) * scale;
-        pts.push(pos2(
-            c.x + r * angle.cos(),
-            c.y + r * angle.sin() - 0.5 * scale,
-        ));
-    }
-    painter.add(egui::Shape::line(
-        pts,
-        Stroke::new((2.0 * scale).max(1.2), fg),
-    ));
-}
-
-fn paint_ubuntu(painter: &Painter, c: Pos2, fg: Color32, scale: f32) {
-    painter.circle_stroke(c, 7.5 * scale, Stroke::new((2.2 * scale).max(1.2), fg));
-    for k in 0..3 {
-        let a = (k as f32) * std::f32::consts::TAU / 3.0 - std::f32::consts::FRAC_PI_2;
-        let p = c + vec2(a.cos(), a.sin()) * (9.0 * scale);
-        painter.circle_filled(p, (2.5 * scale).max(1.3), fg);
-    }
-}
-
-fn paint_arch(painter: &Painter, c: Pos2, fg: Color32, scale: f32) {
-    let s = Stroke::new((2.0 * scale).max(1.2), fg);
-    let top = pos2(c.x, c.y - 10.0 * scale);
-    let bl = pos2(c.x - 9.0 * scale, c.y + 9.0 * scale);
-    let br = pos2(c.x + 9.0 * scale, c.y + 9.0 * scale);
-    painter.line_segment([top, bl], s);
-    painter.line_segment([top, br], s);
-    painter.line_segment(
-        [
-            pos2(c.x - 5.0 * scale, c.y + 3.0 * scale),
-            pos2(c.x + 5.0 * scale, c.y + 3.0 * scale),
-        ],
-        s,
-    );
-}
-
-fn paint_nixos(painter: &Painter, c: Pos2, fg: Color32, scale: f32) {
-    let s = Stroke::new((1.8 * scale).max(1.1), fg);
-    for k in 0..6 {
-        let a = (k as f32) * std::f32::consts::FRAC_PI_3;
-        let dir = vec2(a.cos(), a.sin());
-        painter.line_segment([c + dir * (2.5 * scale), c + dir * (10.0 * scale)], s);
-    }
-}
-
-fn paint_alpine(painter: &Painter, c: Pos2, fg: Color32, scale: f32) {
-    let s = Stroke::new((2.0 * scale).max(1.2), fg);
-    painter.line_segment(
-        [
-            pos2(c.x - 10.0 * scale, c.y + 6.0 * scale),
-            pos2(c.x - 2.0 * scale, c.y - 6.0 * scale),
-        ],
-        s,
-    );
-    painter.line_segment(
-        [
-            pos2(c.x - 2.0 * scale, c.y - 6.0 * scale),
-            pos2(c.x + 4.0 * scale, c.y + 6.0 * scale),
-        ],
-        s,
-    );
-    painter.line_segment(
-        [
-            pos2(c.x + 1.0 * scale, c.y + 1.0 * scale),
-            pos2(c.x + 5.0 * scale, c.y - 4.0 * scale),
-        ],
-        s,
-    );
-    painter.line_segment(
-        [
-            pos2(c.x + 5.0 * scale, c.y - 4.0 * scale),
-            pos2(c.x + 10.0 * scale, c.y + 6.0 * scale),
-        ],
-        s,
-    );
 }
 
 fn paint_windows(painter: &Painter, c: Pos2, fg: Color32, scale: f32) {

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Alpine Linux">
+  <defs>
+    <clipPath id="alpine-curve">
+      <path d="M 0 0 H 512 V 326 Q 256 300 0 326 Z" />
+    </clipPath>
+  </defs>
+
+  <rect x="36" y="36" width="440" height="440" rx="50" ry="50" fill="#0D597F" />
+
+  <g fill="#FFFFFF" transform="translate(36 36) scale(0.859375)" clip-path="url(#alpine-curve)">
+    <polygon points="200,126 16,310 72,336 200,208 328,336 384,310" />
+    <polygon points="168,262 110,320 168,334" />
+    <polygon points="336,144 275,205 303,233 336,200 440,336 496,310" />
+  </g>
+</svg>

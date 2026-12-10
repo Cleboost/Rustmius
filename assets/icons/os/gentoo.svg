@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Gentoo">
+  <defs>
+    <linearGradient id="gentoo-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#DDD8F5" />
+      <stop offset="55%" stop-color="#9A8FD6" />
+      <stop offset="100%" stop-color="#54487A" />
+    </linearGradient>
+
+    <mask id="gentoo-eye">
+      <rect x="-256" y="-256" width="512" height="512" fill="#FFFFFF" />
+      
+      <ellipse cx="14" cy="-54" rx="28" ry="18" transform="rotate(-14 14 -54)" fill="#000000" />
+    </mask>
+  </defs>
+
+  <rect x="36" y="36" width="440" height="440" rx="50" ry="50" fill="#231F36" />
+
+  <g transform="translate(256 260) scale(1.04)">
+    
+    <path fill="#463B6B" mask="url(#gentoo-eye)" d="M -126,112
+         C -134,88 -114,62 -76,34
+         L -40,8
+         C -86,-16 -108,-48 -98,-84
+         C -86,-126 -30,-148 34,-134
+         C 96,-120 144,-72 142,-18
+         C 140,34 86,78 16,114
+         C -42,144 -116,144 -126,112 Z" />
+
+    
+    <path fill="url(#gentoo-grad)" mask="url(#gentoo-eye)" transform="translate(0 -12)" d="M -126,112
+         C -134,88 -114,62 -76,34
+         L -40,8
+         C -86,-16 -108,-48 -98,-84
+         C -86,-126 -30,-148 34,-134
+         C 96,-120 144,-72 142,-18
+         C 140,34 86,78 16,114
+         C -42,144 -116,144 -126,112 Z" />
+
+    
+    <ellipse cx="16" cy="-64" rx="13" ry="8" transform="rotate(-14 16 -64)" fill="#F3F1FC" />
+  </g>
+</svg>

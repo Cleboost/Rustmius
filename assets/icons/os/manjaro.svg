@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Manjaro">
+  <rect x="36" y="36" width="440" height="440" rx="50" ry="50" fill="#35BF5C" />
+
+  <g fill="#FFFFFF" transform="translate(256 256)">
+    
+    <path d="M -132,-132 H 36 V -56 H -56 V 132 H -132 Z" />
+
+    
+    <rect x="-36" y="-36" width="72" height="168" />
+
+    
+    <rect x="56" y="-132" width="76" height="264" />
+  </g>
+</svg>
