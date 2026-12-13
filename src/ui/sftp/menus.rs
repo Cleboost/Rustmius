@@ -200,7 +200,7 @@ pub(super) fn render_actions_menu(
             {
                 out = Some(SftpViewAction::CopyToTarget {
                     from: menu.side,
-                    entry,
+                    entries: vec![entry],
                 });
                 close_menu = true;
             }
@@ -454,7 +454,7 @@ pub(super) fn render_context_menu(
             {
                 out = Some(SftpViewAction::CopyToTarget {
                     from: menu.side,
-                    entry,
+                    entries: vec![entry],
                 });
                 close_menu = true;
             }

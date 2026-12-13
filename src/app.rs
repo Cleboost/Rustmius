@@ -2576,20 +2576,28 @@ impl eframe::App for RustmiusApp {
                     });
                 }
             }
-            SftpViewAction::CopyToTarget { from, entry } => {
+            SftpViewAction::CopyToTarget { from, entries } => {
                 let to = from.opposite();
-                let exists = self
-                    .sftp
-                    .pane(to)
-                    .panel
-                    .entries
-                    .iter()
-                    .any(|e| e.name == entry.name);
-                if exists {
+                let mut first_conflict: Option<FileEntry> = None;
+                for entry in entries {
+                    let exists = self
+                        .sftp
+                        .pane(to)
+                        .panel
+                        .entries
+                        .iter()
+                        .any(|e| e.name == entry.name);
+                    if exists {
+                        if first_conflict.is_none() {
+                            first_conflict = Some(entry);
+                        }
+                    } else {
+                        let target_name = entry.name.clone();
+                        self.copy_between_sftp_panes(from, entry, target_name);
+                    }
+                }
+                if let Some(entry) = first_conflict {
                     self.sftp.ui_state.dialog = Some(SftpDialog::FileExists { from, entry });
-                } else {
-                    let target_name = entry.name.clone();
-                    self.copy_between_sftp_panes(from, entry, target_name);
                 }
             }
             SftpViewAction::CopyWithTargetName {

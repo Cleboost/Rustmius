@@ -417,17 +417,27 @@ fn render_drag_and_drop(
                 let (r, _) = ui.allocate_exact_size(vec2(220.0, 38.0), Sense::hover());
                 let p = ui.painter();
                 p.rect_filled(r, CornerRadius::same(6), theme::ACCENT_BLUE);
+                let is_dir = drag.entries.len() == 1 && drag.entries[0].is_dir;
+                let preview_label = if drag.entries.len() > 1 {
+                    format!("{} ({})", drag.entries[0].name, drag.entries.len())
+                } else {
+                    drag.entries
+                        .first()
+                        .map(|e| e.name.as_str())
+                        .unwrap_or("")
+                        .to_string()
+                };
                 icons::paint(
                     p,
                     pos2(r.left() + 18.0, r.center().y),
-                    if drag.entry.is_dir {
+                    if is_dir {
                         fill::FOLDER_SIMPLE
                     } else {
                         regular::FILE
                     },
                     16.0,
                     Color32::WHITE,
-                    if drag.entry.is_dir {
+                    if is_dir {
                         IconStyle::Fill
                     } else {
                         IconStyle::Regular
@@ -440,7 +450,7 @@ fn render_drag_and_drop(
                 p.with_clip_rect(text_clip).text(
                     pos2(r.left() + 34.0, r.center().y),
                     Align2::LEFT_CENTER,
-                    &drag.entry.name,
+                    preview_label,
                     theme::medium(13.0),
                     Color32::WHITE,
                 );
@@ -456,7 +466,7 @@ fn render_drag_and_drop(
         {
             out = Some(SftpViewAction::CopyToTarget {
                 from: drag.from,
-                entry: drag.entry,
+                entries: drag.entries,
             });
         }
         ui_state.dragging = None;

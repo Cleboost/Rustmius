@@ -626,10 +626,17 @@ pub(super) fn render_file_panel(
                     clicked_name = Some(entry.name.clone());
                 }
                 if resp.drag_started() {
-                    clicked_name = Some(entry.name.clone());
+                    let entries = if state.selected_items.contains(&entry.name)
+                        && state.selected_items.len() > 1
+                    {
+                        state.selected_entries()
+                    } else {
+                        clicked_name = Some(entry.name.clone());
+                        vec![entry.clone()]
+                    };
                     ui_state.dragging = Some(SftpDragState {
                         from: side,
-                        entry: entry.clone(),
+                        entries,
                     });
                 }
                 if resp.secondary_clicked() {

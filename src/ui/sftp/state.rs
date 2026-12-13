@@ -137,6 +137,21 @@ impl PanelState {
         }
         None
     }
+
+    pub fn selected_entries(&self) -> Vec<FileEntry> {
+        let mut out: Vec<FileEntry> = self
+            .entries
+            .iter()
+            .filter(|e| self.selected_items.contains(&e.name))
+            .cloned()
+            .collect();
+        if out.is_empty()
+            && let Some(single) = self.single_selected_entry()
+        {
+            out.push(single);
+        }
+        out
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -219,7 +234,7 @@ pub enum SftpDialog {
 #[derive(Debug, Clone)]
 pub struct SftpDragState {
     pub from: PaneSide,
-    pub entry: FileEntry,
+    pub entries: Vec<FileEntry>,
 }
 
 #[derive(Debug, Clone)]
@@ -284,7 +299,7 @@ pub enum SftpViewAction {
     },
     CopyToTarget {
         from: PaneSide,
-        entry: FileEntry,
+        entries: Vec<FileEntry>,
     },
     CopyWithTargetName {
         from: PaneSide,
