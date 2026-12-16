@@ -546,23 +546,24 @@ fn styled_secret_field(
     );
 
     let right_pad = if allow_toggle { 34.0 } else { 10.0 };
-    let edit_rect = Rect::from_min_max(
-        pos2(rect.left() + 32.0, rect.top()),
-        pos2(rect.right() - right_pad, rect.bottom()),
-    );
+    let text_left = rect.left() + 32.0;
+    let edit_w = (rect.right() - right_pad - text_left).max(1.0);
     let font = theme::regular(13.0);
     let row_h = ui.fonts_mut(|f| f.row_height(&font));
-    let v_pad = ((edit_rect.height() - row_h) * 0.5).max(0.0) as i8;
+    let edit_rect = Rect::from_center_size(
+        pos2(text_left + edit_w * 0.5, rect.center().y),
+        vec2(edit_w, row_h),
+    );
     let resp = ui.put(
         edit_rect,
         egui::TextEdit::singleline(text)
             .id_salt(id)
             .password(!*show)
             .frame(egui::Frame::NONE)
-            .margin(Margin::symmetric(0, v_pad))
+            .margin(Margin::ZERO)
             .font(font.clone())
             .text_color(theme::TEXT_PRIMARY)
-            .desired_width(edit_rect.width())
+            .desired_width(edit_w)
             .hint_text(
                 RichText::new(hint)
                     .color(theme::TEXT_PLACEHOLDER)
