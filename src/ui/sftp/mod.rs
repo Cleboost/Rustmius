@@ -474,3 +474,211 @@ fn render_drag_and_drop(
 
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::sftp::FileEntry;
+    use crate::storage::{HostSource, OsKind};
+
+    fn test_entry(name: &str) -> FileEntry {
+        FileEntry {
+            name: name.to_string(),
+            is_dir: false,
+            size: Some(42),
+            modified: None,
+            perms: "-rw-r--r--".to_string(),
+            owner: None,
+            group: None,
+        }
+    }
+
+    fn run_frame(
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+        left_panel: &mut PanelState,
+        right_panel: &mut PanelState,
+        ui_state: &mut SftpUiState,
+    ) -> SftpViewAction {
+        let mut action = SftpViewAction::None;
+        let raw_input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 600.0))),
+            events,
+            ..Default::default()
+        };
+        let left_info = PaneViewInfo {
+            status: &PaneStatus::Local,
+            title: "Local",
+            hostname: "",
+            port: 22,
+            os: OsKind::Linux,
+            source: &HostSource::Manual,
+            show_logs: false,
+            logs: &[],
+        };
+        let right_info = PaneViewInfo {
+            status: &PaneStatus::NoHost,
+            title: "",
+            hostname: "",
+            port: 22,
+            os: OsKind::Linux,
+            source: &HostSource::Manual,
+            show_logs: false,
+            logs: &[],
+        };
+        let mut full_output = ctx.run_ui(raw_input, |ui| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| {
+                    action = render_sftp_view(
+                        ui,
+                        left_panel,
+                        &left_info,
+                        right_panel,
+                        &right_info,
+                        &[],
+                        ui_state,
+                        Language::Fr,
+                    );
+                });
+        });
+        full_output.textures_delta.clear();
+        action
+    }
+
+    #[test]
+    fn right_click_preserves_multi_selection_and_triggers_bulk_delete() {
+        let ctx = egui::Context::default();
+        let mut left_panel = PanelState::new("/".to_string());
+        left_panel.set_entries(vec![
+            test_entry("a.txt"),
+            test_entry("b.txt"),
+            test_entry("c.txt"),
+        ]);
+        left_panel.selected = Some("b.txt".to_string());
+        left_panel.selected_items.insert("a.txt".to_string());
+        left_panel.selected_items.insert("b.txt".to_string());
+
+        let mut right_panel = PanelState::new("/".to_string());
+        let mut ui_state = SftpUiState::default();
+
+        // Frame 1: initial layout so row widgets register their rects.
+        run_frame(
+            &ctx,
+            vec![],
+            &mut left_panel,
+            &mut right_panel,
+            &mut ui_state,
+        );
+
+        // Header(48) + Nav(38) + Cols(30) = 116 -> row 0 ("a.txt") is [116..158], center = 137.
+        let row_a_pos = pos2(120.0, 137.0);
+        // Frame 2: right-click on already-selected "a.txt".
+        run_frame(
+            &ctx,
+            vec![
+                egui::Event::PointerMoved(row_a_pos),
+                egui::Event::PointerButton {
+                    pos: row_a_pos,
+                    button: egui::PointerButton::Secondary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::PointerButton {
+                    pos: row_a_pos,
+                    button: egui::PointerButton::Secondary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            &mut left_panel,
+            &mut right_panel,
+            &mut ui_state,
+        );
+
+        assert!(left_panel.selected_items.contains("a.txt"));
+        assert!(left_panel.selected_items.contains("b.txt"));
+        assert_eq!(left_panel.selected_items.len(), 2);
+        assert!(ui_state.context_menu.is_some());
+
+        // Frame 3: render context menu so its Area registers in foreground layer.
+        run_frame(
+            &ctx,
+            vec![],
+            &mut left_panel,
+            &mut right_panel,
+            &mut ui_state,
+        );
+        assert!(ui_state.context_menu.is_some());
+
+        // In context menu for multi-selection (6 items, ITEM_H = 34):
+        // item 0 = copy, item 1 = rename, item 2 = delete -> center at menu_pos.y + 6 + 2.5 * 34 = +91.
+        let delete_item_pos = pos2(row_a_pos.x + 40.0, row_a_pos.y + 91.0);
+        run_frame(
+            &ctx,
+            vec![
+                egui::Event::PointerMoved(delete_item_pos),
+                egui::Event::PointerButton {
+                    pos: delete_item_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::PointerButton {
+                    pos: delete_item_pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            &mut left_panel,
+            &mut right_panel,
+            &mut ui_state,
+        );
+
+        assert_eq!(left_panel.selected_items.len(), 2);
+        match &ui_state.dialog {
+            Some(SftpDialog::DeleteConfirm { side, items }) => {
+                assert_eq!(*side, PaneSide::Left);
+                let names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
+                assert_eq!(names, vec!["a.txt", "b.txt"]);
+            }
+            other => panic!("expected DeleteConfirm dialog, got {other:?}"),
+        }
+
+        // Right-clicking an unselected row ("c.txt", row 2 -> y = 137 + 2*42 = 221) when no modal blocks
+        // should switch selection to just "c.txt".
+        ui_state.dialog = None;
+        run_frame(
+            &ctx,
+            vec![],
+            &mut left_panel,
+            &mut right_panel,
+            &mut ui_state,
+        );
+        let row_c_pos = pos2(120.0, 221.0);
+        run_frame(
+            &ctx,
+            vec![
+                egui::Event::PointerMoved(row_c_pos),
+                egui::Event::PointerButton {
+                    pos: row_c_pos,
+                    button: egui::PointerButton::Secondary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::PointerButton {
+                    pos: row_c_pos,
+                    button: egui::PointerButton::Secondary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            &mut left_panel,
+            &mut right_panel,
+            &mut ui_state,
+        );
+        assert_eq!(left_panel.selected_items.len(), 1);
+        assert!(left_panel.selected_items.contains("c.txt"));
+    }
+}

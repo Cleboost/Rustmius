@@ -146,37 +146,54 @@ pub(super) fn render_action_dialog(
                     }
                 });
             }
-            SftpDialog::DeleteConfirm {
-                side,
-                path,
-                name,
-                is_dir,
-            } => {
-                if render_dark_modal_header(ui, s.sftp_dlg_delete_desc, "sftp_del_close") {
+            SftpDialog::DeleteConfirm { side, items } => {
+                let title = if items.len() > 1 {
+                    s.sftp_dlg_delete_many_desc
+                } else {
+                    s.sftp_dlg_delete_desc
+                };
+                if render_dark_modal_header(ui, title, "sftp_del_close") {
                     keep_open = false;
                 }
                 ui.add_space(12.0);
-                ui.label(
-                    egui::RichText::new(name.as_str())
-                        .font(theme::regular(13.0))
-                        .color(theme::TEXT_PRIMARY),
-                );
+                if items.len() == 1 {
+                    ui.label(
+                        egui::RichText::new(items[0].name.as_str())
+                            .font(theme::regular(13.0))
+                            .color(theme::TEXT_PRIMARY),
+                    );
+                } else {
+                    egui::ScrollArea::vertical()
+                        .id_salt("sftp_del_list")
+                        .max_height(160.0)
+                        .show(ui, |ui| {
+                            for item in items.iter() {
+                                ui.label(
+                                    egui::RichText::new(format!("• {}", item.name))
+                                        .font(theme::regular(13.0))
+                                        .color(theme::TEXT_PRIMARY),
+                                );
+                            }
+                        });
+                }
                 ui.add_space(16.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let btn_label = if items.len() > 1 {
+                        format!("{} ({})", s.sftp_ctx_delete, items.len())
+                    } else {
+                        s.sftp_ctx_delete.to_string()
+                    };
                     if ui
                         .add(
-                            egui::Button::new(
-                                egui::RichText::new(s.sftp_ctx_delete).color(Color32::WHITE),
-                            )
-                            .fill(theme::DANGER)
-                            .corner_radius(CornerRadius::same(8)),
+                            egui::Button::new(egui::RichText::new(btn_label).color(Color32::WHITE))
+                                .fill(theme::DANGER)
+                                .corner_radius(CornerRadius::same(8)),
                         )
                         .clicked()
                     {
                         out = Some(SftpViewAction::Delete {
                             side: *side,
-                            path: path.clone(),
-                            is_dir: *is_dir,
+                            items: items.clone(),
                         });
                         keep_open = false;
                     }
