@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Linux Mint">
+  <rect x="36" y="36" width="440" height="440" rx="50" ry="50" fill="#87CF3E" />
+
+  <g transform="translate(256 256) scale(1.04)">
+    
+    <circle cx="0" cy="0" r="142" fill="#FFFFFF" />
+    <circle cx="0" cy="0" r="114" fill="#87CF3E" />
+
+    
+    <g fill="none" stroke="#FFFFFF" stroke-width="26" stroke-linecap="round" stroke-linejoin="round">
+      
+      <path d="M -68,-64 L -68,36 A 32,32 0 0,0 -36,68 L 48,68 A 28,28 0 0,0 76,40 L 76,-14" />
+
+      
+      <path d="M -22,30 L -22,-14 A 24,24 0 0,1 26,-14 L 26,30" />
+      <path d="M 26,-14 A 24,24 0 0,1 76,-14" />
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Fedora">
+  <rect x="36" y="36" width="440" height="440" rx="50" ry="50" fill="#51A2DA" />
+
+  <g fill="none" stroke="#FFFFFF" stroke-width="34" transform="translate(256 256) scale(1.22)">
+    
+    <path stroke-linecap="butt" d="M -24,0 L -52,0 A 52,52 0 1,0 0,52" />
+
+    
+    <path stroke-linecap="round" d="M 0,52 L 0,-52 A 52,52 0 0,1 104,-52" />
+
+    
+    <path stroke-linecap="round" d="M 0,0 L 46,0" />
+  </g>
+</svg>

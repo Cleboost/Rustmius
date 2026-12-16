@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="CentOS">
+  <defs>
+    
+    <g id="centos-corner">
+      <rect x="18" y="-110" width="92" height="92" />
+      <g fill="none" stroke="#FFFFFF" stroke-width="11" stroke-linejoin="miter">
+        <line x1="16" y1="-16" x2="88" y2="-88" />
+        <polyline points="56,-88 88,-88 88,-56" />
+      </g>
+    </g>
+
+    
+    <g id="centos-arrow">
+      <line x1="0" y1="-24" x2="0" y2="-122" stroke="currentColor" stroke-width="12" stroke-linecap="round" />
+      <polygon points="0,-160 -34,-122 34,-122" fill="currentColor" />
+    </g>
+  </defs>
+
+  <rect x="36" y="36" width="440" height="440" rx="50" ry="50" fill="#FFFFFF" />
+
+  <g transform="translate(256 256) scale(1.14)">
+    
+    <use href="#centos-corner" fill="#93227F" />
+    <use href="#centos-corner" fill="#EFA724" transform="rotate(90)" />
+    <use href="#centos-corner" fill="#262577" transform="rotate(180)" />
+    <use href="#centos-corner" fill="#93C222" transform="rotate(270)" />
+
+    
+    <use href="#centos-arrow" color="#EFA724" />
+    <use href="#centos-arrow" color="#262577" transform="rotate(90)" />
+    <use href="#centos-arrow" color="#93C222" transform="rotate(180)" />
+    <use href="#centos-arrow" color="#93227F" transform="rotate(270)" />
+  </g>
+</svg>

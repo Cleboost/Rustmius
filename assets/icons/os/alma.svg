@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="AlmaLinux">
+  <defs>
+    
+    <g id="alma-figure">
+      <circle cx="-86" cy="-148" r="28" />
+      <path d="M -14,-22
+           C -58,-20 -106,-44 -120,-84
+           C -128,-108 -114,-122 -94,-116
+           C -78,-112 -64,-118 -56,-134
+           C -50,-148 -42,-158 -28,-152
+           L -16,-146
+           C -10,-142 -12,-134 -18,-126
+           C -26,-116 -32,-104 -34,-94
+           C -36,-88 -42,-88 -50,-91
+           C -68,-98 -86,-92 -86,-74
+           C -86,-52 -54,-34 -14,-26
+           C -10,-25 -10,-22 -14,-22 Z" />
+    </g>
+  </defs>
+
+  <rect x="36" y="36" width="440" height="440" rx="50" ry="50" fill="#0F2C44" />
+
+  <g transform="translate(256 256) scale(1.02)">
+    <use href="#alma-figure" fill="#FF4649" />
+    <use href="#alma-figure" fill="#FFBB22" transform="rotate(72)" />
+    <use href="#alma-figure" fill="#86BE2E" transform="rotate(144)" />
+    <use href="#alma-figure" fill="#18B4E9" transform="rotate(216)" />
+    <use href="#alma-figure" fill="#0069DA" transform="rotate(288)" />
+  </g>
+</svg>
