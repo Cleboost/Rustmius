@@ -525,6 +525,7 @@ pub(super) fn render_file_panel(
 
             let mut double_clicked_dir: Option<String> = None;
             let mut clicked_name: Option<String> = None;
+            let mut right_clicked_unselected: Option<String> = None;
             let mut row_right_clicked = false;
 
             for entry in &visible {
@@ -640,7 +641,13 @@ pub(super) fn render_file_panel(
                     });
                 }
                 if resp.secondary_clicked() {
-                    clicked_name = Some(entry.name.clone());
+                    if is_selected {
+                        if !state.selected_items.contains(&entry.name) {
+                            state.selected_items.insert(entry.name.clone());
+                        }
+                    } else {
+                        right_clicked_unselected = Some(entry.name.clone());
+                    }
                     row_right_clicked = true;
                     ui_state.actions_menu = None;
                     if let Some(pos) = ui.ctx().pointer_latest_pos() {
@@ -657,22 +664,29 @@ pub(super) fn render_file_panel(
                 }
             }
 
-            if !row_right_clicked
+            let no_overlay = ui_state.dialog.is_none()
+                && ui_state.context_menu.is_none()
+                && ui_state.actions_menu.is_none();
+
+            if no_overlay
+                && !row_right_clicked
                 && !parent_clicked
                 && clicked_name.is_none()
                 && ui.input(|i| i.pointer.primary_clicked() || i.pointer.secondary_clicked())
-                && let Some(pos) = ui.ctx().pointer_latest_pos()
-                && body_rect.contains(pos)
+                && ui.rect_contains_pointer(body_rect)
             {
                 state.selected = None;
                 state.selected_items.clear();
             }
 
-            if !row_right_clicked
+            if ui_state.dialog.is_none()
+                && !row_right_clicked
                 && ui.input(|i| i.pointer.secondary_clicked())
+                && ui.rect_contains_pointer(body_rect)
                 && let Some(pos) = ui.ctx().pointer_latest_pos()
-                && body_rect.contains(pos)
             {
+                state.selected = None;
+                state.selected_items.clear();
                 ui_state.actions_menu = None;
                 ui_state.context_menu = Some(SftpContextMenu {
                     side,
@@ -684,7 +698,11 @@ pub(super) fn render_file_panel(
 
             let shift_held = ui.input(|i| i.modifiers.shift);
             let cmd_held = ui.input(|i| i.modifiers.command);
-            if let Some(name) = clicked_name {
+            if let Some(name) = right_clicked_unselected {
+                state.selected = Some(name.clone());
+                state.selected_items.clear();
+                state.selected_items.insert(name);
+            } else if let Some(name) = clicked_name {
                 if shift_held && let Some(anchor) = &state.selected {
                     let a_idx = visible.iter().position(|e| &e.name == anchor);
                     let b_idx = visible.iter().position(|e| e.name == name);
@@ -700,10 +718,14 @@ pub(super) fn render_file_panel(
                         state.selected_items.insert(name);
                     }
                 } else if cmd_held {
-                    if !state.selected_items.remove(&name) {
+                    if state.selected_items.remove(&name) {
+                        if state.selected.as_deref() == Some(name.as_str()) {
+                            state.selected = state.selected_items.iter().next().cloned();
+                        }
+                    } else {
                         state.selected_items.insert(name.clone());
+                        state.selected = Some(name);
                     }
-                    state.selected = Some(name);
                 } else {
                     state.selected = Some(name.clone());
                     state.selected_items.clear();

@@ -2543,19 +2543,25 @@ impl eframe::App for RustmiusApp {
                     });
                 }
             }
-            SftpViewAction::Delete { side, path, is_dir } => {
+            SftpViewAction::Delete { side, items } => {
                 if self.sftp.pane(side).status == PaneStatus::Local {
-                    if let Err(e) = local_delete(std::path::Path::new(&path), is_dir) {
-                        self.sftp.pane_mut(side).panel.error = Some(e.to_string());
-                    } else {
-                        let p = self.sftp.pane(side).panel.path.clone();
-                        self.load_local_sftp_dir(side, &p);
+                    let mut first_err: Option<String> = None;
+                    for item in &items {
+                        if let Err(e) = local_delete(std::path::Path::new(&item.path), item.is_dir)
+                            && first_err.is_none()
+                        {
+                            first_err = Some(e.to_string());
+                        }
+                    }
+                    let p = self.sftp.pane(side).panel.path.clone();
+                    self.load_local_sftp_dir(side, &p);
+                    if let Some(err) = first_err {
+                        self.sftp.pane_mut(side).panel.error = Some(err);
                     }
                 } else if let Some(handle) = &self.sftp.pane(side).handle {
                     let refresh_dir = self.sftp.pane(side).panel.path.clone();
                     let _ = handle.cmd_tx.send(SftpCommand::Delete {
-                        path,
-                        is_dir,
+                        items: items.into_iter().map(|i| (i.path, i.is_dir)).collect(),
                         refresh_dir,
                     });
                 }

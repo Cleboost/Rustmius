@@ -44,8 +44,7 @@ pub enum SftpCommand {
         refresh_dir: String,
     },
     Delete {
-        path: String,
-        is_dir: bool,
+        items: Vec<(String, bool)>,
         refresh_dir: String,
     },
     Chmod {
@@ -280,20 +279,21 @@ async fn run_sftp(
                 )
                 .await;
             }
-            SftpCommand::Delete {
-                path,
-                is_dir,
-                refresh_dir,
-            } => {
-                let res = if is_dir {
-                    remove_remote_dir_recursive(&sftp, &path).await
-                } else {
-                    sftp.remove_file(&path)
-                        .await
-                        .map_err(|e| anyhow::anyhow!("{e}"))
-                };
-                if let Err(e) = res {
-                    let _ = evt_tx.send(SftpEvent::OpError(format!("{e}"))).await;
+            SftpCommand::Delete { items, refresh_dir } => {
+                let mut first_err: Option<String> = None;
+                for (path, is_dir) in items {
+                    let res = if is_dir {
+                        remove_remote_dir_recursive(&sftp, &path).await
+                    } else {
+                        sftp.remove_file(&path)
+                            .await
+                            .map_err(|e| anyhow::anyhow!("{e}"))
+                    };
+                    if let Err(e) = res
+                        && first_err.is_none()
+                    {
+                        first_err = Some(format!("{e}"));
+                    }
                 }
                 send_remote_listing(
                     &sftp,
@@ -304,6 +304,10 @@ async fn run_sftp(
                     &ctx,
                 )
                 .await;
+                if let Some(err) = first_err {
+                    let _ = evt_tx.send(SftpEvent::OpError(err)).await;
+                    ctx.request_repaint();
+                }
             }
             SftpCommand::Chmod {
                 path,

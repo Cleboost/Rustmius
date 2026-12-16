@@ -1,7 +1,8 @@
 //! Context menu and Actions dropdown popovers for SFTP panels.
 
 use super::state::{
-    PaneSide, PanelState, SftpDialog, SftpUiState, SftpViewAction, join_path, parse_perms_mode,
+    DeleteItem, PaneSide, PanelState, SftpDialog, SftpUiState, SftpViewAction, join_path,
+    parse_perms_mode,
 };
 use crate::i18n::{Language, tr};
 use crate::ui::icons::{self, IconStyle, regular};
@@ -126,8 +127,10 @@ pub(super) fn render_actions_menu(
         PaneSide::Left => left_panel,
         PaneSide::Right => right_panel,
     };
-    let single_entry = panel.single_selected_entry();
-    let has_sel = single_entry.is_some();
+    let selected = panel.selected_entries();
+    let single_entry = (selected.len() == 1).then(|| selected[0].clone());
+    let has_sel = !selected.is_empty();
+    let has_single = single_entry.is_some();
     let can_open = single_entry.as_ref().is_some_and(|e| e.is_dir);
 
     let menu_h = 11.0 * ITEM_H + 12.0;
@@ -196,11 +199,10 @@ pub(super) fn render_actions_menu(
                 s.sftp_ctx_copy_to_target,
                 has_sel && other_browsable,
                 false,
-            ) && let Some(entry) = single_entry.clone()
-            {
+            ) {
                 out = Some(SftpViewAction::CopyToTarget {
                     from: menu.side,
-                    entries: vec![entry],
+                    entries: selected.clone(),
                 });
                 close_menu = true;
             }
@@ -212,7 +214,7 @@ pub(super) fn render_actions_menu(
                 "sftp_act",
                 "rename",
                 s.sftp_ctx_rename,
-                has_sel,
+                has_single,
                 false,
             ) && let Some(entry) = &single_entry
             {
@@ -224,22 +226,31 @@ pub(super) fn render_actions_menu(
                 close_menu = true;
             }
 
+            let act_delete_label = if selected.len() > 1 {
+                format!("{} ({})", s.sftp_ctx_delete, selected.len())
+            } else {
+                s.sftp_ctx_delete.to_string()
+            };
             if draw_menu_item(
                 ui,
                 rect,
                 &mut y,
                 "sftp_act",
                 "delete",
-                s.sftp_ctx_delete,
+                &act_delete_label,
                 has_sel,
                 true,
-            ) && let Some(entry) = &single_entry
-            {
+            ) {
                 ui_state.dialog = Some(SftpDialog::DeleteConfirm {
                     side: menu.side,
-                    path: join_path(&panel.path, &entry.name),
-                    name: entry.name.clone(),
-                    is_dir: entry.is_dir,
+                    items: selected
+                        .iter()
+                        .map(|entry| DeleteItem {
+                            path: join_path(&panel.path, &entry.name),
+                            name: entry.name.clone(),
+                            is_dir: entry.is_dir,
+                        })
+                        .collect(),
                 });
                 close_menu = true;
             }
@@ -295,7 +306,7 @@ pub(super) fn render_actions_menu(
                 "sftp_act",
                 "perms",
                 s.sftp_ctx_edit_perms,
-                has_sel,
+                has_single,
                 false,
             ) && let Some(entry) = &single_entry
             {
@@ -371,14 +382,25 @@ pub(super) fn render_context_menu(
         PaneSide::Left => right_browsable,
         PaneSide::Right => left_browsable,
     };
-    let panel_path = match menu.side {
-        PaneSide::Left => &left_panel.path,
-        PaneSide::Right => &right_panel.path,
+    let panel = match menu.side {
+        PaneSide::Left => left_panel,
+        PaneSide::Right => right_panel,
+    };
+    let panel_path = &panel.path;
+    let selected_entries = if let Some(target) = &menu.target {
+        let mut entries = panel.selected_entries();
+        if entries.is_empty() {
+            entries.push(target.clone());
+        }
+        entries
+    } else {
+        Vec::new()
     };
 
-    let is_target = menu.target.is_some();
-    let is_file_target = menu.target.as_ref().is_some_and(|e| !e.is_dir);
-    let item_count = if is_file_target {
+    let is_target = !selected_entries.is_empty();
+    let single_entry = (selected_entries.len() == 1).then(|| &selected_entries[0]);
+    let is_single_file = single_entry.is_some_and(|e| !e.is_dir);
+    let item_count = if is_single_file {
         7
     } else if is_target {
         6
@@ -421,7 +443,7 @@ pub(super) fn render_context_menu(
                     false,
                     false,
                 );
-            } else if is_file_target
+            } else if is_single_file
                 && draw_menu_item(
                     ui,
                     rect,
@@ -432,11 +454,11 @@ pub(super) fn render_context_menu(
                     true,
                     false,
                 )
-                && let Some(entry) = menu.target.clone()
+                && let Some(entry) = single_entry
             {
                 out = Some(SftpViewAction::OpenWith {
                     side: menu.side,
-                    entry,
+                    entry: entry.clone(),
                 });
                 close_menu = true;
             }
@@ -450,11 +472,10 @@ pub(super) fn render_context_menu(
                 s.sftp_ctx_copy_to_target,
                 is_target && other_browsable,
                 false,
-            ) && let Some(entry) = menu.target.clone()
-            {
+            ) {
                 out = Some(SftpViewAction::CopyToTarget {
                     from: menu.side,
-                    entries: vec![entry],
+                    entries: selected_entries.clone(),
                 });
                 close_menu = true;
             }
@@ -466,9 +487,9 @@ pub(super) fn render_context_menu(
                 "sftp_ctx",
                 "rename",
                 s.sftp_ctx_rename,
-                is_target,
+                single_entry.is_some(),
                 false,
-            ) && let Some(entry) = &menu.target
+            ) && let Some(entry) = single_entry
             {
                 ui_state.dialog = Some(SftpDialog::Rename {
                     side: menu.side,
@@ -478,22 +499,31 @@ pub(super) fn render_context_menu(
                 close_menu = true;
             }
 
+            let ctx_delete_label = if selected_entries.len() > 1 {
+                format!("{} ({})", s.sftp_ctx_delete, selected_entries.len())
+            } else {
+                s.sftp_ctx_delete.to_string()
+            };
             if draw_menu_item(
                 ui,
                 rect,
                 &mut y,
                 "sftp_ctx",
                 "delete",
-                s.sftp_ctx_delete,
+                &ctx_delete_label,
                 is_target,
                 true,
-            ) && let Some(entry) = &menu.target
-            {
+            ) {
                 ui_state.dialog = Some(SftpDialog::DeleteConfirm {
                     side: menu.side,
-                    path: join_path(panel_path, &entry.name),
-                    name: entry.name.clone(),
-                    is_dir: entry.is_dir,
+                    items: selected_entries
+                        .iter()
+                        .map(|entry| DeleteItem {
+                            path: join_path(panel_path, &entry.name),
+                            name: entry.name.clone(),
+                            is_dir: entry.is_dir,
+                        })
+                        .collect(),
                 });
                 close_menu = true;
             }
@@ -537,9 +567,9 @@ pub(super) fn render_context_menu(
                 "sftp_ctx",
                 "perms",
                 s.sftp_ctx_edit_perms,
-                is_target,
+                single_entry.is_some(),
                 false,
-            ) && let Some(entry) = &menu.target
+            ) && let Some(entry) = single_entry
             {
                 ui_state.dialog = Some(SftpDialog::EditPermissions {
                     side: menu.side,

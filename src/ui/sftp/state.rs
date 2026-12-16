@@ -101,6 +101,14 @@ impl PanelState {
 
     pub fn set_entries(&mut self, mut entries: Vec<FileEntry>) {
         sort_entries(&mut entries, self.sort.0, self.sort.1);
+        self.selected_items
+            .retain(|name| entries.iter().any(|e| &e.name == name));
+        if let Some(sel) = &self.selected
+            && sel != ".."
+            && !entries.iter().any(|e| &e.name == sel)
+        {
+            self.selected = self.selected_items.iter().next().cloned();
+        }
         self.entries = entries;
         self.loading = false;
         self.error = None;
@@ -125,6 +133,9 @@ impl PanelState {
     }
 
     pub fn single_selected_entry(&self) -> Option<FileEntry> {
+        if self.selected_items.len() > 1 {
+            return None;
+        }
         if self.selected_items.len() == 1
             && let Some(name) = self.selected_items.iter().next()
         {
@@ -195,6 +206,13 @@ pub struct SftpActionsMenu {
     pub just_opened: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeleteItem {
+    pub path: String,
+    pub name: String,
+    pub is_dir: bool,
+}
+
 #[derive(Debug, Clone)]
 pub enum SftpDialog {
     NewFolder {
@@ -209,9 +227,7 @@ pub enum SftpDialog {
     },
     DeleteConfirm {
         side: PaneSide,
-        path: String,
-        name: String,
-        is_dir: bool,
+        items: Vec<DeleteItem>,
     },
     EditPermissions {
         side: PaneSide,
@@ -289,8 +305,7 @@ pub enum SftpViewAction {
     },
     Delete {
         side: PaneSide,
-        path: String,
-        is_dir: bool,
+        items: Vec<DeleteItem>,
     },
     Chmod {
         side: PaneSide,
@@ -422,5 +437,50 @@ mod tests {
             breadcrumb_segments("/"),
             vec![("/".to_string(), "/".to_string())]
         );
+    }
+
+    fn dummy_entry(name: &str, is_dir: bool) -> FileEntry {
+        FileEntry {
+            name: name.to_string(),
+            is_dir,
+            size: if is_dir { None } else { Some(128) },
+            modified: None,
+            perms: if is_dir {
+                "drwxr-xr-x".to_string()
+            } else {
+                "-rw-r--r--".to_string()
+            },
+            owner: None,
+            group: None,
+        }
+    }
+
+    #[test]
+    fn panel_state_multi_selection_and_pruning() {
+        let mut panel = PanelState::new("/tmp".to_string());
+        panel.set_entries(vec![
+            dummy_entry("a.txt", false),
+            dummy_entry("b.txt", false),
+            dummy_entry("c.txt", false),
+        ]);
+
+        panel.selected = Some("b.txt".to_string());
+        panel.selected_items.insert("a.txt".to_string());
+        panel.selected_items.insert("b.txt".to_string());
+
+        assert!(panel.single_selected_entry().is_none());
+        let sel_names: Vec<String> = panel
+            .selected_entries()
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        assert_eq!(sel_names, vec!["a.txt".to_string(), "b.txt".to_string()]);
+
+        // Updating entries after deleting a.txt and b.txt prunes stale selection.
+        panel.set_entries(vec![dummy_entry("c.txt", false)]);
+        assert!(panel.selected_items.is_empty());
+        assert!(panel.selected.is_none());
+        assert!(panel.single_selected_entry().is_none());
+        assert!(panel.selected_entries().is_empty());
     }
 }
