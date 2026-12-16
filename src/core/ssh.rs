@@ -80,7 +80,7 @@ impl SshSession {
     }
 }
 
-struct ClientHandler {
+pub(crate) struct ClientHandler {
     host: String,
     port: u16,
     vault_known_hosts: Vec<KnownHostEntry>,
@@ -417,15 +417,12 @@ async fn connect_tcp_with_timeout(
         .with_context(|| format!("TCP connection failed to {addr}"))
 }
 
-async fn run_ssh(
-    host: Host,
-    cols: u32,
-    rows: u32,
+pub(crate) async fn connect_authenticated(
+    host: &Host,
     vault_known_hosts: Vec<KnownHostEntry>,
-    mut cmd_rx: mpsc::UnboundedReceiver<SshCommand>,
-    evt_tx: mpsc::Sender<SshEvent>,
-    ctx: egui::Context,
-) -> Result<()> {
+    evt_tx: &mpsc::Sender<SshEvent>,
+    ctx: &egui::Context,
+) -> Result<Handle<ClientHandler>> {
     let config = Arc::new(ssh_client_config());
     let addr = format!("{}:{}", host.hostname, host.port);
     let handler = ClientHandler {
@@ -440,9 +437,23 @@ async fn run_ssh(
         .await
         .with_context(|| format!("SSH handshake failed to {addr}"))?;
 
-    if !authenticate(&mut session, &host, &evt_tx, &ctx).await? {
+    if !authenticate(&mut session, host, evt_tx, ctx).await? {
         anyhow::bail!("SSH authentication failed for {}@{addr}", host.username);
     }
+
+    Ok(session)
+}
+
+async fn run_ssh(
+    host: Host,
+    cols: u32,
+    rows: u32,
+    vault_known_hosts: Vec<KnownHostEntry>,
+    mut cmd_rx: mpsc::UnboundedReceiver<SshCommand>,
+    evt_tx: mpsc::Sender<SshEvent>,
+    ctx: egui::Context,
+) -> Result<()> {
+    let mut session = connect_authenticated(&host, vault_known_hosts, &evt_tx, &ctx).await?;
 
     let mut channel = session.channel_open_session().await?;
     channel
@@ -489,11 +500,11 @@ async fn run_ssh(
     Ok(())
 }
 
-fn should_detect_remote_os(cached_os: OsKind) -> bool {
+pub(crate) fn should_detect_remote_os(cached_os: OsKind) -> bool {
     cached_os == OsKind::Unknown
 }
 
-async fn detect_remote_os(session: &mut Handle<ClientHandler>) -> Option<OsKind> {
+pub(crate) async fn detect_remote_os(session: &mut Handle<ClientHandler>) -> Option<OsKind> {
     let Ok(mut ch) = session.channel_open_session().await else {
         return None;
     };

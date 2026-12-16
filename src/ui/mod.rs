@@ -6,6 +6,7 @@ pub mod icons;
 pub mod os_icons;
 pub mod popover_menu;
 pub mod settings_modal;
+pub mod sftp;
 pub mod sidebar;
 pub mod terminal_view;
 pub mod theme;
