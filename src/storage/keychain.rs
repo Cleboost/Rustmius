@@ -145,7 +145,7 @@ pub fn generate_ssh_key(
     label: String,
     key_type: SshKeyType,
     ecdsa_bits: EcdsaCurveSize,
-    _rsa_bits: RsaKeySize,
+    rsa_bits: RsaKeySize,
     passphrase: Option<&str>,
     save_passphrase: bool,
 ) -> Result<SshKeyEntry> {
@@ -160,8 +160,17 @@ pub fn generate_ssh_key(
             },
         )
         .context("Failed to generate ECDSA key")?,
-        SshKeyType::Rsa => PrivateKey::random(&mut rng, Algorithm::Rsa { hash: None })
-            .context("Failed to generate RSA key")?,
+        SshKeyType::Rsa => {
+            let rsa_key = rsa::PrivateKey::new(&mut rng, rsa_bits.bits())
+                .with_context(|| format!("Failed to generate {}-bit RSA key", rsa_bits.bits()))?;
+            let kp = russh::keys::ssh_key::private::RsaKeypair::try_from(rsa_key)
+                .context("Failed to convert RSA keypair")?;
+            PrivateKey::new(
+                russh::keys::ssh_key::private::KeypairData::Rsa(kp),
+                label.trim(),
+            )
+            .context("Failed to wrap RSA private key")?
+        }
     };
 
     let comment = label.trim().to_string();
@@ -437,5 +446,21 @@ mod tests {
         .unwrap();
         assert_eq!(imported.passphrase.as_deref(), Some("my-strong-pw"));
         assert_eq!(imported.fingerprint_sha256, generated.fingerprint_sha256);
+    }
+
+    #[test]
+    fn generate_rsa_respects_key_size() {
+        let entry = generate_ssh_key(
+            "Rsa2048".into(),
+            SshKeyType::Rsa,
+            EcdsaCurveSize::default(),
+            RsaKeySize::Bits2048,
+            None,
+            false,
+        )
+        .unwrap();
+        assert_eq!(entry.key_type, SshKeyType::Rsa);
+        assert!(entry.public_key.starts_with("ssh-rsa "));
+        assert!(decode_keychain_secret_key(&entry.private_key_pem, None).is_ok());
     }
 }
