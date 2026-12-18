@@ -101,6 +101,53 @@
             buildInputs = libs ++ (with pkgs; [ openssl aws-lc ]);
 
             LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath libs;
+
+            shellHook = ''
+              if [ -x "./dev/start-ssh-container.sh" ]; then
+                ./dev/start-ssh-container.sh || true
+              fi
+
+              cargo() {
+                if [ "''${1:-}" = "run" ]; then
+                  if [ -x "./dev/start-ssh-container.sh" ]; then
+                    ./dev/start-ssh-container.sh || true
+                  fi
+                  mkdir -p "$PWD/.dev-home/data/rustmius" "$PWD/.dev-home/config"
+                  if [ ! -f "$PWD/.dev-home/data/rustmius/vault.json" ]; then
+                    cat > "$PWD/.dev-home/data/rustmius/vault.json" <<'EOF'
+{
+  "version": 1,
+  "hosts": [
+    {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "label": "Debian Dev (Docker)",
+      "hostname": "127.0.0.1",
+      "port": 2222,
+      "username": "dev",
+      "auth": "Password",
+      "password": "dev",
+      "group_id": null,
+      "source": "Manual",
+      "ssh_config_alias": null,
+      "os": "Debian",
+      "updated_at": "2026-01-01T00:00:00Z"
+    }
+  ],
+  "groups": [],
+  "deleted_hosts": {},
+  "deleted_groups": {},
+  "known_hosts": []
+}
+EOF
+                  fi
+                  XDG_DATA_HOME="$PWD/.dev-home/data" \
+                  XDG_CONFIG_HOME="$PWD/.dev-home/config" \
+                    command cargo "$@"
+                  return
+                fi
+                command cargo "$@"
+              }
+            '';
           };
         }
       );
