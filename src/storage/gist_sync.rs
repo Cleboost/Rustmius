@@ -737,7 +737,8 @@ mod tests {
             "deleted_groups": {},
             "known_hosts": []
         }"#;
-        let vault: Vault = serde_json::from_str(legacy_json).expect("legacy vault must deserialize");
+        let vault: Vault =
+            serde_json::from_str(legacy_json).expect("legacy vault must deserialize");
         assert!(vault.keys.is_empty());
         assert!(vault.deleted_keys.is_empty());
     }

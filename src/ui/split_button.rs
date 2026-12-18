@@ -20,17 +20,18 @@ pub fn render_split_button(
     menu_open: &mut bool,
 ) -> SplitButtonResponse {
     let painter = ui.painter();
-    let label_galley = painter.layout_no_wrap(
-        label.to_string(),
-        theme::medium(13.0),
-        theme::TEXT_PRIMARY,
-    );
+    let label_galley =
+        painter.layout_no_wrap(label.to_string(), theme::medium(13.0), theme::TEXT_PRIMARY);
     let primary_w = (36.0 + label_galley.size().x + 12.0).max(96.0);
     let primary = Rect::from_min_size(left_top, vec2(primary_w, height));
     let cy = primary.center().y;
 
     let nresp = ui
-        .interact(primary, ui.scope_id().with((id_salt, "primary")), Sense::click())
+        .interact(
+            primary,
+            ui.scope_id().with((id_salt, "primary")),
+            Sense::click(),
+        )
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     painter.rect_filled(
         primary,
@@ -66,9 +67,16 @@ pub fn render_split_button(
         theme::TEXT_PRIMARY,
     );
 
-    let chevron = Rect::from_min_size(pos2(primary.right() + 2.0, primary.top()), vec2(30.0, height));
+    let chevron = Rect::from_min_size(
+        pos2(primary.right() + 2.0, primary.top()),
+        vec2(30.0, height),
+    );
     let chresp = ui
-        .interact(chevron, ui.scope_id().with((id_salt, "menu")), Sense::click())
+        .interact(
+            chevron,
+            ui.scope_id().with((id_salt, "menu")),
+            Sense::click(),
+        )
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     painter.rect_filled(
         chevron,

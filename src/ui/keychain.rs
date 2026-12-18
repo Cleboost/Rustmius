@@ -1,8 +1,7 @@
 //! Termius-inspired Keychain view for managing SSH keys.
 
 use crate::storage::keychain::{
-    DiscoveredSshKey, EcdsaCurveSize, RsaKeySize, SshKeyEntry, SshKeyType,
-    discover_system_ssh_keys,
+    DiscoveredSshKey, EcdsaCurveSize, RsaKeySize, SshKeyEntry, SshKeyType, discover_system_ssh_keys,
 };
 use crate::ui::icons::{self, IconStyle, bold, regular};
 use crate::ui::theme;
@@ -120,11 +119,9 @@ pub fn render_keychain_view(
     let mut action = KeychainAction::None;
 
     let panel_open = !matches!(state.panel_mode, KeychainPanelMode::None);
-    let anim_t = ui.ctx().animate_bool_with_time(
-        egui::Id::unique("keychain_panel_anim"),
-        panel_open,
-        0.18,
-    );
+    let anim_t =
+        ui.ctx()
+            .animate_bool_with_time(egui::Id::unique("keychain_panel_anim"), panel_open, 0.18);
     let animated_panel_w = if anim_t > 0.0 {
         (PANEL_WIDTH * anim_t).max(1.0)
     } else {
@@ -177,14 +174,10 @@ pub fn render_keychain_view(
                 .show_separator_line(false)
                 .frame(egui::Frame::NONE)
                 .show(ui, |ui| {
-                    let closed = crate::ui::side_panel::render_side_panel(
-                        ui,
-                        title,
-                        subtitle,
-                        |ui| {
+                    let closed =
+                        crate::ui::side_panel::render_side_panel(ui, title, subtitle, |ui| {
                             render_right_panel(ui, keys, state, &mut action);
-                        },
-                    );
+                        });
                     if closed {
                         state.panel_mode = KeychainPanelMode::None;
                     }
@@ -341,10 +334,14 @@ fn render_toolbar(ui: &mut Ui, state: &mut KeychainViewState, _action: &mut Keyc
                             .hint_text("Search keys...")
                             .desired_width(140.0);
                         ui.add(edit);
-                        let (crect, cresp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+                        let (crect, cresp) =
+                            ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
                         if cresp.hovered() {
-                            ui.painter()
-                                .rect_filled(crect, CornerRadius::same(6), theme::shade(14));
+                            ui.painter().rect_filled(
+                                crect,
+                                CornerRadius::same(6),
+                                theme::shade(14),
+                            );
                         }
                         ui.painter().text(
                             crect.center(),
@@ -362,10 +359,14 @@ fn render_toolbar(ui: &mut Ui, state: &mut KeychainViewState, _action: &mut Keyc
                             state.search_open = false;
                         }
                     } else {
-                        let (srect, sresp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+                        let (srect, sresp) =
+                            ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
                         if sresp.hovered() {
-                            ui.painter()
-                                .rect_filled(srect, CornerRadius::same(6), theme::shade(14));
+                            ui.painter().rect_filled(
+                                srect,
+                                CornerRadius::same(6),
+                                theme::shade(14),
+                            );
                         }
                         icons::paint(
                             ui.painter(),
@@ -655,22 +656,19 @@ fn render_right_panel(
                 ui.spacing_mut().item_spacing.x = 4.0;
                 for kt in SshKeyType::ALL {
                     let active = form.key_type == kt;
-                    let btn = egui::Button::new(
-                        RichText::new(kt.label())
-                            .size(12.0)
-                            .color(if active {
-                                Color32::WHITE
-                            } else {
-                                theme::TEXT_SIDEBAR
-                            }),
-                    )
-                    .fill(if active {
-                        ACCENT_BLUE
-                    } else {
-                        theme::shade(14)
-                    })
-                    .corner_radius(CornerRadius::same(6))
-                    .min_size(vec2(82.0, 28.0));
+                    let btn =
+                        egui::Button::new(RichText::new(kt.label()).size(12.0).color(if active {
+                            Color32::WHITE
+                        } else {
+                            theme::TEXT_SIDEBAR
+                        }))
+                        .fill(if active {
+                            ACCENT_BLUE
+                        } else {
+                            theme::shade(14)
+                        })
+                        .corner_radius(CornerRadius::same(6))
+                        .min_size(vec2(82.0, 28.0));
                     if ui.add(btn).clicked() {
                         form.key_type = kt;
                     }
@@ -796,7 +794,11 @@ fn render_right_panel(
 
             if let Some(err) = &form.error {
                 ui.add_space(8.0);
-                ui.label(RichText::new(err).size(11.5).color(Color32::from_rgb(0xC6, 0x28, 0x28)));
+                ui.label(
+                    RichText::new(err)
+                        .size(11.5)
+                        .color(Color32::from_rgb(0xC6, 0x28, 0x28)),
+                );
             }
 
             ui.add_space(18.0);

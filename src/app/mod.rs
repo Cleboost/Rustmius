@@ -546,12 +546,8 @@ impl eframe::App for RustmiusApp {
                     .show_separator_line(false)
                     .frame(egui::Frame::NONE)
                     .show(ui, |ui| {
-                        panel_action = render_host_panel(
-                            ui,
-                            m,
-                            &self.vault.keys,
-                            self.app_settings.language,
-                        );
+                        panel_action =
+                            render_host_panel(ui, m, &self.vault.keys, self.app_settings.language);
                     });
 
                 match panel_action {
@@ -750,8 +746,7 @@ impl eframe::App for RustmiusApp {
                                 }
                             },
                             crate::ui::keychain::KeychainAction::Rename { id, label } => {
-                                if let Some(entry) =
-                                    self.vault.keys.iter_mut().find(|k| k.id == id)
+                                if let Some(entry) = self.vault.keys.iter_mut().find(|k| k.id == id)
                                 {
                                     entry.label = label.trim().to_string();
                                     entry.updated_at = chrono::Utc::now();

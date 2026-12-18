@@ -332,7 +332,13 @@ mod tests {
         assert!(entry.passphrase.is_none());
 
         let decoded = decode_keychain_secret_key(&entry.private_key_pem, None).unwrap();
-        assert_eq!(decoded.public_key().fingerprint(HashAlg::Sha256).to_string(), entry.fingerprint_sha256);
+        assert_eq!(
+            decoded
+                .public_key()
+                .fingerprint(HashAlg::Sha256)
+                .to_string(),
+            entry.fingerprint_sha256
+        );
     }
 
     #[test]
@@ -348,8 +354,15 @@ mod tests {
         .unwrap();
         assert_eq!(entry.passphrase.as_deref(), Some("secret123"));
         assert!(decode_keychain_secret_key(&entry.private_key_pem, None).is_err());
-        let decoded = decode_keychain_secret_key(&entry.private_key_pem, Some("secret123")).unwrap();
-        assert_eq!(decoded.public_key().fingerprint(HashAlg::Sha256).to_string(), entry.fingerprint_sha256);
+        let decoded =
+            decode_keychain_secret_key(&entry.private_key_pem, Some("secret123")).unwrap();
+        assert_eq!(
+            decoded
+                .public_key()
+                .fingerprint(HashAlg::Sha256)
+                .to_string(),
+            entry.fingerprint_sha256
+        );
     }
 
     #[test]
@@ -363,7 +376,8 @@ mod tests {
             false,
         )
         .unwrap();
-        let imported = import_ssh_key_pem("Imported".into(), &generated.private_key_pem, None, false).unwrap();
+        let imported =
+            import_ssh_key_pem("Imported".into(), &generated.private_key_pem, None, false).unwrap();
         assert_eq!(imported.key_type, SshKeyType::Ecdsa);
         assert_eq!(imported.fingerprint_sha256, generated.fingerprint_sha256);
     }
@@ -405,8 +419,13 @@ mod tests {
 
         assert!(import_ssh_key_pem("Enc".into(), &generated.private_key_pem, None, false).is_err());
         assert!(
-            import_ssh_key_pem("Enc".into(), &generated.private_key_pem, Some("wrong"), false)
-                .is_err()
+            import_ssh_key_pem(
+                "Enc".into(),
+                &generated.private_key_pem,
+                Some("wrong"),
+                false
+            )
+            .is_err()
         );
 
         let imported = import_ssh_key_pem(

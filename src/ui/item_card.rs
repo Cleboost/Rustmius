@@ -25,17 +25,28 @@ pub fn render_card_actions(
     } else {
         card_rect.right() - 22.0
     };
-    let edit_rect = Rect::from_center_size(pos2(edit_center_x, card_rect.center().y), vec2(28.0, 28.0));
+    let edit_rect =
+        Rect::from_center_size(pos2(edit_center_x, card_rect.center().y), vec2(28.0, 28.0));
     let edit_resp = ui
-        .interact(edit_rect, ui.scope_id().with((&id_salt, "edit")), Sense::click())
+        .interact(
+            edit_rect,
+            ui.scope_id().with((&id_salt, "edit")),
+            Sense::click(),
+        )
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text("Edit");
 
     let trash_resp = if show_delete {
-        let trash_rect =
-            Rect::from_center_size(pos2(card_rect.right() - 22.0, card_rect.center().y), vec2(28.0, 28.0));
+        let trash_rect = Rect::from_center_size(
+            pos2(card_rect.right() - 22.0, card_rect.center().y),
+            vec2(28.0, 28.0),
+        );
         let resp = ui
-            .interact(trash_rect, ui.scope_id().with((&id_salt, "trash")), Sense::click())
+            .interact(
+                trash_rect,
+                ui.scope_id().with((&id_salt, "trash")),
+                Sense::click(),
+            )
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text("Delete");
         Some((trash_rect, resp))
@@ -43,8 +54,7 @@ pub fn render_card_actions(
         None
     };
 
-    let any_hovered = edit_resp.hovered()
-        || trash_resp.as_ref().is_some_and(|(_, r)| r.hovered());
+    let any_hovered = edit_resp.hovered() || trash_resp.as_ref().is_some_and(|(_, r)| r.hovered());
 
     if show_actions || any_hovered {
         if edit_resp.hovered() {

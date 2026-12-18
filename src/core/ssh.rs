@@ -496,7 +496,14 @@ async fn run_ssh(
     evt_tx: mpsc::Sender<SshEvent>,
     ctx: egui::Context,
 ) -> Result<()> {
-    let mut session = connect_authenticated(&host, vault_known_hosts, keychain_key.as_ref(), &evt_tx, &ctx).await?;
+    let mut session = connect_authenticated(
+        &host,
+        vault_known_hosts,
+        keychain_key.as_ref(),
+        &evt_tx,
+        &ctx,
+    )
+    .await?;
 
     let mut channel = session.channel_open_session().await?;
     channel
