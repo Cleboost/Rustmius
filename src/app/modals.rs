@@ -765,8 +765,7 @@ impl RustmiusApp {
             ui.add_space(18.0);
 
             let field_w = ui.available_width();
-            let (field_rect, _) =
-                ui.allocate_exact_size(vec2(field_w, 36.0), egui::Sense::hover());
+            let (field_rect, _) = ui.allocate_exact_size(vec2(field_w, 36.0), egui::Sense::hover());
             ui.painter().rect_filled(
                 field_rect,
                 CornerRadius::same(8),
