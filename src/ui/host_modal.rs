@@ -44,6 +44,7 @@ impl HostModalState {
             AuthMethod::Agent => (0, "~/.ssh/id_ed25519".to_string()),
             AuthMethod::Password => (1, "~/.ssh/id_ed25519".to_string()),
             AuthMethod::PrivateKey { path } => (2, path.clone()),
+            AuthMethod::Keychain { .. } => (0, "~/.ssh/id_ed25519".to_string()),
         };
         Self {
             editing_id: Some(host.id),

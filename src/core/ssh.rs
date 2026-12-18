@@ -311,6 +311,11 @@ async fn authenticate(
                 .await?;
             Ok(res.success())
         }
+        AuthMethod::Keychain { key_id } => {
+            Err(anyhow::anyhow!(
+                "Keychain key {key_id} is not available in this session context"
+            ))
+        }
         AuthMethod::Agent => {
             // 1. Try system SSH agent (SSH_AUTH_SOCK) then Bitwarden SSH agent socket (Unix only)
             #[cfg(unix)]

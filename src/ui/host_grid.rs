@@ -2,7 +2,7 @@
 
 use crate::i18n::{Language, tr};
 use crate::storage::{Host, Vault};
-use crate::ui::icons::{self, IconStyle, bold, fill, regular};
+use crate::ui::icons::{self, IconStyle, fill, regular};
 use crate::ui::os_icons::paint_os_tile;
 use crate::ui::popover_menu::{MenuEntry, MenuIcon, render_context_menu, render_popover_menu};
 
@@ -206,98 +206,21 @@ fn render_header(
     let cy = t + 79.5;
     let btn_h = 30.0;
 
-    let new_host_galley = painter.layout_no_wrap(
-        s.new_host.to_string(),
-        theme::medium(13.0),
-        theme::TEXT_PRIMARY,
-    );
-    let new_host_w = (30.0 + new_host_galley.size().x + 12.0).max(100.0);
-    let new_host = Rect::from_min_max(
+    let split = crate::ui::split_button::render_split_button(
+        ui,
+        "tb_new_host",
         pos2(l + 13.0, cy - btn_h / 2.0),
-        pos2(l + 13.0 + new_host_w, cy + btn_h / 2.0),
-    );
-    let nresp = ui
-        .interact(new_host, ui.scope_id().with("tb_new_host"), Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    painter.rect_filled(
-        new_host,
-        CornerRadius {
-            nw: 6,
-            ne: 2,
-            sw: 6,
-            se: 2,
-        },
-        theme::shade(if nresp.hovered() { 30 } else { 20 }),
-    );
-    let plus_c = pos2(l + 29.5, cy);
-    let plus_stroke = Stroke::new(1.7_f32, theme::TEXT_PRIMARY);
-    painter.line_segment(
-        [
-            pos2(plus_c.x - 5.5, plus_c.y),
-            pos2(plus_c.x + 5.5, plus_c.y),
-        ],
-        plus_stroke,
-    );
-    painter.line_segment(
-        [
-            pos2(plus_c.x, plus_c.y - 5.5),
-            pos2(plus_c.x, plus_c.y + 5.5),
-        ],
-        plus_stroke,
-    );
-    painter.text(
-        pos2(l + 43.0, cy),
-        Align2::LEFT_CENTER,
+        btn_h,
         s.new_host,
-        theme::medium(13.0),
-        theme::TEXT_PRIMARY,
+        new_host_menu_open,
     );
-    if nresp.clicked() {
+    let new_host = split.rect;
+    if split.primary_clicked {
         *action = HostGridAction::NewHost;
     }
-
-    let chevron_l = new_host.right() + 2.0;
-    let chevron = Rect::from_min_max(
-        pos2(chevron_l, cy - btn_h / 2.0),
-        pos2(chevron_l + 30.0, cy + btn_h / 2.0),
-    );
-    let chresp = ui
-        .interact(chevron, ui.scope_id().with("tb_new_menu"), Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    painter.rect_filled(
-        chevron,
-        CornerRadius {
-            nw: 2,
-            ne: 6,
-            sw: 2,
-            se: 6,
-        },
-        theme::shade(if chresp.hovered() || *new_host_menu_open {
-            30
-        } else {
-            20
-        }),
-    );
-    let chevron_t = ui.ctx().animate_bool_with_time(
-        ui.scope_id().with("tb_new_menu_anim"),
-        *new_host_menu_open,
-        0.14,
-    );
-    icons::paint_rotated(
-        &painter,
-        chevron.center() + vec2(0.0, 0.5),
-        bold::CARET_DOWN,
-        12.0,
-        theme::TEXT_PRIMARY,
-        IconStyle::Bold,
-        chevron_t * std::f32::consts::PI,
-    );
-    if chresp.clicked() {
-        *new_host_menu_open = !*new_host_menu_open;
-        if *new_host_menu_open {
-            *view_menu_open = false;
-            *sort_menu_open = false;
-        }
+    if split.menu_toggled && *new_host_menu_open {
+        *view_menu_open = false;
+        *sort_menu_open = false;
     }
 
     // Right-aligned view toggles
@@ -375,7 +298,7 @@ fn render_header(
 
     (
         Rect::from_min_max(pos2(l, header.bottom()), area.max),
-        chevron,
+        new_host,
         view_btn_rect,
         sort_btn_rect,
     )
