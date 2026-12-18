@@ -389,4 +389,34 @@ mod tests {
         );
         assert_eq!(imported.fingerprint_sha256, generated.fingerprint_sha256);
     }
+
+    #[test]
+    fn import_encrypted_key_requires_correct_passphrase() {
+        let generated = generate_ssh_key(
+            "Enc".into(),
+            SshKeyType::Ed25519,
+            EcdsaCurveSize::default(),
+            RsaKeySize::default(),
+            Some("my-strong-pw"),
+            false,
+        )
+        .unwrap();
+        assert!(generated.passphrase.is_none());
+
+        assert!(import_ssh_key_pem("Enc".into(), &generated.private_key_pem, None, false).is_err());
+        assert!(
+            import_ssh_key_pem("Enc".into(), &generated.private_key_pem, Some("wrong"), false)
+                .is_err()
+        );
+
+        let imported = import_ssh_key_pem(
+            "Enc".into(),
+            &generated.private_key_pem,
+            Some("my-strong-pw"),
+            true,
+        )
+        .unwrap();
+        assert_eq!(imported.passphrase.as_deref(), Some("my-strong-pw"));
+        assert_eq!(imported.fingerprint_sha256, generated.fingerprint_sha256);
+    }
 }
