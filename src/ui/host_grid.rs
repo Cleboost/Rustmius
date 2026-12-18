@@ -589,8 +589,8 @@ fn render_cards(
                         Sense::click(),
                     )
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
-                let hovered = drag_state.dragging_id.is_none()
-                    && (resp.hovered() || edit_resp.hovered());
+                let hovered =
+                    drag_state.dragging_id.is_none() && (resp.hovered() || edit_resp.hovered());
 
                 if resp.drag_started() && !edit_resp.hovered() {
                     drag_state.dragging_id = Some(host.id);
@@ -633,12 +633,7 @@ fn render_cards(
                 } else {
                     Stroke::new(1.0_f32, theme::shade(12))
                 };
-                painter.rect_stroke(
-                    rect,
-                    CornerRadius::same(8),
-                    stroke,
-                    StrokeKind::Inside,
-                );
+                painter.rect_stroke(rect, CornerRadius::same(8), stroke, StrokeKind::Inside);
 
                 let tile = Rect::from_min_size(
                     pos2(rect.left() + 12.0, rect.center().y - 20.0),
