@@ -367,4 +367,26 @@ mod tests {
         assert_eq!(imported.key_type, SshKeyType::Ecdsa);
         assert_eq!(imported.fingerprint_sha256, generated.fingerprint_sha256);
     }
+
+    #[test]
+    fn import_private_key_auto_derives_public_key() {
+        let generated = generate_ssh_key(
+            "OnlyPriv".into(),
+            SshKeyType::Ed25519,
+            EcdsaCurveSize::default(),
+            RsaKeySize::default(),
+            None,
+            false,
+        )
+        .unwrap();
+        let imported =
+            import_ssh_key_pem("Derived".into(), &generated.private_key_pem, None, false).unwrap();
+
+        assert!(imported.public_key.starts_with("ssh-ed25519 "));
+        assert_eq!(
+            imported.public_key.split_whitespace().nth(1),
+            generated.public_key.split_whitespace().nth(1)
+        );
+        assert_eq!(imported.fingerprint_sha256, generated.fingerprint_sha256);
+    }
 }

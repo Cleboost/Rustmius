@@ -303,19 +303,34 @@ fn render_toolbar(ui: &mut Ui, state: &mut KeychainViewState, _action: &mut Keyc
                         });
                 }
 
-                ui.add_space(16.0);
-                let import_btn = ui
-                    .add(
-                        egui::Button::new(
-                            RichText::new("Import")
-                                .size(13.0)
-                                .color(theme::TEXT_SIDEBAR),
-                        )
-                        .frame(false),
-                    )
+                ui.add_space(10.0);
+                let (import_rect, import_resp) =
+                    ui.allocate_exact_size(vec2(86.0, btn_h), Sense::click());
+                ui.painter().rect_filled(
+                    import_rect,
+                    CornerRadius::same(6),
+                    theme::shade(if import_resp.hovered() { 30 } else { 20 }),
+                );
+                icons::paint(
+                    ui.painter(),
+                    pos2(import_rect.left() + 14.0, import_rect.center().y),
+                    regular::FOLDER_SIMPLE,
+                    15.0,
+                    theme::TEXT_PRIMARY,
+                    IconStyle::Regular,
+                );
+                ui.painter().text(
+                    pos2(import_rect.left() + 29.0, import_rect.center().y),
+                    Align2::LEFT_CENTER,
+                    "Import",
+                    theme::medium(13.0),
+                    theme::TEXT_PRIMARY,
+                );
+                if import_resp
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text("Detect and import SSH keys from your system");
-                if import_btn.clicked() {
+                    .on_hover_text("Detect and import SSH keys from your system")
+                    .clicked()
+                {
                     state.panel_mode = KeychainPanelMode::ImportKey(ImportKeyForm::open());
                     state.new_key_menu_open = false;
                 }
