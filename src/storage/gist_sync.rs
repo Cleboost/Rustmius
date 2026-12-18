@@ -156,6 +156,37 @@ pub fn merge_vaults(local: &Vault, remote: &Vault) -> Vault {
             .then_with(|| a.algorithm.cmp(&b.algorithm))
     });
 
+    let mut deleted_keys = local.deleted_keys.clone();
+    for (&id, &ts) in &remote.deleted_keys {
+        deleted_keys
+            .entry(id)
+            .and_modify(|cur| {
+                if ts > *cur {
+                    *cur = ts;
+                }
+            })
+            .or_insert(ts);
+    }
+
+    let mut key_map: HashMap<Uuid, crate::storage::keychain::SshKeyEntry> = HashMap::new();
+    for key in local.keys.iter().chain(remote.keys.iter()) {
+        if let Some(&del_ts) = deleted_keys.get(&key.id)
+            && del_ts >= key.updated_at
+        {
+            continue;
+        }
+        key_map
+            .entry(key.id)
+            .and_modify(|cur| {
+                if key.updated_at > cur.updated_at {
+                    *cur = key.clone();
+                }
+            })
+            .or_insert_with(|| key.clone());
+    }
+    let mut keys: Vec<_> = key_map.into_values().collect();
+    keys.sort_by_key(|k| k.id);
+
     Vault {
         version: local.version.max(remote.version).max(1),
         hosts,
@@ -163,6 +194,8 @@ pub fn merge_vaults(local: &Vault, remote: &Vault) -> Vault {
         deleted_hosts,
         deleted_groups,
         known_hosts,
+        keys,
+        deleted_keys,
     }
 }
 
@@ -171,6 +204,7 @@ pub fn vaults_equivalent(a: &Vault, b: &Vault) -> bool {
         let mut norm = v.clone();
         norm.hosts.sort_by_key(|h| h.id);
         norm.groups.sort_by_key(|g| g.id);
+        norm.keys.sort_by_key(|k| k.id);
         norm.known_hosts.sort_by(|x, y| {
             x.host
                 .to_lowercase()
@@ -434,6 +468,8 @@ mod tests {
             deleted_hosts: HashMap::new(),
             deleted_groups: HashMap::new(),
             known_hosts: vec![],
+            keys: vec![],
+            deleted_keys: HashMap::new(),
         };
         let remote = Vault {
             version: 1,
@@ -442,6 +478,8 @@ mod tests {
             deleted_hosts: HashMap::new(),
             deleted_groups: HashMap::new(),
             known_hosts: vec![],
+            keys: vec![],
+            deleted_keys: HashMap::new(),
         };
 
         let merged = merge_vaults(&local, &remote);
@@ -639,5 +677,69 @@ mod tests {
             2,
             "both ssh-rsa and ssh-ed25519 entries should be preserved"
         );
+    }
+
+    #[test]
+    fn merge_vaults_keys_lww_and_tombstone() {
+        use crate::storage::keychain::{EcdsaCurveSize, RsaKeySize, SshKeyType, generate_ssh_key};
+
+        let mut k1_old = generate_ssh_key(
+            "old".into(),
+            SshKeyType::Ed25519,
+            EcdsaCurveSize::default(),
+            RsaKeySize::default(),
+            None,
+            false,
+        )
+        .unwrap();
+        let k1_id = k1_old.id;
+        k1_old.updated_at = Utc::now() - chrono::Duration::seconds(60);
+
+        let mut k1_new = k1_old.clone();
+        k1_new.label = "renamed".to_string();
+        k1_new.updated_at = Utc::now();
+
+        let mut k2_deleted = generate_ssh_key(
+            "to_delete".into(),
+            SshKeyType::Ed25519,
+            EcdsaCurveSize::default(),
+            RsaKeySize::default(),
+            None,
+            false,
+        )
+        .unwrap();
+        let k2_id = k2_deleted.id;
+        k2_deleted.updated_at = Utc::now() - chrono::Duration::seconds(30);
+
+        let mut local = Vault::new();
+        local.keys.push(k1_old);
+        local.keys.push(k2_deleted);
+
+        let mut remote = Vault::new();
+        remote.keys.push(k1_new);
+        remote.deleted_keys.insert(k2_id, Utc::now());
+
+        let merged = merge_vaults(&local, &remote);
+        assert_eq!(merged.keys.len(), 1);
+        assert_eq!(merged.keys[0].id, k1_id);
+        assert_eq!(merged.keys[0].label, "renamed");
+        assert!(merged.deleted_keys.contains_key(&k2_id));
+        assert!(vaults_equivalent(&merged, &merge_vaults(&remote, &local)));
+    }
+
+    #[test]
+    fn vault_migration_from_legacy_json_without_keys() {
+        let legacy_json = r#"{
+            "version": 1,
+            "hosts": [],
+            "groups": [],
+            "deleted_hosts": {},
+            "deleted_groups": {},
+            "known_hosts": []
+        }"#;
+        let vault: Vault =
+            serde_json::from_str(legacy_json).expect("legacy vault must deserialize");
+        assert!(vault.keys.is_empty());
+        assert!(vault.deleted_keys.is_empty());
     }
 }

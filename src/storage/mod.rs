@@ -1,4 +1,5 @@
 pub mod gist_sync;
+pub mod keychain;
 pub mod known_hosts;
 pub mod ssh_config;
 pub mod store;
@@ -19,6 +20,7 @@ pub enum HostSource {
 pub enum AuthMethod {
     Password,
     PrivateKey { path: String },
+    Keychain { key_id: Uuid },
     Agent,
 }
 
@@ -126,6 +128,10 @@ pub struct Vault {
     pub deleted_groups: HashMap<Uuid, DateTime<Utc>>,
     #[serde(default)]
     pub known_hosts: Vec<known_hosts::KnownHostEntry>,
+    #[serde(default)]
+    pub keys: Vec<keychain::SshKeyEntry>,
+    #[serde(default)]
+    pub deleted_keys: HashMap<Uuid, DateTime<Utc>>,
 }
 
 impl Vault {
@@ -137,6 +143,8 @@ impl Vault {
             deleted_hosts: HashMap::new(),
             deleted_groups: HashMap::new(),
             known_hosts: Vec::new(),
+            keys: Vec::new(),
+            deleted_keys: HashMap::new(),
         }
     }
 }

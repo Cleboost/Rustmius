@@ -154,10 +154,17 @@ impl RustmiusApp {
             "Connecting SFTP to {}@{}:{}...",
             host.username, host.hostname, host.port
         );
+        let keychain_key = match &host.auth {
+            crate::storage::AuthMethod::Keychain { key_id } => {
+                self.vault.keys.iter().find(|k| k.id == *key_id).cloned()
+            }
+            _ => None,
+        };
         let handle = spawn_sftp_session(
             self.rt.handle(),
             host.clone(),
             self.vault.known_hosts.clone(),
+            keychain_key,
             ctx.clone(),
         );
         let pane = self.sftp.pane_mut(side);
