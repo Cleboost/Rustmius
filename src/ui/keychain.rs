@@ -179,6 +179,16 @@ pub fn render_keychain_view(
                             render_right_panel(ui, keys, state, &mut action);
                         });
                     if closed {
+                        if let KeychainPanelMode::EditKey(ref mut form) = state.panel_mode
+                            && form.dirty
+                        {
+                            form.dirty = false;
+                            form.last_edit = None;
+                            action = KeychainAction::Rename {
+                                id: form.id,
+                                label: form.label.clone(),
+                            };
+                        }
                         state.panel_mode = KeychainPanelMode::None;
                     }
                 });
