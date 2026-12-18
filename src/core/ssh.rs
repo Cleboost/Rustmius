@@ -148,6 +148,7 @@ pub fn spawn_ssh_session(
     cols: u32,
     rows: u32,
     vault_known_hosts: Vec<KnownHostEntry>,
+    keychain_key: Option<crate::storage::keychain::SshKeyEntry>,
     ctx: egui::Context,
 ) -> SshSession {
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
@@ -159,6 +160,7 @@ pub fn spawn_ssh_session(
             cols,
             rows,
             vault_known_hosts,
+            keychain_key,
             cmd_rx,
             evt_tx.clone(),
             ctx.clone(),
@@ -274,6 +276,7 @@ async fn load_key_with_passphrase(
 async fn authenticate(
     session: &mut Handle<ClientHandler>,
     host: &Host,
+    keychain_key: Option<&crate::storage::keychain::SshKeyEntry>,
     evt_tx: &mpsc::Sender<SshEvent>,
     ctx: &egui::Context,
 ) -> Result<bool> {
@@ -312,9 +315,41 @@ async fn authenticate(
             Ok(res.success())
         }
         AuthMethod::Keychain { key_id } => {
-            Err(anyhow::anyhow!(
-                "Keychain key {key_id} is not available in this session context"
-            ))
+            let Some(entry) = keychain_key else {
+                return Err(anyhow::anyhow!("Keychain key {key_id} not found in vault"));
+            };
+            let key_pair = match crate::storage::keychain::decode_keychain_secret_key(
+                &entry.private_key_pem,
+                entry.passphrase.as_deref(),
+            ) {
+                Ok(k) => k,
+                Err(_) => {
+                    let prompt = CredentialPrompt {
+                        host: host.hostname.clone(),
+                        username: host.username.clone(),
+                        kind: CredentialKind::KeyPassphrase {
+                            key_path: entry.display_label().to_string(),
+                        },
+                    };
+                    let Some(pw) = request_credential(evt_tx, ctx, prompt).await else {
+                        return Ok(false);
+                    };
+                    crate::storage::keychain::decode_keychain_secret_key(
+                        &entry.private_key_pem,
+                        Some(&pw),
+                    )?
+                }
+            };
+            let res = session
+                .authenticate_publickey(
+                    &host.username,
+                    PrivateKeyWithHashAlg::new(
+                        Arc::new(key_pair),
+                        session.best_supported_rsa_hash().await?.flatten(),
+                    ),
+                )
+                .await?;
+            Ok(res.success())
         }
         AuthMethod::Agent => {
             // 1. Try system SSH agent (SSH_AUTH_SOCK) then Bitwarden SSH agent socket (Unix only)
@@ -425,6 +460,7 @@ async fn connect_tcp_with_timeout(
 pub(crate) async fn connect_authenticated(
     host: &Host,
     vault_known_hosts: Vec<KnownHostEntry>,
+    keychain_key: Option<&crate::storage::keychain::SshKeyEntry>,
     evt_tx: &mpsc::Sender<SshEvent>,
     ctx: &egui::Context,
 ) -> Result<Handle<ClientHandler>> {
@@ -442,23 +478,25 @@ pub(crate) async fn connect_authenticated(
         .await
         .with_context(|| format!("SSH handshake failed to {addr}"))?;
 
-    if !authenticate(&mut session, host, evt_tx, ctx).await? {
+    if !authenticate(&mut session, host, keychain_key, evt_tx, ctx).await? {
         anyhow::bail!("SSH authentication failed for {}@{addr}", host.username);
     }
 
     Ok(session)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_ssh(
     host: Host,
     cols: u32,
     rows: u32,
     vault_known_hosts: Vec<KnownHostEntry>,
+    keychain_key: Option<crate::storage::keychain::SshKeyEntry>,
     mut cmd_rx: mpsc::UnboundedReceiver<SshCommand>,
     evt_tx: mpsc::Sender<SshEvent>,
     ctx: egui::Context,
 ) -> Result<()> {
-    let mut session = connect_authenticated(&host, vault_known_hosts, &evt_tx, &ctx).await?;
+    let mut session = connect_authenticated(&host, vault_known_hosts, keychain_key.as_ref(), &evt_tx, &ctx).await?;
 
     let mut channel = session.channel_open_session().await?;
     channel

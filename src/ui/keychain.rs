@@ -631,7 +631,7 @@ fn render_right_panel(
     state: &mut KeychainViewState,
     action: &mut KeychainAction,
 ) {
-    let mut close_panel = false;
+    let close_panel = false;
 
     match &mut state.panel_mode {
         KeychainPanelMode::None => {}

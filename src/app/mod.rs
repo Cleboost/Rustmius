@@ -209,12 +209,19 @@ impl RustmiusApp {
         let content_size = ctx.content_rect().size();
         let avail = egui::vec2(content_size.x, (content_size.y - 40.0).max(100.0));
         let (cols, rows) = estimate_terminal_grid(ctx, self.app_settings.text_size, avail);
+        let keychain_key = match &host.auth {
+            crate::storage::AuthMethod::Keychain { key_id } => {
+                self.vault.keys.iter().find(|k| k.id == *key_id).cloned()
+            }
+            _ => None,
+        };
         let ssh = spawn_ssh_session(
             self.rt.handle(),
             host.clone(),
             cols as u32,
             rows as u32,
             self.vault.known_hosts.clone(),
+            keychain_key,
             ctx.clone(),
         );
         let initial_log = format!(

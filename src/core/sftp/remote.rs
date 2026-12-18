@@ -173,7 +173,7 @@ async fn run_sftp(
         .await;
     ctx.request_repaint();
 
-    let mut session = connect_authenticated(&host, vault_known_hosts, &ssh_tx, &ctx).await?;
+    let mut session = connect_authenticated(&host, vault_known_hosts, None, &ssh_tx, &ctx).await?;
     drop(ssh_tx);
 
     let _ = evt_tx

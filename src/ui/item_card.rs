@@ -7,6 +7,7 @@ use egui::{Color32, CornerRadius, Rect, Sense, Ui, pos2, vec2};
 pub struct CardActionsResponse {
     pub edit_clicked: bool,
     pub delete_clicked: bool,
+    #[allow(dead_code)]
     pub hovered: bool,
 }
 
