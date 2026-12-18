@@ -348,7 +348,7 @@ impl RustmiusApp {
             panel_open: false,
             view_mode: HostViewMode::Grid,
             view_menu_open: false,
-            sort_mode: HostSortMode::NewestFirst,
+            sort_mode: app_settings.host_sort_mode,
             sort_menu_open: false,
             new_host_menu_open: false,
             titlebar_menu_open: false,
@@ -1207,6 +1207,43 @@ impl RustmiusApp {
                 self.vault.deleted_hosts.insert(id, Utc::now());
                 self.persist_vault(Some(ctx));
                 self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
+            }
+            HostGridAction::ReorderHost { host_id, new_index } => {
+                match self.sort_mode {
+                    HostSortMode::Custom => {}
+                    HostSortMode::Az => {
+                        self.vault
+                            .hosts
+                            .sort_by_key(|h| h.label.to_ascii_lowercase());
+                    }
+                    HostSortMode::Za => {
+                        self.vault
+                            .hosts
+                            .sort_by_key(|h| std::cmp::Reverse(h.label.to_ascii_lowercase()));
+                    }
+                    HostSortMode::NewestFirst => {
+                        self.vault
+                            .hosts
+                            .sort_by_key(|h| std::cmp::Reverse(h.updated_at));
+                    }
+                    HostSortMode::OldestFirst => {
+                        self.vault.hosts.sort_by_key(|h| h.updated_at);
+                    }
+                }
+                if let Some(old_index) = self.vault.hosts.iter().position(|h| h.id == host_id) {
+                    let host = self.vault.hosts.remove(old_index);
+                    let target = new_index.min(self.vault.hosts.len());
+                    self.vault.hosts.insert(target, host);
+                    self.sort_mode = HostSortMode::Custom;
+                    self.app_settings.host_sort_mode = HostSortMode::Custom;
+                    if let Err(err) = crate::storage::store::save_app_settings(
+                        &self.settings_path,
+                        &self.app_settings,
+                    ) {
+                        tracing::error!(error = %err, "Failed to persist app settings");
+                    }
+                    self.persist_vault(Some(ctx));
+                }
             }
             HostGridAction::ImportSshConfig => {
                 if import_ssh_config_into_vault(&mut self.vault) > 0 {
@@ -2427,6 +2464,7 @@ impl eframe::App for RustmiusApp {
                 }
                 ActiveTab::Vaults => match self.nav {
                     NavSection::Hosts => {
+                        let prev_sort_mode = self.sort_mode;
                         host_action = render_host_grid(
                             ui,
                             &self.vault,
@@ -2440,6 +2478,15 @@ impl eframe::App for RustmiusApp {
                             &mut self.new_host_menu_open,
                             self.app_settings.language,
                         );
+                        if self.sort_mode != prev_sort_mode {
+                            self.app_settings.host_sort_mode = self.sort_mode;
+                            if let Err(err) = crate::storage::store::save_app_settings(
+                                &self.settings_path,
+                                &self.app_settings,
+                            ) {
+                                tracing::error!(error = %err, "Failed to persist app settings");
+                            }
+                        }
                     }
                     NavSection::Keychain => {
                         placeholder(ui, &format!("{} — {}", s.nav_keychain, s.coming_soon))

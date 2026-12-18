@@ -43,6 +43,7 @@ pub struct AppSettings {
     pub copy_on_select: bool,
     pub bright_bold: bool,
     pub auto_unlock_password: Option<String>,
+    pub host_sort_mode: crate::ui::host_grid::HostSortMode,
 }
 
 impl Default for AppSettings {
@@ -53,6 +54,7 @@ impl Default for AppSettings {
             copy_on_select: false,
             bright_bold: false,
             auto_unlock_password: None,
+            host_sort_mode: crate::ui::host_grid::HostSortMode::Custom,
         }
     }
 }
@@ -524,6 +526,53 @@ mod tests {
                 .is_some_and(|n| n.starts_with("vault.json.corrupted."))
         });
         assert!(has_quarantined);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_app_settings_defaults_host_sort_mode_when_missing() {
+        let dir =
+            std::env::temp_dir().join(format!("rustmius_test_settings_mig_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let settings_path = dir.join("settings.json");
+        fs::write(
+            &settings_path,
+            r#"{"language":"Fr","text_size":15.0,"copy_on_select":true,"bright_bold":false}"#,
+        )
+        .unwrap();
+
+        let loaded = load_app_settings(&settings_path);
+        assert_eq!(loaded.language, Language::Fr);
+        assert_eq!(loaded.text_size, 15.0);
+        assert!(loaded.copy_on_select);
+        assert_eq!(
+            loaded.host_sort_mode,
+            crate::ui::host_grid::HostSortMode::Custom
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn plain_vault_preserves_host_order_on_save_and_load() {
+        let dir =
+            std::env::temp_dir().join(format!("rustmius_test_host_order_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let vault_path = dir.join("vault.json");
+
+        let mut vault = Vault::new();
+        let h1 = crate::storage::Host::new("alpha", "10.0.0.1", "root");
+        let h2 = crate::storage::Host::new("beta", "10.0.0.2", "root");
+        let h3 = crate::storage::Host::new("gamma", "10.0.0.3", "root");
+        vault.hosts = vec![h3.clone(), h1.clone(), h2.clone()];
+
+        save_plain_vault(&vault_path, &vault).unwrap();
+        let loaded = load_plain_vault(&vault_path).unwrap();
+        let labels: Vec<&str> = loaded.hosts.iter().map(|h| h.label.as_str()).collect();
+        assert_eq!(labels, vec!["gamma", "alpha", "beta"]);
 
         let _ = fs::remove_dir_all(&dir);
     }

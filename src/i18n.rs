@@ -57,6 +57,7 @@ pub struct Strings {
     pub sort_za: &'static str,
     pub sort_newest: &'static str,
     pub sort_oldest: &'static str,
+    pub sort_custom: &'static str,
 
     // Host right panel
     pub panel_new_host: &'static str,
@@ -250,6 +251,7 @@ pub const EN: Strings = Strings {
     sort_za: "Z-a",
     sort_newest: "Newest to oldest",
     sort_oldest: "Oldest to newest",
+    sort_custom: "Custom order",
 
     panel_new_host: "New Host",
     panel_edit_host: "Edit Host",
@@ -435,6 +437,7 @@ pub const FR: Strings = Strings {
     sort_za: "Z-a",
     sort_newest: "Plus récents d'abord",
     sort_oldest: "Plus anciens d'abord",
+    sort_custom: "Ordre personnalisé",
 
     panel_new_host: "Nouvel hôte",
     panel_edit_host: "Modifier l'hôte",
