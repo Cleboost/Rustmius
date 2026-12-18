@@ -546,7 +546,12 @@ impl eframe::App for RustmiusApp {
                     .show_separator_line(false)
                     .frame(egui::Frame::NONE)
                     .show(ui, |ui| {
-                        panel_action = render_host_panel(ui, m, self.app_settings.language);
+                        panel_action = render_host_panel(
+                            ui,
+                            m,
+                            &self.vault.keys,
+                            self.app_settings.language,
+                        );
                     });
 
                 match panel_action {

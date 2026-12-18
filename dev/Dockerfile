@@ -25,6 +25,12 @@ RUN mkdir -p /run/sshd \
     && sed -i 's/#PermitRootLogin prohibit-password/PermitRootLogin no/' /etc/ssh/sshd_config \
     && ssh-keygen -A
 
+# Authorize the reproducible dev SSH key for passwordless key login testing
+COPY dev_ed25519.pub /home/dev/.ssh/authorized_keys
+RUN chmod 700 /home/dev/.ssh \
+    && chmod 600 /home/dev/.ssh/authorized_keys \
+    && chown -R dev:dev /home/dev/.ssh
+
 EXPOSE 22
 
 CMD ["/usr/sbin/sshd", "-D", "-e"]

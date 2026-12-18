@@ -131,12 +131,43 @@
       "ssh_config_alias": null,
       "os": "Debian",
       "updated_at": "2026-01-01T00:00:00Z"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "label": "Debian Dev (SSH Key)",
+      "hostname": "127.0.0.1",
+      "port": 2222,
+      "username": "dev",
+      "auth": {
+        "Keychain": {
+          "key_id": "00000000-0000-4000-8000-000000000010"
+        }
+      },
+      "password": null,
+      "group_id": null,
+      "source": "Manual",
+      "ssh_config_alias": null,
+      "os": "Debian",
+      "updated_at": "2026-01-01T00:00:00Z"
     }
   ],
   "groups": [],
   "deleted_hosts": {},
   "deleted_groups": {},
-  "known_hosts": []
+  "known_hosts": [],
+  "keys": [
+    {
+      "id": "00000000-0000-4000-8000-000000000010",
+      "label": "Dev Ed25519",
+      "key_type": "Ed25519",
+      "public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFevcxLK95cSwiUyIjr1phlSb05yvj2VQMweDulYucqA rustmius-dev",
+      "fingerprint_sha256": "",
+      "private_key_pem": "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW\nQyNTUxOQAAACBXr3MSyveXEsIlMiI69aYZUm9Ocr49lUDMHg7pWLnKgAAAAJAnMzCMJzMw\njAAAAAtzc2gtZWQyNTUxOQAAACBXr3MSyveXEsIlMiI69aYZUm9Ocr49lUDMHg7pWLnKgA\nAAAECwoIaJLKr3MlY0V+QomGLGv0eqBi0PYkGsJMOEVFyAs1evcxLK95cSwiUyIjr1phlS\nb05yvj2VQMweDulYucqAAAAADHJ1c3RtaXVzLWRldgE=\n-----END OPENSSH PRIVATE KEY-----\n",
+      "passphrase": null,
+      "updated_at": "2026-01-01T00:00:00Z"
+    }
+  ],
+  "deleted_keys": {}
 }
 EOF
                   fi
