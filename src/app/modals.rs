@@ -1,6 +1,6 @@
 use super::RustmiusApp;
 use crate::core::ssh::{CredentialKind, CredentialPrompt, HostKeyDecision, HostKeyPrompt};
-use crate::i18n::tr;
+use rust_i18n::t;
 use crate::storage::gist_sync::load_sync_config;
 use crate::storage::known_hosts::{
     HostKeyCheckResult, KnownHostEntry, load_os_known_hosts, now_unix_secs, remove_os_known_host,
@@ -31,7 +31,6 @@ impl RustmiusApp {
         let Some(pending) = self.pending_host_keys.pop_front() else {
             return;
         };
-        let s = tr(self.app_settings.language);
         let mut decision: Option<HostKeyDecision> = None;
         let is_changed = matches!(pending.prompt.status, HostKeyCheckResult::Changed { .. });
 
@@ -95,9 +94,9 @@ impl RustmiusApp {
                     IconStyle::Regular,
                 );
                 let title = if is_changed {
-                    s.kh_modal_changed_title
+                    &*t!("kh_modal_changed_title")
                 } else {
-                    s.kh_modal_unknown_title
+                    &*t!("kh_modal_unknown_title")
                 };
                 painter.text(
                     egui::pos2(header.left() + 42.0, header.center().y),
@@ -169,13 +168,13 @@ impl RustmiusApp {
                         .show(&mut child, |ui| {
                             ui.set_width(ui.available_width());
                             ui.label(
-                                RichText::new(s.kh_modal_changed_banner)
+                                RichText::new(&*t!("kh_modal_changed_banner"))
                                     .font(theme::semibold(13.0))
                                     .color(Color32::from_rgb(0xB9, 0x1C, 0x1C)),
                             );
                             ui.add_space(2.0);
                             ui.label(
-                                RichText::new(s.kh_modal_changed_desc)
+                                RichText::new(&*t!("kh_modal_changed_desc"))
                                     .font(theme::regular(12.0))
                                     .color(Color32::from_rgb(0x7F, 0x1D, 0x1D)),
                             );
@@ -191,7 +190,7 @@ impl RustmiusApp {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new(format!("{}:", s.kh_host_label))
+                                    RichText::new(format!("{}:", &*t!("kh_host_label")))
                                         .font(theme::medium(12.0))
                                         .color(theme::TEXT_MUTED),
                                 );
@@ -206,7 +205,7 @@ impl RustmiusApp {
                             });
                             ui.add_space(8.0);
                             ui.label(
-                                RichText::new(format!("{} ({old_algorithm})", s.kh_old_key_label))
+                                RichText::new(format!("{} ({old_algorithm})", &*t!("kh_old_key_label")))
                                     .font(theme::medium(11.5))
                                     .color(theme::TEXT_MUTED),
                             );
@@ -220,7 +219,7 @@ impl RustmiusApp {
                             ui.label(
                                 RichText::new(format!(
                                     "{} ({})",
-                                    s.kh_new_key_label, pending.prompt.algorithm
+                                    &*t!("kh_new_key_label"), pending.prompt.algorithm
                                 ))
                                 .font(theme::medium(11.5))
                                 .color(Color32::from_rgb(0xB9, 0x1C, 0x1C)),
@@ -234,7 +233,7 @@ impl RustmiusApp {
                         });
                 } else {
                     child.label(
-                        RichText::new(s.kh_modal_unknown_desc)
+                        RichText::new(&*t!("kh_modal_unknown_desc"))
                             .font(theme::regular(12.5))
                             .color(theme::TEXT_MUTED),
                     );
@@ -249,7 +248,7 @@ impl RustmiusApp {
                             ui.set_width(ui.available_width());
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new(format!("{}:", s.kh_host_label))
+                                    RichText::new(format!("{}:", &*t!("kh_host_label")))
                                         .font(theme::medium(12.0))
                                         .color(theme::TEXT_MUTED),
                                 );
@@ -276,7 +275,7 @@ impl RustmiusApp {
                             });
                             ui.add_space(8.0);
                             ui.label(
-                                RichText::new(s.kh_fingerprint_label)
+                                RichText::new(&*t!("kh_fingerprint_label"))
                                     .font(theme::medium(11.5))
                                     .color(theme::TEXT_MUTED),
                             );
@@ -320,11 +319,11 @@ impl RustmiusApp {
 
                 // Cancel on the left
                 let cancel_label = if is_changed {
-                    s.kh_btn_cancel_conn
+                    &*t!("kh_btn_cancel_conn")
                 } else {
-                    s.kh_btn_cancel
+                    &*t!("kh_btn_cancel")
                 };
-                if secondary_btn(&mut footer_ui, cancel_label).clicked() {
+                if secondary_btn(&mut footer_ui, &cancel_label).clicked() {
                     decision = Some(HostKeyDecision::Cancel);
                 }
 
@@ -336,7 +335,7 @@ impl RustmiusApp {
                         if ui
                             .add(
                                 egui::Button::new(
-                                    RichText::new(s.kh_btn_replace)
+                                    RichText::new(&*t!("kh_btn_replace"))
                                         .font(theme::semibold(13.0))
                                         .color(Color32::WHITE),
                                 )
@@ -350,14 +349,14 @@ impl RustmiusApp {
                         {
                             decision = Some(HostKeyDecision::TrustAndSave);
                         }
-                        if secondary_btn(ui, s.kh_btn_once).clicked() {
+                        if secondary_btn(ui, &*t!("kh_btn_once")).clicked() {
                             decision = Some(HostKeyDecision::AllowOnce);
                         }
                     } else {
                         if ui
                             .add(
                                 egui::Button::new(
-                                    RichText::new(s.kh_btn_add)
+                                    RichText::new(&*t!("kh_btn_add"))
                                         .font(theme::semibold(13.0))
                                         .color(Color32::WHITE),
                                 )
@@ -371,7 +370,7 @@ impl RustmiusApp {
                         {
                             decision = Some(HostKeyDecision::TrustAndSave);
                         }
-                        if secondary_btn(ui, s.kh_btn_once).clicked() {
+                        if secondary_btn(ui, &*t!("kh_btn_once")).clicked() {
                             decision = Some(HostKeyDecision::AllowOnce);
                         }
                     }
@@ -499,7 +498,6 @@ impl RustmiusApp {
     }
 
     pub(super) fn render_known_hosts_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let s = tr(self.app_settings.language);
         let os_entries = self
             .os_known_hosts_cache
             .get_or_insert_with(load_os_known_hosts)
@@ -528,7 +526,7 @@ impl RustmiusApp {
                 // Header
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new(s.nav_known_hosts)
+                        RichText::new(&*t!("nav_known_hosts"))
                             .font(theme::semibold(18.0))
                             .color(theme::TEXT_PRIMARY),
                     );
@@ -547,7 +545,7 @@ impl RustmiusApp {
                 });
                 ui.add_space(4.0);
                 ui.label(
-                    RichText::new(s.kh_subtitle)
+                    RichText::new(&*t!("kh_subtitle"))
                         .font(theme::regular(12.5))
                         .color(theme::TEXT_MUTED),
                 );
@@ -563,7 +561,7 @@ impl RustmiusApp {
                         );
                         ui.add_space(8.0);
                         ui.label(
-                            RichText::new(s.kh_empty)
+                            RichText::new(&*t!("kh_empty"))
                                 .font(theme::medium(13.5))
                                 .color(theme::TEXT_MUTED),
                         );
@@ -639,7 +637,7 @@ impl RustmiusApp {
                                                     });
                                                 let (src_text, src_bg, src_fg) = if *in_vault {
                                                     (
-                                                        s.kh_source_vault_os,
+                                                        &*t!("kh_source_vault_os"),
                                                         Color32::from_rgba_unmultiplied(
                                                             0x24, 0x96, 0xEE, 28,
                                                         ),
@@ -647,7 +645,7 @@ impl RustmiusApp {
                                                     )
                                                 } else {
                                                     (
-                                                        s.kh_source_os,
+                                                        &*t!("kh_source_os"),
                                                         theme::shade(10),
                                                         theme::TEXT_MUTED,
                                                     )
@@ -680,7 +678,7 @@ impl RustmiusApp {
                                                 let del_btn = ui
                                                     .add(
                                                         egui::Button::new(
-                                                            RichText::new(s.kh_delete)
+                                                            RichText::new(&*t!("kh_delete"))
                                                                 .font(theme::medium(12.0))
                                                                 .color(theme::DANGER),
                                                         )
@@ -721,7 +719,6 @@ impl RustmiusApp {
     }
 
     pub(super) fn render_unlock_screen(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let s = tr(self.app_settings.language);
         let area = ui.max_rect();
         let card_w = 380.0;
         let card_h = if self.unlock_error.is_some() {
@@ -752,13 +749,13 @@ impl RustmiusApp {
         let mut card_ui = ui.new_child(egui::UiBuilder::new().max_rect(card_rect.shrink(28.0)));
         card_ui.vertical_centered(|ui| {
             ui.label(
-                RichText::new(s.unlock_title)
+                RichText::new(&*t!("unlock_title"))
                     .font(theme::semibold(17.0))
                     .color(theme::TEXT_PRIMARY),
             );
             ui.add_space(6.0);
             ui.label(
-                RichText::new(s.unlock_desc)
+                RichText::new(&*t!("unlock_desc"))
                     .font(theme::regular(12.5))
                     .color(theme::TEXT_MUTED),
             );
@@ -788,7 +785,7 @@ impl RustmiusApp {
                     .font(pw_font.clone())
                     .text_color(theme::TEXT_PRIMARY)
                     .hint_text(
-                        RichText::new(s.panel_password)
+                        RichText::new(&*t!("panel_password"))
                             .color(theme::TEXT_PLACEHOLDER)
                             .font(pw_font),
                     )
@@ -855,7 +852,7 @@ impl RustmiusApp {
 
             ui.add_space(16.0);
             let btn = egui::Button::new(
-                RichText::new(s.unlock_btn)
+                RichText::new(&*t!("unlock_btn"))
                     .color(Color32::WHITE)
                     .font(theme::semibold(13.0)),
             )

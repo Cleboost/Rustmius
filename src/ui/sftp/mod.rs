@@ -11,7 +11,8 @@ pub use state::{
     SftpUiState, SftpViewAction, join_path, parent_path,
 };
 
-use crate::i18n::{Language, tr};
+use crate::i18n::Language;
+use rust_i18n::t;
 use crate::storage::Host;
 use crate::ui::connecting::{ConnectingAction, render_connecting_screen};
 use crate::ui::icons::{self, IconStyle, fill, regular};
@@ -238,7 +239,6 @@ fn render_pane(
     ui_state: &mut SftpUiState,
     lang: Language,
 ) -> SftpViewAction {
-    let s = tr(lang);
     let panel_id = match side {
         PaneSide::Left => Id::unique("sftp_left_panel"),
         PaneSide::Right => Id::unique("sftp_right_panel"),
@@ -273,7 +273,7 @@ fn render_pane(
             match render_file_panel(
                 ui,
                 panel_id,
-                s.sftp_local,
+                &*t!("sftp_local"),
                 PanelBadge::Local,
                 panel,
                 side,
@@ -317,10 +317,9 @@ fn render_drag_and_drop(
     left_browsable: bool,
     right_rect: Rect,
     right_browsable: bool,
-    lang: Language,
+    _lang: Language,
 ) -> Option<SftpViewAction> {
     let drag = ui_state.dragging.clone()?;
-    let s = tr(lang);
     let mut out = None;
 
     let target_side = drag.from.opposite();
@@ -402,7 +401,7 @@ fn render_drag_and_drop(
         p.text(
             pos2(center.x, center.y + 16.0),
             Align2::CENTER_CENTER,
-            s.sftp_drop_here,
+            &*t!("sftp_drop_here"),
             theme::semibold(15.0),
             theme::TEXT_PRIMARY,
         );

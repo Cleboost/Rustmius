@@ -1,6 +1,7 @@
 //! Termius-style SSH connecting screen with animated spinner arc.
 
-use crate::i18n::{Language, tr};
+use crate::i18n::Language;
+use rust_i18n::t;
 use crate::storage::{HostSource, OsKind};
 use crate::ui::icons::{self, IconStyle, fill};
 use crate::ui::os_icons::paint_os_tile;
@@ -23,9 +24,8 @@ pub fn render_connecting_screen(
     source: &HostSource,
     show_logs: bool,
     logs: &[String],
-    lang: Language,
+    _lang: Language,
 ) -> ConnectingAction {
-    let s = tr(lang);
     let mut action = ConnectingAction::None;
     let area = ui.max_rect();
     let painter = ui.painter_at(area);
@@ -55,7 +55,7 @@ pub fn render_connecting_screen(
         theme::TEXT_MUTED,
     );
 
-    let logs_label = if show_logs { s.hide_logs } else { s.show_logs };
+    let logs_label = if show_logs { &*t!("hide_logs") } else { &*t!("show_logs") };
     let logs_galley = painter.layout_no_wrap(
         logs_label.to_string(),
         theme::semibold(13.0),
@@ -78,10 +78,11 @@ pub fn render_connecting_screen(
         CornerRadius::same(8),
         theme::shade(if lresp.hovered() { 30 } else { 20 }),
     );
+    let logs_label = if show_logs { t!("hide_logs") } else { t!("show_logs") };
     painter.text(
         logs_btn.center(),
         Align2::CENTER_CENTER,
-        if show_logs { s.hide_logs } else { s.show_logs },
+        &*logs_label,
         theme::semibold(13.0),
         theme::TEXT_PRIMARY,
     );
@@ -153,7 +154,7 @@ pub fn render_connecting_screen(
     painter.text(
         close_btn.center(),
         Align2::CENTER_CENTER,
-        s.close,
+        &*t!("close"),
         theme::semibold(13.0),
         theme::TEXT_PRIMARY,
     );

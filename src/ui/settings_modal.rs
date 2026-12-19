@@ -1,6 +1,7 @@
 //! Termius-style Settings modal (General + Terminal + Sync Vault).
 
-use crate::i18n::{Language, Strings, tr};
+use crate::i18n::Language;
+use rust_i18n::t;
 use crate::storage::gist_sync::SyncConfig;
 use crate::storage::store::AppSettings;
 use crate::ui::icons::{self, IconStyle, bold, fill, regular};
@@ -110,7 +111,6 @@ pub fn render_settings_modal(
     if !state.open {
         return (action, false);
     }
-    let s = tr(settings.language);
 
     let screen = ctx.content_rect();
     egui::Area::new(egui::Id::unique("settings_backdrop"))
@@ -163,7 +163,7 @@ pub fn render_settings_modal(
             painter.text(
                 pos2(header.left() + 20.0, header.center().y),
                 Align2::LEFT_CENTER,
-                s.settings_title,
+                &*t!("settings_title"),
                 theme::semibold(14.5),
                 theme::TEXT_PRIMARY,
             );
@@ -219,19 +219,19 @@ pub fn render_settings_modal(
             let tabs = [
                 (
                     SettingsTab::General,
-                    s.settings_general,
+                    &*t!("settings_general"),
                     regular::GEAR,
                     IconStyle::Regular,
                 ),
                 (
                     SettingsTab::Terminal,
-                    s.settings_terminal,
+                    &*t!("settings_terminal"),
                     fill::TERMINAL_WINDOW,
                     IconStyle::Fill,
                 ),
                 (
                     SettingsTab::SyncVault,
-                    s.settings_sync_vault,
+                    &*t!("settings_sync_vault"),
                     regular::CLOUD,
                     IconStyle::Regular,
                 ),
@@ -282,7 +282,7 @@ pub fn render_settings_modal(
             painter.text(
                 pos2(side_rect.left() + 22.0, side_rect.bottom() - 22.0),
                 Align2::LEFT_CENTER,
-                s.settings_version,
+                &*t!("settings_version"),
                 theme::regular(12.0),
                 theme::TEXT_MUTED,
             );
@@ -308,12 +308,12 @@ pub fn render_settings_modal(
                                 ui.vertical(|ui| {
                                     ui.spacing_mut().item_spacing.y = 2.0;
                                     ui.label(
-                                        RichText::new(s.general_language_title)
+                                        RichText::new(&*t!("general_language_title"))
                                             .font(theme::semibold(13.5))
                                             .color(theme::TEXT_PRIMARY),
                                     );
                                     ui.label(
-                                        RichText::new(s.general_language_desc)
+                                        RichText::new(&*t!("general_language_desc"))
                                             .font(theme::regular(12.0))
                                             .color(theme::TEXT_MUTED),
                                     );
@@ -396,6 +396,7 @@ pub fn render_settings_modal(
                         let next = if id == 0 { Language::En } else { Language::Fr };
                         if settings.language != next {
                             settings.language = next;
+                            next.apply();
                             settings_changed = true;
                         }
                     }
@@ -404,7 +405,7 @@ pub fn render_settings_modal(
                     egui::ScrollArea::vertical().show(&mut content_ui, |ui| {
                         settings_card(ui, |ui| {
                             ui.label(
-                                RichText::new(s.term_settings_title)
+                                RichText::new(&*t!("term_settings_title"))
                                     .font(theme::semibold(14.0))
                                     .color(theme::TEXT_PRIMARY),
                             );
@@ -412,7 +413,7 @@ pub fn render_settings_modal(
 
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new(s.term_copy_on_select)
+                                    RichText::new(&*t!("term_copy_on_select"))
                                         .font(theme::regular(13.0))
                                         .color(theme::TEXT_PRIMARY),
                                 );
@@ -433,7 +434,7 @@ pub fn render_settings_modal(
 
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new(s.term_bright_bold)
+                                    RichText::new(&*t!("term_bright_bold"))
                                         .font(theme::regular(13.0))
                                         .color(theme::TEXT_PRIMARY),
                                 );
@@ -457,7 +458,7 @@ pub fn render_settings_modal(
                         settings_card(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new(s.term_text_size)
+                                    RichText::new(&*t!("term_text_size"))
                                         .font(theme::regular(13.0))
                                         .color(theme::TEXT_PRIMARY),
                                 );
@@ -504,7 +505,6 @@ pub fn render_settings_modal(
                             state,
                             sync_cfg,
                             settings.auto_unlock_password.is_some(),
-                            s,
                         );
                     });
                 }
@@ -672,7 +672,6 @@ fn render_sync_vault_tab(
     state: &mut SettingsModalState,
     sync_cfg: Option<&SyncConfig>,
     auto_unlock: bool,
-    s: &Strings,
 ) -> SyncUiAction {
     let mut action = SyncUiAction::None;
 
@@ -694,12 +693,12 @@ fn render_sync_vault_tab(
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     ui.label(
-                        RichText::new(s.sync_active_title)
+                        RichText::new(&*t!("sync_active_title"))
                             .font(theme::semibold(14.5))
                             .color(theme::TEXT_PRIMARY),
                     );
                     ui.label(
-                        RichText::new(s.sync_active_desc)
+                        RichText::new(&*t!("sync_active_desc"))
                             .font(theme::regular(12.0))
                             .color(theme::TEXT_MUTED),
                     );
@@ -715,7 +714,7 @@ fn render_sync_vault_tab(
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let open_btn = egui::Button::new(
-                        RichText::new(s.sync_open_github)
+                        RichText::new(&*t!("sync_open_github"))
                             .font(theme::medium(12.0))
                             .color(theme::ACCENT_BLUE),
                     )
@@ -737,9 +736,9 @@ fn render_sync_vault_tab(
             let last = cfg
                 .last_sync
                 .map(|dt| dt.format("%Y-%m-%d %H:%M:%S UTC").to_string())
-                .unwrap_or_else(|| s.sync_never.to_string());
+                .unwrap_or_else(|| t!("sync_never").to_string());
             ui.label(
-                RichText::new(format!("{} : {last}", s.sync_last_sync))
+                RichText::new(format!("{} : {last}", &*t!("sync_last_sync")))
                     .font(theme::regular(12.0))
                     .color(theme::TEXT_MUTED),
             );
@@ -747,7 +746,7 @@ fn render_sync_vault_tab(
             ui.add_space(14.0);
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new(s.sync_auto)
+                    RichText::new(&*t!("sync_auto"))
                         .font(theme::regular(13.0))
                         .color(theme::TEXT_PRIMARY),
                 );
@@ -762,7 +761,7 @@ fn render_sync_vault_tab(
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new(s.sync_auto_unlock)
+                    RichText::new(&*t!("sync_auto_unlock"))
                         .font(theme::regular(13.0))
                         .color(theme::TEXT_PRIMARY),
                 );
@@ -785,12 +784,13 @@ fn render_sync_vault_tab(
 
             ui.add_space(16.0);
             ui.horizontal(|ui| {
+                let sync_label = if state.sync_busy {
+                    t!("sync_in_progress")
+                } else {
+                    t!("sync_now")
+                };
                 let sync_btn = egui::Button::new(
-                    RichText::new(if state.sync_busy {
-                        s.sync_in_progress
-                    } else {
-                        s.sync_now
-                    })
+                    RichText::new(&*sync_label)
                     .color(Color32::WHITE)
                     .font(theme::semibold(13.0)),
                 )
@@ -807,7 +807,7 @@ fn render_sync_vault_tab(
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let disc_btn = egui::Button::new(
-                        RichText::new(s.sync_disconnect)
+                        RichText::new(&*t!("sync_disconnect"))
                             .color(theme::DANGER)
                             .font(theme::medium(13.0)),
                     )
@@ -845,12 +845,12 @@ fn render_sync_vault_tab(
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     ui.label(
-                        RichText::new(s.sync_hero_title)
+                        RichText::new(&*t!("sync_hero_title"))
                             .font(theme::semibold(16.0))
                             .color(theme::TEXT_PRIMARY),
                     );
                     ui.label(
-                        RichText::new(s.sync_hero_desc)
+                        RichText::new(&*t!("sync_hero_desc"))
                             .font(theme::regular(12.5))
                             .color(theme::TEXT_MUTED),
                     );
@@ -859,7 +859,7 @@ fn render_sync_vault_tab(
 
             ui.add_space(18.0);
             ui.label(
-                RichText::new(s.sync_question)
+                RichText::new(&*t!("sync_question"))
                     .font(theme::semibold(13.5))
                     .color(theme::TEXT_PRIMARY),
             );
@@ -869,8 +869,8 @@ fn render_sync_vault_tab(
                 ui,
                 theme::ACCENT_BLUE,
                 fill::PLUS,
-                s.sync_new_title,
-                s.sync_new_desc,
+                &*t!("sync_new_title"),
+                &*t!("sync_new_desc"),
             ) {
                 state.sync_error = None;
                 state.sync_status = None;
@@ -883,8 +883,8 @@ fn render_sync_vault_tab(
                 ui,
                 theme::ACCENT_GREEN,
                 fill::VAULT,
-                s.sync_existing_title,
-                s.sync_existing_desc,
+                &*t!("sync_existing_title"),
+                &*t!("sync_existing_desc"),
             ) {
                 state.sync_error = None;
                 state.sync_status = None;
@@ -920,9 +920,9 @@ fn render_sync_vault_tab(
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 1.0;
                         let heading = if is_existing {
-                            s.sync_existing_title
+                            &*t!("sync_existing_title")
                         } else {
-                            s.sync_new_title
+                            &*t!("sync_new_title")
                         };
                         ui.label(
                             RichText::new(heading)
@@ -930,7 +930,7 @@ fn render_sync_vault_tab(
                                 .color(theme::TEXT_PRIMARY),
                         );
                         ui.label(
-                            RichText::new(s.sync_step_2)
+                            RichText::new(&*t!("sync_step_2"))
                                 .font(theme::regular(11.5))
                                 .color(theme::TEXT_MUTED),
                         );
@@ -941,13 +941,13 @@ fn render_sync_vault_tab(
 
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new(s.sync_token_label)
+                        RichText::new(&*t!("sync_token_label"))
                             .font(theme::medium(12.5))
                             .color(theme::TEXT_PRIMARY),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let gen_btn = egui::Button::new(
-                            RichText::new(s.sync_generate_token)
+                            RichText::new(&*t!("sync_generate_token"))
                                 .font(theme::semibold(11.5))
                                 .color(theme::ACCENT_BLUE),
                         )
@@ -980,7 +980,7 @@ fn render_sync_vault_tab(
 
                 ui.add_space(12.0);
                 ui.label(
-                    RichText::new(s.sync_master_pass)
+                    RichText::new(&*t!("sync_master_pass"))
                         .font(theme::medium(12.5))
                         .color(theme::TEXT_PRIMARY),
                 );
@@ -989,7 +989,7 @@ fn render_sync_vault_tab(
                     ui,
                     "sync_pass_input",
                     &mut state.password_input,
-                    s.panel_password,
+                    &*t!("panel_password"),
                     regular::LOCK,
                     &mut state.show_password,
                     true,
@@ -1001,7 +1001,7 @@ fn render_sync_vault_tab(
                         ui,
                         "sync_pass_confirm",
                         &mut state.confirm_password_input,
-                        s.sync_master_pass_confirm,
+                        &*t!("sync_master_pass_confirm"),
                         regular::LOCK,
                         &mut state.show_password,
                         false,
@@ -1020,7 +1020,7 @@ fn render_sync_vault_tab(
                 ui.add_space(16.0);
                 ui.horizontal(|ui| {
                     let back_btn = egui::Button::new(
-                        RichText::new(s.sync_back)
+                        RichText::new(&*t!("sync_back"))
                             .font(theme::medium(13.0))
                             .color(theme::TEXT_PRIMARY),
                     )
@@ -1038,11 +1038,11 @@ fn render_sync_vault_tab(
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let cta_text = if state.sync_busy {
-                            s.sync_connecting
+                            &*t!("sync_connecting")
                         } else if is_existing {
-                            s.sync_find_connect
+                            &*t!("sync_find_connect")
                         } else {
-                            s.sync_create_sync
+                            &*t!("sync_create_sync")
                         };
                         let cta = egui::Button::new(
                             RichText::new(cta_text)
@@ -1059,13 +1059,13 @@ fn render_sync_vault_tab(
                             .clicked()
                         {
                             if state.token_input.trim().is_empty() {
-                                state.sync_error = Some(s.sync_err_token.to_string());
+                                state.sync_error = Some(t!("sync_err_token").to_string());
                             } else if state.password_input.is_empty() {
-                                state.sync_error = Some(s.sync_err_pass.to_string());
+                                state.sync_error = Some(t!("sync_err_pass").to_string());
                             } else if !is_existing
                                 && state.password_input != state.confirm_password_input
                             {
-                                state.sync_error = Some(s.sync_err_pass_mismatch.to_string());
+                                state.sync_error = Some(t!("sync_err_pass_mismatch").to_string());
                             } else {
                                 state.sync_error = None;
                                 if is_existing {

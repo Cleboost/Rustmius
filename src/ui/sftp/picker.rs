@@ -1,6 +1,7 @@
 //! Host/Local picker and remote connection error views for an SFTP pane.
 
-use crate::i18n::{Language, tr};
+use crate::i18n::Language;
+use rust_i18n::t;
 use crate::storage::Host;
 use crate::ui::icons::{self, IconStyle, bold, regular};
 use crate::ui::os_icons::paint_os_tile;
@@ -23,22 +24,21 @@ pub(super) fn render_host_picker(
     ui: &mut Ui,
     panel_id: Id,
     hosts: &[Host],
-    lang: Language,
+    _lang: Language,
 ) -> PickerChoice {
-    let s = tr(lang);
     let mut choice = PickerChoice::None;
     let inner = ui.max_rect().shrink(28.0);
 
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
     child.vertical(|ui| {
         ui.label(
-            egui::RichText::new(s.sftp_select_host)
+            egui::RichText::new(&*t!("sftp_select_host"))
                 .font(theme::semibold(17.0))
                 .color(theme::TEXT_PRIMARY),
         );
         ui.add_space(4.0);
         ui.label(
-            egui::RichText::new(s.sftp_select_host_desc)
+            egui::RichText::new(&*t!("sftp_select_host_desc"))
                 .font(theme::regular(13.0))
                 .color(theme::TEXT_MUTED),
         );
@@ -89,14 +89,14 @@ pub(super) fn render_host_picker(
                 p.text(
                     pos2(ltile.right() + 12.0, local_rect.center().y - 8.0),
                     Align2::LEFT_CENTER,
-                    s.sftp_local,
+                    &*t!("sftp_local"),
                     theme::semibold(13.5),
                     theme::TEXT_PRIMARY,
                 );
                 p.text(
                     pos2(ltile.right() + 12.0, local_rect.center().y + 9.0),
                     Align2::LEFT_CENTER,
-                    s.sftp_local_desc,
+                    &*t!("sftp_local_desc"),
                     theme::regular(12.0),
                     theme::TEXT_MUTED,
                 );
@@ -107,7 +107,7 @@ pub(super) fn render_host_picker(
 
                 if hosts.is_empty() {
                     ui.label(
-                        egui::RichText::new(s.sftp_no_hosts)
+                        egui::RichText::new(&*t!("sftp_no_hosts"))
                             .font(theme::regular(13.0))
                             .color(theme::TEXT_MUTED),
                     );
@@ -189,9 +189,8 @@ pub(super) fn render_remote_error(
     ui: &mut Ui,
     title: &str,
     err: &str,
-    lang: Language,
+    _lang: Language,
 ) -> ErrorAction {
-    let s = tr(lang);
     let mut action = ErrorAction::None;
     let area = ui.max_rect();
     let box_w = (area.width() - 64.0).min(420.0);
@@ -202,7 +201,7 @@ pub(super) fn render_remote_error(
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
     child.vertical(|ui| {
         ui.label(
-            egui::RichText::new(format!("{} — {}", s.sftp_error_prefix, title))
+            egui::RichText::new(format!("{} — {}", &*t!("sftp_error_prefix"), title))
                 .font(theme::semibold(15.0))
                 .color(theme::DANGER),
         );
@@ -214,10 +213,10 @@ pub(super) fn render_remote_error(
         );
         ui.add_space(16.0);
         ui.horizontal(|ui| {
-            if ui.button(s.sftp_retry).clicked() {
+            if ui.button(&*t!("sftp_retry")).clicked() {
                 action = ErrorAction::Retry;
             }
-            if ui.button(s.close).clicked() {
+            if ui.button(&*t!("close")).clicked() {
                 action = ErrorAction::Close;
             }
         });

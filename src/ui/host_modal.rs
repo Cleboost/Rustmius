@@ -1,4 +1,5 @@
-use crate::i18n::{Language, tr};
+use crate::i18n::Language;
+use rust_i18n::t;
 use crate::storage::{AuthMethod, Host, HostSource, OsKind};
 use crate::ui::icons::{self, IconStyle, fill, regular};
 use crate::ui::theme;
@@ -230,9 +231,8 @@ pub fn render_host_panel(
     ui: &mut Ui,
     state: &mut HostModalState,
     keychain_keys: &[crate::storage::keychain::SshKeyEntry],
-    lang: Language,
+    _lang: Language,
 ) -> HostModalAction {
-    let s = tr(lang);
     let mut action = HostModalAction::None;
     let rect = ui.max_rect();
     let painter = ui.painter_at(rect);
@@ -252,9 +252,9 @@ pub fn render_host_panel(
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let title = if state.editing_id.is_some() {
-                    s.panel_edit_host
+                    &*t!("panel_edit_host")
                 } else {
-                    s.panel_new_host
+                    &*t!("panel_new_host")
                 };
                 ui.label(
                     RichText::new(title)
@@ -262,7 +262,7 @@ pub fn render_host_panel(
                         .color(theme::TEXT_PRIMARY),
                 );
                 ui.label(
-                    RichText::new(s.panel_vault)
+                    RichText::new(&*t!("panel_vault"))
                         .font(theme::regular(12.0))
                         .color(theme::TEXT_MUTED),
                 );
@@ -302,7 +302,7 @@ pub fn render_host_panel(
                 // Card 1: Address
                 section_card(ui, |ui| {
                     ui.label(
-                        RichText::new(s.panel_address)
+                        RichText::new(&*t!("panel_address"))
                             .font(theme::semibold(13.0))
                             .color(theme::TEXT_PRIMARY),
                     );
@@ -328,7 +328,7 @@ pub fn render_host_panel(
                             ui,
                             "panel_hostname",
                             &mut state.hostname,
-                            s.panel_ip_hint,
+                            &*t!("panel_ip_hint"),
                             None,
                             None,
                         );
@@ -340,7 +340,7 @@ pub fn render_host_panel(
                 // Card 2: General (Label only)
                 section_card(ui, |ui| {
                     ui.label(
-                        RichText::new(s.panel_general)
+                        RichText::new(&*t!("panel_general"))
                             .font(theme::semibold(13.0))
                             .color(theme::TEXT_PRIMARY),
                     );
@@ -349,7 +349,7 @@ pub fn render_host_panel(
                         ui,
                         "panel_label",
                         &mut state.label,
-                        s.panel_label_hint,
+                        &*t!("panel_label_hint"),
                         None,
                         None,
                     );
@@ -362,7 +362,7 @@ pub fn render_host_panel(
                 section_card(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(
-                            RichText::new(s.panel_ssh_on)
+                            RichText::new(&*t!("panel_ssh_on"))
                                 .font(theme::semibold(13.0))
                                 .color(theme::TEXT_PRIMARY),
                         );
@@ -404,9 +404,9 @@ pub fn render_host_panel(
                             p_stroke,
                             StrokeKind::Inside,
                         );
-                        if !s.panel_port.is_empty() {
+                        if !t!("panel_port").is_empty() {
                             ui.label(
-                                RichText::new(s.panel_port)
+                                RichText::new(&*t!("panel_port"))
                                     .font(theme::regular(13.0))
                                     .color(theme::TEXT_MUTED),
                             );
@@ -415,7 +415,7 @@ pub fn render_host_panel(
                     if !port_valid {
                         ui.add_space(4.0);
                         ui.label(
-                            RichText::new(s.panel_port_invalid)
+                            RichText::new(&*t!("panel_port_invalid"))
                                 .font(theme::regular(11.5))
                                 .color(theme::DANGER),
                         );
@@ -423,7 +423,7 @@ pub fn render_host_panel(
 
                     ui.add_space(12.0);
                     ui.label(
-                        RichText::new(s.panel_credentials)
+                        RichText::new(&*t!("panel_credentials"))
                             .font(theme::semibold(13.0))
                             .color(theme::TEXT_PRIMARY),
                     );
@@ -433,7 +433,7 @@ pub fn render_host_panel(
                         ui,
                         "panel_user",
                         &mut state.username,
-                        s.panel_username,
+                        &*t!("panel_username"),
                         None,
                         Some(regular::USER),
                     );
@@ -441,9 +441,9 @@ pub fn render_host_panel(
 
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
-                        ui.radio_value(&mut state.auth_mode, 0, s.panel_auth_auto);
-                        ui.radio_value(&mut state.auth_mode, 1, s.panel_auth_password);
-                        ui.radio_value(&mut state.auth_mode, 2, s.panel_auth_key);
+                        ui.radio_value(&mut state.auth_mode, 0, &*t!("panel_auth_auto"));
+                        ui.radio_value(&mut state.auth_mode, 1, &*t!("panel_auth_password"));
+                        ui.radio_value(&mut state.auth_mode, 2, &*t!("panel_auth_key"));
                     });
 
                     if state.auth_mode == 1 {
@@ -452,7 +452,7 @@ pub fn render_host_panel(
                             ui,
                             "panel_pass",
                             &mut state.password,
-                            s.panel_password,
+                            &*t!("panel_password"),
                             Some(&mut state.show_password),
                             Some(regular::LOCK),
                         );
@@ -495,7 +495,7 @@ pub fn render_host_panel(
         ui.horizontal(|ui| {
             let half = (ui.available_width() - 8.0) / 2.0;
             let save_btn = egui::Button::new(
-                RichText::new(s.panel_save)
+                RichText::new(&*t!("panel_save"))
                     .font(theme::semibold(13.0))
                     .color(theme::TEXT_PRIMARY),
             )
@@ -507,7 +507,7 @@ pub fn render_host_panel(
             }
 
             let conn_btn = egui::Button::new(
-                RichText::new(s.connect)
+                RichText::new(&*t!("connect"))
                     .font(theme::semibold(13.0))
                     .color(Color32::WHITE),
             )

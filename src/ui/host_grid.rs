@@ -1,6 +1,7 @@
 //! Termius "Hosts" view: quick-connect bar, toolbar, empty state and host cards.
 
-use crate::i18n::{Language, tr};
+use crate::i18n::Language;
+use rust_i18n::t;
 use crate::storage::{Host, Vault};
 use crate::ui::icons::{self, IconStyle, fill, regular};
 use crate::ui::os_icons::paint_os_tile;
@@ -135,10 +136,9 @@ fn render_header(
     view_menu_open: &mut bool,
     sort_menu_open: &mut bool,
     new_host_menu_open: &mut bool,
-    lang: Language,
+    _lang: Language,
     action: &mut HostGridAction,
 ) -> (Rect, Rect, Rect, Rect) {
-    let s = tr(lang);
     let painter = ui.painter_at(area);
     let header = Rect::from_min_size(area.min, vec2(area.width(), theme::HEADER_H));
     painter.rect_filled(header, 0.0, theme::light(46));
@@ -178,7 +178,7 @@ fn render_header(
     painter.text(
         connect.center(),
         Align2::CENTER_CENTER,
-        s.connect,
+        &*t!("connect"),
         theme::medium(12.5),
         if enabled {
             Color32::WHITE
@@ -194,7 +194,7 @@ fn render_header(
         ui,
         input_rect,
         quick_connect,
-        s.quick_connect_hint,
+        &*t!("quick_connect_hint"),
         "quick_connect",
     );
     let submitted = qresp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -211,7 +211,7 @@ fn render_header(
         "tb_new_host",
         pos2(l + 13.0, cy - btn_h / 2.0),
         btn_h,
-        s.new_host,
+        &*t!("new_host"),
         new_host_menu_open,
     );
     let new_host = split.rect;
@@ -308,10 +308,9 @@ fn render_empty_state(
     ui: &mut Ui,
     area: Rect,
     input: &mut String,
-    lang: Language,
+    _lang: Language,
     action: &mut HostGridAction,
 ) {
-    let s = tr(lang);
     let painter = ui.painter_at(area);
     let cx = area.center().x;
     let top = area.center().y - 125.0;
@@ -331,14 +330,14 @@ fn render_empty_state(
     painter.text(
         pos2(cx, top + 100.0),
         Align2::CENTER_CENTER,
-        s.empty_title,
+        &*t!("empty_title"),
         theme::semibold(16.0),
         theme::TEXT_PRIMARY,
     );
     painter.text(
         pos2(cx, top + 133.0),
         Align2::CENTER_CENTER,
-        s.empty_subtitle,
+        &*t!("empty_subtitle"),
         theme::regular(13.0),
         theme::TEXT_MUTED,
     );
@@ -350,7 +349,7 @@ fn render_empty_state(
         ui,
         field.shrink2(vec2(11.0, 0.0)),
         input,
-        s.empty_hint,
+        &*t!("empty_hint"),
         "empty_host_input",
     );
     let init_id = resp.id.with("initial_focus");
@@ -388,7 +387,7 @@ fn render_empty_state(
     painter.text(
         button.center(),
         Align2::CENTER_CENTER,
-        s.continue_btn,
+        &*t!("continue_btn"),
         theme::semibold(13.0),
         Color32::WHITE,
     );
@@ -409,10 +408,9 @@ fn render_cards(
     ghost_hosts: &[Host],
     view_mode: HostViewMode,
     sort_mode: HostSortMode,
-    lang: Language,
+    _lang: Language,
     action: &mut HostGridAction,
 ) {
-    let s = tr(lang);
     let mut hosts: Vec<&Host> = vault.hosts.iter().collect();
     match sort_mode {
         HostSortMode::Az => hosts.sort_by_key(|h| h.label.to_ascii_lowercase()),
@@ -428,7 +426,7 @@ fn render_cards(
         .show(&mut child, |ui| {
             ui.add_space(18.0);
             ui.label(
-                RichText::new(s.hosts_heading)
+                RichText::new(&*t!("hosts_heading"))
                     .font(theme::semibold(14.0))
                     .color(theme::TEXT_PRIMARY),
             );
@@ -567,11 +565,11 @@ fn render_cards(
                 ui.add_space(16.0);
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new(s.detected_ssh_heading)
+                        RichText::new(&*t!("detected_ssh_heading"))
                             .font(theme::semibold(13.0))
                             .color(theme::TEXT_MUTED),
                     );
-                    if ui.small_button(s.import_all).clicked() {
+                    if ui.small_button(&*t!("import_all")).clicked() {
                         *action = HostGridAction::ImportSshConfig;
                     }
                 });
@@ -648,7 +646,7 @@ fn render_cards(
                     painter.text(
                         import_rect.center(),
                         Align2::CENTER_CENTER,
-                        s.import_btn,
+                        &*t!("import_btn"),
                         theme::medium(12.0),
                         if imp_resp.hovered() {
                             Color32::WHITE
@@ -695,7 +693,6 @@ pub fn render_host_grid(
     new_host_menu_open: &mut bool,
     lang: Language,
 ) -> HostGridAction {
-    let s = tr(lang);
     let mut action = HostGridAction::None;
     let area = ui.max_rect();
     let (content, new_host_btn_rect, view_btn_rect, sort_btn_rect) = render_header(
@@ -724,6 +721,8 @@ pub fn render_host_grid(
         );
     }
 
+    let l_new_host = t!("new_host");
+    let l_import_ssh = t!("import_ssh_config");
     if let Some(id) = render_popover_menu(
         ui.ctx(),
         "new_host_popover",
@@ -734,13 +733,13 @@ pub fn render_host_grid(
             MenuEntry::Item {
                 id: 0,
                 icon: MenuIcon::Phosphor(regular::PLUS, IconStyle::Regular),
-                label: s.new_host,
+                label: &l_new_host,
                 selected: false,
             },
             MenuEntry::Item {
                 id: 1,
                 icon: MenuIcon::Phosphor(regular::TERMINAL_WINDOW, IconStyle::Regular),
-                label: s.import_ssh_config,
+                label: &l_import_ssh,
                 selected: false,
             },
         ],
@@ -752,6 +751,8 @@ pub fn render_host_grid(
         };
     }
 
+    let l_view_grid = t!("view_grid");
+    let l_view_list = t!("view_list");
     if let Some(id) = render_popover_menu(
         ui.ctx(),
         "view_mode_popover",
@@ -762,13 +763,13 @@ pub fn render_host_grid(
             MenuEntry::Item {
                 id: 0,
                 icon: MenuIcon::Phosphor(fill::SQUARES_FOUR, IconStyle::Fill),
-                label: s.view_grid,
+                label: &l_view_grid,
                 selected: *view_mode == HostViewMode::Grid,
             },
             MenuEntry::Item {
                 id: 1,
                 icon: MenuIcon::Phosphor(regular::LIST_BULLETS, IconStyle::Regular),
-                label: s.view_list,
+                label: &l_view_list,
                 selected: *view_mode == HostViewMode::List,
             },
         ],
@@ -780,6 +781,10 @@ pub fn render_host_grid(
         };
     }
 
+    let l_sort_az = t!("sort_az");
+    let l_sort_za = t!("sort_za");
+    let l_sort_newest = t!("sort_newest");
+    let l_sort_oldest = t!("sort_oldest");
     if let Some(id) = render_popover_menu(
         ui.ctx(),
         "sort_mode_popover",
@@ -790,26 +795,26 @@ pub fn render_host_grid(
             MenuEntry::Item {
                 id: 0,
                 icon: MenuIcon::Badge("Az"),
-                label: s.sort_az,
+                label: &l_sort_az,
                 selected: *sort_mode == HostSortMode::Az,
             },
             MenuEntry::Item {
                 id: 1,
                 icon: MenuIcon::Badge("Za"),
-                label: s.sort_za,
+                label: &l_sort_za,
                 selected: *sort_mode == HostSortMode::Za,
             },
             MenuEntry::Separator,
             MenuEntry::Item {
                 id: 2,
                 icon: MenuIcon::Phosphor(regular::CALENDAR, IconStyle::Regular),
-                label: s.sort_newest,
+                label: &l_sort_newest,
                 selected: *sort_mode == HostSortMode::NewestFirst,
             },
             MenuEntry::Item {
                 id: 3,
                 icon: MenuIcon::Phosphor(regular::CALENDAR, IconStyle::Regular),
-                label: s.sort_oldest,
+                label: &l_sort_oldest,
                 selected: *sort_mode == HostSortMode::OldestFirst,
             },
         ],
@@ -833,6 +838,9 @@ pub fn render_host_grid(
     if target_host.is_none() {
         ctx_state.open = false;
     }
+    let l_ctx_connect = t!("ctx_connect");
+    let l_ctx_edit = t!("ctx_edit");
+    let l_ctx_delete = t!("ctx_delete");
     if let Some(id) = render_context_menu(
         ui.ctx(),
         "host_context_menu",
@@ -843,20 +851,20 @@ pub fn render_host_grid(
             MenuEntry::Item {
                 id: 0,
                 icon: MenuIcon::Phosphor(regular::TERMINAL_WINDOW, IconStyle::Regular),
-                label: s.ctx_connect,
+                label: &l_ctx_connect,
                 selected: false,
             },
             MenuEntry::Item {
                 id: 1,
                 icon: MenuIcon::Phosphor(regular::PENCIL_SIMPLE, IconStyle::Regular),
-                label: s.ctx_edit,
+                label: &l_ctx_edit,
                 selected: false,
             },
             MenuEntry::Separator,
             MenuEntry::DangerItem {
                 id: 2,
                 icon: MenuIcon::Phosphor(regular::TRASH, IconStyle::Regular),
-                label: s.ctx_delete,
+                label: &l_ctx_delete,
             },
         ],
     ) && let Some(host) = target_host

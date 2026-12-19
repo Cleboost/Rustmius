@@ -1,6 +1,7 @@
 //! Custom Termius title bar: hamburger, Vaults/SFTP/session tabs, window controls.
 
-use crate::i18n::{Language, tr};
+use crate::i18n::Language;
+use rust_i18n::t;
 use crate::storage::OsKind;
 use crate::ui::icons::{self, IconStyle, fill, regular};
 use crate::ui::os_icons::paint_os_mini_badge;
@@ -100,7 +101,6 @@ pub fn render_titlebar(
     lang: Language,
     gist_sync: GistSyncState,
 ) -> TitlebarAction {
-    let s = tr(lang);
     let mut action = TitlebarAction::None;
     let rect = ui.max_rect();
     let painter = ui.painter_at(rect);
@@ -132,6 +132,7 @@ pub fn render_titlebar(
     if icon_button(ui, &painter, ham, "tb_menu", regular::LIST, 16.0, false) {
         *menu_open = !*menu_open;
     }
+    let settings_label = t!("menu_settings");
     if let Some(0) = render_popover_menu(
         ui.ctx(),
         "titlebar_menu_popover",
@@ -141,7 +142,7 @@ pub fn render_titlebar(
         &[MenuEntry::Item {
             id: 0,
             icon: MenuIcon::Phosphor(regular::GEAR, IconStyle::Regular),
-            label: s.menu_settings,
+            label: &settings_label,
             selected: active == ActiveTab::Settings,
         }],
     ) {
@@ -178,7 +179,7 @@ pub fn render_titlebar(
     painter.text(
         pos2(left + 72.0, cy),
         Align2::LEFT_CENTER,
-        s.tab_vaults,
+        &*t!("tab_vaults"),
         theme::medium(13.0),
         vtext,
     );
@@ -344,7 +345,7 @@ pub fn render_titlebar(
         ui.scope_id().with("tab_sftp"),
         fill::FOLDER_SIMPLE,
         None,
-        s.tab_sftp,
+        &*t!("tab_sftp"),
         active == ActiveTab::Sftp,
         false,
     );

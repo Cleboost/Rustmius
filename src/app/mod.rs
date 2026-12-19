@@ -5,7 +5,7 @@ mod sync;
 
 use crate::core::ssh::{SshCommand, SshEvent, SshSession, spawn_ssh_session};
 use crate::core::terminal::{TermEvent, TerminalState};
-use crate::i18n::tr;
+use rust_i18n::t;
 use crate::storage::gist_sync::{SyncConfig, load_sync_config};
 use crate::storage::known_hosts::KnownHostEntry;
 use crate::storage::ssh_config::{find_unimported_ssh_hosts, import_ssh_config_into_vault};
@@ -132,6 +132,7 @@ impl RustmiusApp {
         let rt = Runtime::new().context("Failed to start Tokio runtime")?;
         let (vault_path, sync_path, settings_path) = resolve_startup_paths()?;
         let app_settings = load_app_settings(&settings_path);
+        app_settings.language.apply();
         let mut sync_locked = sync_path.exists();
         let mut sync_cfg = None;
         let mut master_password = None;
@@ -266,7 +267,6 @@ impl RustmiusApp {
     }
 
     fn drain_ssh_events(&mut self, ctx: &egui::Context) {
-        let s = tr(self.app_settings.language);
         let mut os_updates = Vec::new();
         for tab in self.tabs.iter_mut() {
             while let Ok(evt) = tab.ssh.evt_rx.try_recv() {
@@ -305,7 +305,7 @@ impl RustmiusApp {
                         tab.state.on_disconnected();
                         tab.logs.push(format!("Error: {err}"));
                         tab.terminal.feed_bytes(
-                            format!("\r\n\x1b[31m[{}] {err}\x1b[0m\r\n", s.term_ssh_error)
+                            format!("\r\n\x1b[31m[{}] {err}\x1b[0m\r\n", &*t!("term_ssh_error"))
                                 .as_bytes(),
                         );
                     }
@@ -313,7 +313,7 @@ impl RustmiusApp {
                         tab.state.on_disconnected();
                         tab.logs.push("Session closed.".to_string());
                         tab.terminal.feed_bytes(
-                            format!("\r\n\x1b[33m[{}]\x1b[0m\r\n", s.term_session_closed)
+                            format!("\r\n\x1b[33m[{}]\x1b[0m\r\n", &*t!("term_session_closed"))
                                 .as_bytes(),
                         );
                     }
@@ -489,7 +489,6 @@ impl eframe::App for RustmiusApp {
                 );
             });
 
-        let s = tr(self.app_settings.language);
         if self.sync_locked {
             self.titlebar_menu_open = false;
             egui::CentralPanel::default()
@@ -659,7 +658,7 @@ impl eframe::App for RustmiusApp {
                     );
                 }
                 ActiveTab::Settings => {
-                    placeholder(ui, &format!("{} — {}", s.menu_settings, s.coming_soon))
+                    placeholder(ui, &format!("{} — {}", &*t!("menu_settings"), &*t!("coming_soon")))
                 }
                 ActiveTab::Vaults => match self.nav {
                     NavSection::Hosts => {
@@ -768,16 +767,16 @@ impl eframe::App for RustmiusApp {
                     }
                     NavSection::PortForwarding => placeholder(
                         ui,
-                        &format!("{} — {}", s.nav_port_forwarding, s.coming_soon),
+                        &format!("{} — {}", &*t!("nav_port_forwarding"), &*t!("coming_soon")),
                     ),
                     NavSection::Snippets => {
-                        placeholder(ui, &format!("{} — {}", s.nav_snippets, s.coming_soon))
+                        placeholder(ui, &format!("{} — {}", &*t!("nav_snippets"), &*t!("coming_soon")))
                     }
                     NavSection::KnownHosts => {
                         self.render_known_hosts_view(ui, ctx);
                     }
                     NavSection::Logs => {
-                        placeholder(ui, &format!("{} — {}", s.nav_logs, s.coming_soon))
+                        placeholder(ui, &format!("{} — {}", &*t!("nav_logs"), &*t!("coming_soon")))
                     }
                 },
             });

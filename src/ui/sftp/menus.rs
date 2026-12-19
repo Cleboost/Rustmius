@@ -4,7 +4,8 @@ use super::state::{
     DeleteItem, PaneSide, PanelState, SftpDialog, SftpUiState, SftpViewAction, join_path,
     parse_perms_mode,
 };
-use crate::i18n::{Language, tr};
+use crate::i18n::Language;
+use rust_i18n::t;
 use crate::ui::icons::{self, IconStyle, regular};
 use crate::ui::theme;
 use egui::{Align2, Color32, CornerRadius, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
@@ -107,10 +108,9 @@ pub(super) fn render_actions_menu(
     left_browsable: bool,
     right_panel: &mut PanelState,
     right_browsable: bool,
-    lang: Language,
+    _lang: Language,
 ) -> Option<SftpViewAction> {
     let menu = ui_state.actions_menu.clone()?;
-    let s = tr(lang);
     let mut out = None;
     let mut close_menu = false;
 
@@ -157,7 +157,7 @@ pub(super) fn render_actions_menu(
                 &mut y,
                 "sftp_act",
                 "open",
-                s.sftp_ctx_open,
+                &*t!("sftp_ctx_open"),
                 can_open,
                 false,
             ) && let Some(entry) = &single_entry
@@ -178,7 +178,7 @@ pub(super) fn render_actions_menu(
                 &mut y,
                 "sftp_act",
                 "open_with",
-                s.sftp_ctx_open_with,
+                &*t!("sftp_ctx_open_with"),
                 can_open_with,
                 false,
             ) && let Some(entry) = single_entry.clone()
@@ -196,7 +196,7 @@ pub(super) fn render_actions_menu(
                 &mut y,
                 "sftp_act",
                 "copy",
-                s.sftp_ctx_copy_to_target,
+                &*t!("sftp_ctx_copy_to_target"),
                 has_sel && other_browsable,
                 false,
             ) {
@@ -213,7 +213,7 @@ pub(super) fn render_actions_menu(
                 &mut y,
                 "sftp_act",
                 "rename",
-                s.sftp_ctx_rename,
+                &*t!("sftp_ctx_rename"),
                 has_single,
                 false,
             ) && let Some(entry) = &single_entry
@@ -227,9 +227,9 @@ pub(super) fn render_actions_menu(
             }
 
             let act_delete_label = if selected.len() > 1 {
-                format!("{} ({})", s.sftp_ctx_delete, selected.len())
+                format!("{} ({})", &*t!("sftp_ctx_delete"), selected.len())
             } else {
-                s.sftp_ctx_delete.to_string()
+                t!("sftp_ctx_delete").to_string()
             };
             if draw_menu_item(
                 ui,
@@ -261,7 +261,7 @@ pub(super) fn render_actions_menu(
                 &mut y,
                 "sftp_act",
                 "refresh",
-                s.sftp_ctx_refresh,
+                &*t!("sftp_ctx_refresh"),
                 true,
                 false,
             ) {
@@ -275,7 +275,7 @@ pub(super) fn render_actions_menu(
                 &mut y,
                 "sftp_act",
                 "new_folder",
-                s.sftp_ctx_new_folder,
+                &*t!("sftp_ctx_new_folder"),
                 true,
                 false,
             ) {
@@ -288,12 +288,12 @@ pub(super) fn render_actions_menu(
             }
 
             let hidden_lbl = if panel.show_hidden {
-                s.sftp_hide_hidden
+                &*t!("sftp_hide_hidden")
             } else {
-                s.sftp_show_hidden
+                &*t!("sftp_show_hidden")
             };
             if draw_menu_item(
-                ui, rect, &mut y, "sftp_act", "hidden", hidden_lbl, true, false,
+                ui, rect, &mut y, "sftp_act", "hidden", &hidden_lbl, true, false,
             ) {
                 panel.show_hidden = !panel.show_hidden;
                 close_menu = true;
@@ -305,7 +305,7 @@ pub(super) fn render_actions_menu(
                 &mut y,
                 "sftp_act",
                 "perms",
-                s.sftp_ctx_edit_perms,
+                &*t!("sftp_ctx_edit_perms"),
                 has_single,
                 false,
             ) && let Some(entry) = &single_entry
@@ -327,7 +327,7 @@ pub(super) fn render_actions_menu(
                 &mut y,
                 "sftp_act",
                 "select_all",
-                s.sftp_select_all,
+                &*t!("sftp_select_all"),
                 true,
                 false,
             ) {
@@ -344,7 +344,7 @@ pub(super) fn render_actions_menu(
                 close_menu = true;
             }
 
-            if draw_menu_item(ui, rect, &mut y, "sftp_act", "close", s.close, true, true) {
+            if draw_menu_item(ui, rect, &mut y, "sftp_act", "close", &*t!("close"), true, true) {
                 out = Some(SftpViewAction::ClosePane(menu.side));
                 close_menu = true;
             }
@@ -366,10 +366,9 @@ pub(super) fn render_context_menu(
     left_browsable: bool,
     right_panel: &PanelState,
     right_browsable: bool,
-    lang: Language,
+    _lang: Language,
 ) -> Option<SftpViewAction> {
     let menu = ui_state.context_menu.clone()?;
-    let s = tr(lang);
     let mut out = None;
     let mut close_menu = false;
 
@@ -429,7 +428,7 @@ pub(super) fn render_context_menu(
                     &mut y,
                     "sftp_ctx",
                     "open",
-                    s.sftp_ctx_open,
+                    &*t!("sftp_ctx_open"),
                     false,
                     false,
                 );
@@ -439,7 +438,7 @@ pub(super) fn render_context_menu(
                     &mut y,
                     "sftp_ctx",
                     "open_with",
-                    s.sftp_ctx_open_with,
+                    &*t!("sftp_ctx_open_with"),
                     false,
                     false,
                 );
@@ -450,7 +449,7 @@ pub(super) fn render_context_menu(
                     &mut y,
                     "sftp_ctx",
                     "open_with",
-                    s.sftp_ctx_open_with,
+                    &*t!("sftp_ctx_open_with"),
                     true,
                     false,
                 )
@@ -469,7 +468,7 @@ pub(super) fn render_context_menu(
                 &mut y,
                 "sftp_ctx",
                 "copy",
-                s.sftp_ctx_copy_to_target,
+                &*t!("sftp_ctx_copy_to_target"),
                 is_target && other_browsable,
                 false,
             ) {
@@ -486,7 +485,7 @@ pub(super) fn render_context_menu(
                 &mut y,
                 "sftp_ctx",
                 "rename",
-                s.sftp_ctx_rename,
+                &*t!("sftp_ctx_rename"),
                 single_entry.is_some(),
                 false,
             ) && let Some(entry) = single_entry
@@ -500,9 +499,9 @@ pub(super) fn render_context_menu(
             }
 
             let ctx_delete_label = if selected_entries.len() > 1 {
-                format!("{} ({})", s.sftp_ctx_delete, selected_entries.len())
+                format!("{} ({})", &*t!("sftp_ctx_delete"), selected_entries.len())
             } else {
-                s.sftp_ctx_delete.to_string()
+                t!("sftp_ctx_delete").to_string()
             };
             if draw_menu_item(
                 ui,
@@ -534,7 +533,7 @@ pub(super) fn render_context_menu(
                 &mut y,
                 "sftp_ctx",
                 "refresh",
-                s.sftp_ctx_refresh,
+                &*t!("sftp_ctx_refresh"),
                 true,
                 false,
             ) {
@@ -548,7 +547,7 @@ pub(super) fn render_context_menu(
                 &mut y,
                 "sftp_ctx",
                 "new_folder",
-                s.sftp_ctx_new_folder,
+                &*t!("sftp_ctx_new_folder"),
                 true,
                 false,
             ) {
@@ -566,7 +565,7 @@ pub(super) fn render_context_menu(
                 &mut y,
                 "sftp_ctx",
                 "perms",
-                s.sftp_ctx_edit_perms,
+                &*t!("sftp_ctx_edit_perms"),
                 single_entry.is_some(),
                 false,
             ) && let Some(entry) = single_entry

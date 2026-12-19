@@ -1,5 +1,5 @@
 use super::RustmiusApp;
-use crate::i18n::tr;
+use rust_i18n::t;
 use crate::storage::Vault;
 use crate::storage::gist_sync::{
     SyncConfig, create_vault_gist, decode_encrypted_vault, encode_encrypted_vault,
@@ -67,10 +67,9 @@ impl RustmiusApp {
     fn spawn_create_sync(&mut self, token: String, password: String, ctx: egui::Context) {
         let password = Zeroizing::new(password);
         self.sync_in_progress += 1;
-        let s = tr(self.app_settings.language);
         self.settings_modal.sync_busy = true;
         self.settings_modal.sync_error = None;
-        self.settings_modal.sync_status = Some(s.sync_status_creating.to_string());
+        self.settings_modal.sync_status = Some(t!("sync_status_creating").to_string());
         let vault = self.vault.clone();
         let tx = self.sync_tx.clone();
         self.rt.spawn(async move {
@@ -100,11 +99,10 @@ impl RustmiusApp {
     fn spawn_connect_existing(&mut self, token: String, password: String, ctx: egui::Context) {
         let password = Zeroizing::new(password);
         self.sync_in_progress += 1;
-        let s = tr(self.app_settings.language);
-        let not_found_msg = s.sync_err_not_found;
+        let not_found_msg = t!("sync_err_not_found").into_owned();
         self.settings_modal.sync_busy = true;
         self.settings_modal.sync_error = None;
-        self.settings_modal.sync_status = Some(s.sync_status_searching.to_string());
+        self.settings_modal.sync_status = Some(t!("sync_status_searching").to_string());
         let tx = self.sync_tx.clone();
         self.rt.spawn(async move {
             let res = async {
@@ -142,10 +140,9 @@ impl RustmiusApp {
         let (Some(cfg), Some(pw)) = (&self.sync_cfg, &self.master_password) else {
             return;
         };
-        let s = tr(self.app_settings.language);
         self.settings_modal.sync_busy = true;
         self.settings_modal.sync_error = None;
-        self.settings_modal.sync_status = Some(s.sync_status_syncing.to_string());
+        self.settings_modal.sync_status = Some(t!("sync_status_syncing").to_string());
         let token = cfg.github_token.clone();
         let gist_id = cfg.gist_id.clone();
         self.sync_in_progress += 1;
@@ -259,7 +256,6 @@ impl RustmiusApp {
     }
 
     pub(super) fn drain_sync_events(&mut self, ctx: &egui::Context) {
-        let s = tr(self.app_settings.language);
         while let Ok(evt) = self.sync_rx.try_recv() {
             self.sync_in_progress = self.sync_in_progress.saturating_sub(1);
             match evt {
@@ -269,7 +265,7 @@ impl RustmiusApp {
                     self.master_password = Some(password);
                     self.settings_modal.sync_busy = false;
                     self.settings_modal.sync_error = None;
-                    self.settings_modal.sync_status = Some(s.sync_status_created.to_string());
+                    self.settings_modal.sync_status = Some(t!("sync_status_created").to_string());
                     self.settings_modal.token_input.clear();
                     self.settings_modal.password_input.clear();
                     self.settings_modal.confirm_password_input.clear();
@@ -291,7 +287,7 @@ impl RustmiusApp {
                     self.master_password = Some(password.clone());
                     self.settings_modal.sync_busy = false;
                     self.settings_modal.sync_error = None;
-                    self.settings_modal.sync_status = Some(s.sync_status_connected.to_string());
+                    self.settings_modal.sync_status = Some(t!("sync_status_connected").to_string());
                     self.settings_modal.token_input.clear();
                     self.settings_modal.password_input.clear();
                     self.settings_modal.confirm_password_input.clear();
@@ -320,7 +316,7 @@ impl RustmiusApp {
                         }
                     }
                     self.settings_modal.sync_busy = false;
-                    self.settings_modal.sync_status = Some(s.sync_status_synced.to_string());
+                    self.settings_modal.sync_status = Some(t!("sync_status_synced").to_string());
                 }
                 SyncEvent::Pushed { merged_vault } => {
                     self.vault = merge_vaults(&self.vault, &merged_vault);
@@ -333,7 +329,7 @@ impl RustmiusApp {
                         self.spawn_save_sync_config(cfg_clone, pw_clone, ctx.clone());
                     }
                     self.settings_modal.sync_busy = false;
-                    self.settings_modal.sync_status = Some(s.sync_status_synced.to_string());
+                    self.settings_modal.sync_status = Some(t!("sync_status_synced").to_string());
                 }
                 SyncEvent::Error(err) => {
                     self.settings_modal.sync_busy = false;

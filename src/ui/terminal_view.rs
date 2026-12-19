@@ -1,6 +1,7 @@
 use crate::core::ssh::SshCommand;
 use crate::core::terminal::{DetectedLink, TerminalState};
-use crate::i18n::{Language, tr};
+use crate::i18n::Language;
+use rust_i18n::t;
 use crate::ui::icons::{self, IconStyle, regular};
 use crate::ui::theme;
 use alacritty_terminal::term::cell::Flags;
@@ -750,7 +751,7 @@ fn render_link_popover(
     state: &mut LinkHoverState,
     ctrl_down: bool,
     now: f64,
-    lang: Language,
+    _lang: Language,
 ) {
     let pop_id = term_id.with("link_hover_popover");
     let anim_t = ctx.animate_bool_with_time(pop_id.with("anim"), state.popover_open, 0.13);
@@ -766,7 +767,6 @@ fn render_link_popover(
         return;
     };
 
-    let s = tr(lang);
     let display_url = truncate_url(&link.url, 48);
     let url_font = theme::medium(12.5);
     let hint_font = theme::regular(11.0);
@@ -779,7 +779,7 @@ fn render_link_popover(
             .x;
         let hw = f
             .layout_no_wrap(
-                s.term_link_click_open.to_owned(),
+                t!("term_link_click_open").into_owned(),
                 hint_font.clone(),
                 Color32::WHITE,
             )
@@ -931,7 +931,7 @@ fn render_link_popover(
             let copy_resp = ui
                 .interact(copy_btn_rect, pop_id.with("copy_link"), Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text(s.term_link_copy_tooltip);
+                .on_hover_text(&*t!("term_link_copy_tooltip"));
             if copy_resp.hovered() {
                 painter.rect_filled(
                     copy_btn_rect,
@@ -965,7 +965,7 @@ fn render_link_popover(
                 painter.text(
                     pos2(rect.left() + 12.0, hint_y),
                     Align2::LEFT_CENTER,
-                    s.term_link_copied,
+                    &*t!("term_link_copied"),
                     theme::medium(11.0),
                     theme::ACCENT_GREEN.gamma_multiply(anim_t),
                 );
@@ -1011,7 +1011,7 @@ fn render_link_popover(
                 painter.text(
                     pos2(badge_rect.right() + 5.0, hint_y),
                     Align2::LEFT_CENTER,
-                    format!("+ {}", s.term_link_click_open),
+                    format!("+ {}", &*t!("term_link_click_open")),
                     hint_font,
                     hint_color,
                 );
