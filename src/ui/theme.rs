@@ -25,7 +25,7 @@ pub const TOPBAR_ICON: Color32 = Color32::from_rgb(0x9A, 0xA0, 0xAC);
 pub const WINDOW_CLOSE_HOVER: Color32 = Color32::from_rgb(0xE8, 0x11, 0x23);
 
 // ------------------------------------------------------------ workspace ---
-pub const BG_BASE: Color32 = Color32::from_rgb(0xD5, 0xDA, 0xDB);
+pub const BG_BASE: Color32 = Color32::from_rgb(0xE6, 0xE8, 0xEA);
 /// Translucent black overlays (premultiplied).
 pub const fn shade(alpha: u8) -> Color32 {
     Color32::from_rgba_premultiplied(0, 0, 0, alpha)
