@@ -5,12 +5,13 @@ use super::state::{
     SftpUiState, breadcrumb_segments, join_path, parent_path,
 };
 use crate::core::sftp::{FileEntry, SortColumn, entry_kind, format_modified, format_size};
-use crate::i18n::{Language, tr};
+use crate::i18n::Language;
 use crate::storage::{HostSource, OsKind};
 use crate::ui::icons::{self, IconStyle, bold, fill, regular};
 use crate::ui::os_icons::paint_os_tile;
 use crate::ui::theme;
 use egui::{Align2, Color32, CornerRadius, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
+use rust_i18n::t;
 
 #[derive(Clone, Copy)]
 pub(super) enum PanelBadge<'a> {
@@ -32,9 +33,8 @@ pub(super) fn render_file_panel(
     state: &mut PanelState,
     side: PaneSide,
     ui_state: &mut SftpUiState,
-    lang: Language,
+    _lang: Language,
 ) -> PanelAction {
-    let s = tr(lang);
     let mut action = PanelAction::None;
     let rect = ui.max_rect();
     let painter = ui.painter();
@@ -88,7 +88,7 @@ pub(super) fn render_file_panel(
         .is_some_and(|m| m.side == side);
 
     let actions_galley = painter.layout_no_wrap(
-        s.sftp_actions.to_string(),
+        t!("sftp_actions").to_string(),
         theme::medium(12.5),
         theme::TEXT_PRIMARY,
     );
@@ -107,7 +107,7 @@ pub(super) fn render_file_panel(
     painter.text(
         pos2(actions_rect.left() + 8.0, actions_rect.center().y),
         Align2::LEFT_CENTER,
-        s.sftp_actions,
+        &*t!("sftp_actions"),
         theme::medium(12.5),
         theme::TEXT_PRIMARY,
     );
@@ -139,7 +139,7 @@ pub(super) fn render_file_panel(
 
     right_x -= 8.0;
     let filter_galley = painter.layout_no_wrap(
-        s.sftp_filter.to_string(),
+        t!("sftp_filter").to_string(),
         theme::medium(12.5),
         theme::TEXT_PRIMARY,
     );
@@ -174,7 +174,7 @@ pub(super) fn render_file_panel(
             egui::TextEdit::singleline(&mut state.filter_query)
                 .frame(egui::Frame::NONE)
                 .font(theme::regular(12.5))
-                .hint_text(s.sftp_filter)
+                .hint_text(&*t!("sftp_filter"))
                 .desired_width(input_rect.width()),
         );
         if filter_t < 0.2 {
@@ -204,7 +204,7 @@ pub(super) fn render_file_panel(
         painter.text(
             pos2(filter_rect.left() + 23.0, filter_rect.center().y),
             Align2::LEFT_CENTER,
-            s.sftp_filter,
+            &*t!("sftp_filter"),
             theme::medium(12.5),
             theme::TEXT_PRIMARY,
         );
@@ -372,10 +372,16 @@ pub(super) fn render_file_panel(
     let c4 = cols_rect.right();
 
     let col_defs = [
-        (SortColumn::Name, s.sftp_col_name, c0, c1, true),
-        (SortColumn::DateModified, s.sftp_col_date, c1, c2, true),
-        (SortColumn::Size, s.sftp_col_size, c2, c3, true),
-        (SortColumn::Kind, s.sftp_col_kind, c3, c4, false),
+        (SortColumn::Name, &*t!("sftp_col_name"), c0, c1, true),
+        (
+            SortColumn::DateModified,
+            &*t!("sftp_col_date"),
+            c1,
+            c2,
+            true,
+        ),
+        (SortColumn::Size, &*t!("sftp_col_size"), c2, c3, true),
+        (SortColumn::Kind, &*t!("sftp_col_kind"), c3, c4, false),
     ];
 
     for (idx, (col, title, x0, x1, has_sep)) in col_defs.into_iter().enumerate() {
@@ -459,7 +465,7 @@ pub(super) fn render_file_panel(
             if has_parent {
                 let (row_rect, resp) =
                     ui.allocate_exact_size(vec2(body_rect.width(), row_h), Sense::click());
-                let resp = resp.on_hover_text(s.sftp_parent_dir);
+                let resp = resp.on_hover_text(&*t!("sftp_parent_dir"));
                 let p = ui.painter();
                 if state.selected.as_deref() == Some("..") {
                     p.rect_filled(row_rect, 0.0, theme::ACCENT_BLUE.linear_multiply(0.14));
@@ -498,7 +504,7 @@ pub(super) fn render_file_panel(
                 ui.centered_and_justified(|ui| {
                     ui.add(
                         egui::Label::new(
-                            egui::RichText::new(s.sftp_loading)
+                            egui::RichText::new(&*t!("sftp_loading"))
                                 .font(theme::regular(13.0))
                                 .color(theme::TEXT_MUTED),
                         )
@@ -514,7 +520,7 @@ pub(super) fn render_file_panel(
                 ui.centered_and_justified(|ui| {
                     ui.add(
                         egui::Label::new(
-                            egui::RichText::new(s.sftp_empty_dir)
+                            egui::RichText::new(&*t!("sftp_empty_dir"))
                                 .font(theme::regular(13.0))
                                 .color(theme::TEXT_MUTED),
                         )
@@ -618,7 +624,7 @@ pub(super) fn render_file_panel(
                 p.text(
                     pos2(c3 + 14.0, row_rect.center().y),
                     Align2::LEFT_CENTER,
-                    entry_kind(&entry.name, entry.is_dir, s.sftp_kind_folder),
+                    entry_kind(&entry.name, entry.is_dir, &t!("sftp_kind_folder")),
                     theme::regular(12.0),
                     muted_col,
                 );

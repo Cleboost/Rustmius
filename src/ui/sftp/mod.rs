@@ -11,7 +11,7 @@ pub use state::{
     SftpUiState, SftpViewAction, join_path, parent_path,
 };
 
-use crate::i18n::{Language, tr};
+use crate::i18n::Language;
 use crate::storage::Host;
 use crate::ui::connecting::{ConnectingAction, render_connecting_screen};
 use crate::ui::icons::{self, IconStyle, fill, regular};
@@ -21,6 +21,7 @@ use egui::{Align2, Color32, CornerRadius, Id, Rect, Sense, Stroke, Ui, pos2, vec
 use menus::{render_actions_menu, render_context_menu};
 use panel::{PanelAction, PanelBadge, render_file_panel};
 use picker::{ErrorAction, PickerChoice, render_host_picker, render_remote_error};
+use rust_i18n::t;
 
 #[allow(clippy::too_many_arguments)]
 pub fn render_sftp_view(
@@ -238,7 +239,6 @@ fn render_pane(
     ui_state: &mut SftpUiState,
     lang: Language,
 ) -> SftpViewAction {
-    let s = tr(lang);
     let panel_id = match side {
         PaneSide::Left => Id::unique("sftp_left_panel"),
         PaneSide::Right => Id::unique("sftp_right_panel"),
@@ -273,7 +273,7 @@ fn render_pane(
             match render_file_panel(
                 ui,
                 panel_id,
-                s.sftp_local,
+                &t!("sftp_local"),
                 PanelBadge::Local,
                 panel,
                 side,
@@ -317,10 +317,9 @@ fn render_drag_and_drop(
     left_browsable: bool,
     right_rect: Rect,
     right_browsable: bool,
-    lang: Language,
+    _lang: Language,
 ) -> Option<SftpViewAction> {
     let drag = ui_state.dragging.clone()?;
-    let s = tr(lang);
     let mut out = None;
 
     let target_side = drag.from.opposite();
@@ -402,7 +401,7 @@ fn render_drag_and_drop(
         p.text(
             pos2(center.x, center.y + 16.0),
             Align2::CENTER_CENTER,
-            s.sftp_drop_here,
+            &*t!("sftp_drop_here"),
             theme::semibold(15.0),
             theme::TEXT_PRIMARY,
         );
