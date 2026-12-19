@@ -293,14 +293,7 @@ pub(super) fn render_actions_menu(
                 &*t!("sftp_show_hidden")
             };
             if draw_menu_item(
-                ui,
-                rect,
-                &mut y,
-                "sftp_act",
-                "hidden",
-                hidden_lbl,
-                true,
-                false,
+                ui, rect, &mut y, "sftp_act", "hidden", hidden_lbl, true, false,
             ) {
                 panel.show_hidden = !panel.show_hidden;
                 close_menu = true;
