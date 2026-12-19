@@ -26,8 +26,10 @@ pub enum HostViewMode {
     List,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum HostSortMode {
+    #[default]
+    Custom,
     Az,
     Za,
     NewestFirst,
@@ -41,9 +43,16 @@ pub enum HostGridAction {
     NewHostWithAddress(String),
     EditHost(Host),
     DeleteHost(Uuid),
+    ReorderHost { host_id: Uuid, new_index: usize },
     ImportSshConfig,
     ImportGhost(Host),
     QuickConnect(String),
+}
+
+#[derive(Clone, Copy, Default)]
+struct HostDragState {
+    dragging_id: Option<Uuid>,
+    target_idx: Option<usize>,
 }
 
 fn vertical_gradient(painter: &Painter, rect: Rect, radius: f32, top: Color32, bottom: Color32) {
@@ -415,6 +424,7 @@ fn render_cards(
     let s = tr(lang);
     let mut hosts: Vec<&Host> = vault.hosts.iter().collect();
     match sort_mode {
+        HostSortMode::Custom => {}
         HostSortMode::Az => hosts.sort_by_key(|h| h.label.to_ascii_lowercase()),
         HostSortMode::Za => hosts.sort_by_key(|h| std::cmp::Reverse(h.label.to_ascii_lowercase())),
         HostSortMode::NewestFirst => hosts.sort_by_key(|h| std::cmp::Reverse(h.updated_at)),
@@ -455,6 +465,22 @@ fn render_cards(
                 ui.allocate_exact_size(vec2(width, rows as f32 * (card_h + gap)), Sense::hover());
             let painter = ui.painter();
 
+            let drag_state_id = egui::Id::unique("host_drag_state");
+            let mut drag_state = ui
+                .ctx()
+                .data_mut(|d| d.get_temp::<HostDragState>(drag_state_id))
+                .unwrap_or_default();
+            if drag_state
+                .dragging_id
+                .is_some_and(|id| !hosts.iter().any(|h| h.id == id))
+            {
+                drag_state = HostDragState::default();
+            }
+
+            let pointer_pos = ui.input(|i| i.pointer.interact_pos());
+            let mut drag_released = false;
+            let mut dragged_card_label: Option<String> = None;
+
             for (idx, host) in hosts.iter().enumerate() {
                 let (row, col) = (idx / cols, idx % cols);
                 let rect = Rect::from_min_size(
@@ -468,9 +494,13 @@ fn render_cards(
                     .interact(
                         rect,
                         ui.scope_id().with(("host_card", host.id)),
-                        Sense::click(),
+                        Sense::click_and_drag(),
                     )
-                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    .on_hover_cursor(if drag_state.dragging_id == Some(host.id) {
+                        egui::CursorIcon::Grabbing
+                    } else {
+                        egui::CursorIcon::PointingHand
+                    });
                 let edit_rect = Rect::from_center_size(
                     pos2(rect.right() - 22.0, rect.center().y),
                     vec2(28.0, 28.0),
@@ -482,26 +512,51 @@ fn render_cards(
                         Sense::click(),
                     )
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
-                let hovered = resp.hovered() || edit_resp.hovered();
+                let hovered =
+                    drag_state.dragging_id.is_none() && (resp.hovered() || edit_resp.hovered());
 
-                let card_bg = if hovered {
+                if resp.drag_started() && !edit_resp.hovered() {
+                    drag_state.dragging_id = Some(host.id);
+                    drag_state.target_idx = Some(idx);
+                }
+                if drag_state.dragging_id == Some(host.id) {
+                    dragged_card_label = Some(host.label.clone());
+                    if resp.drag_stopped() {
+                        drag_released = true;
+                    }
+                }
+
+                let is_dragged = drag_state.dragging_id == Some(host.id);
+                let is_drop_target = drag_state.dragging_id.is_some()
+                    && !is_dragged
+                    && drag_state.target_idx == Some(idx);
+
+                let card_bg = if is_dragged {
+                    Color32::from_rgba_unmultiplied(0xE0, 0xE6, 0xEB, 130)
+                } else if hovered {
                     Color32::from_rgba_unmultiplied(0xCA, 0xD1, 0xD5, 165)
                 } else {
                     Color32::from_rgba_unmultiplied(0xF6, 0xF8, 0xF9, 200)
                 };
-                let shadow_alpha = if hovered { 26 } else { 16 };
+                let shadow_alpha = if is_dragged {
+                    6
+                } else if hovered {
+                    26
+                } else {
+                    16
+                };
                 painter.rect_filled(
                     rect.translate(vec2(0.0, 3.0)),
                     CornerRadius::same(8),
                     Color32::from_black_alpha(shadow_alpha),
                 );
                 painter.rect_filled(rect, CornerRadius::same(8), card_bg);
-                painter.rect_stroke(
-                    rect,
-                    CornerRadius::same(8),
-                    Stroke::new(1.0_f32, theme::shade(12)),
-                    StrokeKind::Inside,
-                );
+                let stroke = if is_drop_target {
+                    Stroke::new(2.0_f32, theme::ACCENT_BLUE)
+                } else {
+                    Stroke::new(1.0_f32, theme::shade(12))
+                };
+                painter.rect_stroke(rect, CornerRadius::same(8), stroke, StrokeKind::Inside);
 
                 let tile = Rect::from_min_size(
                     pos2(rect.left() + 12.0, rect.center().y - 20.0),
@@ -543,7 +598,7 @@ fn render_cards(
 
                 if edit_resp.clicked() {
                     *action = HostGridAction::EditHost((*host).clone());
-                } else if resp.double_clicked() {
+                } else if drag_state.dragging_id.is_none() && resp.double_clicked() {
                     *action = HostGridAction::Connect((*host).clone());
                 }
                 if resp.secondary_clicked() {
@@ -562,6 +617,64 @@ fn render_cards(
                     });
                 }
             }
+
+            if let Some(dragging_id) = drag_state.dragging_id {
+                if let Some(pos) = pointer_pos {
+                    let rel_x = (pos.x - grid.left()).max(0.0);
+                    let rel_y = (pos.y - grid.top()).max(0.0);
+                    let col = ((rel_x / (card_w + gap)).floor() as usize).min(cols - 1);
+                    let row = (rel_y / (card_h + gap)).floor() as usize;
+                    let candidate = (row * cols + col).min(hosts.len().saturating_sub(1));
+                    drag_state.target_idx = Some(candidate);
+
+                    if let Some(label) = dragged_card_label {
+                        let ghost_rect = Rect::from_center_size(pos, vec2(180.0, 36.0));
+                        let fg = ui.ctx().layer_painter(egui::LayerId::new(
+                            egui::Order::Tooltip,
+                            egui::Id::unique("host_drag_ghost"),
+                        ));
+                        fg.rect_filled(
+                            ghost_rect.translate(vec2(0.0, 4.0)),
+                            CornerRadius::same(8),
+                            Color32::from_black_alpha(40),
+                        );
+                        fg.rect_filled(
+                            ghost_rect,
+                            CornerRadius::same(8),
+                            Color32::from_rgba_unmultiplied(0xF6, 0xF8, 0xF9, 235),
+                        );
+                        fg.rect_stroke(
+                            ghost_rect,
+                            CornerRadius::same(8),
+                            Stroke::new(1.5_f32, theme::ACCENT_BLUE),
+                            StrokeKind::Inside,
+                        );
+                        fg.text(
+                            ghost_rect.center(),
+                            Align2::CENTER_CENTER,
+                            label,
+                            theme::semibold(13.0),
+                            theme::TEXT_PRIMARY,
+                        );
+                    }
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                }
+
+                if drag_released || !ui.input(|i| i.pointer.any_down()) {
+                    if let Some(new_index) = drag_state.target_idx {
+                        let old_index = hosts.iter().position(|h| h.id == dragging_id);
+                        if old_index.is_some() && old_index != Some(new_index) {
+                            *action = HostGridAction::ReorderHost {
+                                host_id: dragging_id,
+                                new_index,
+                            };
+                        }
+                    }
+                    drag_state = HostDragState::default();
+                }
+            }
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(drag_state_id, drag_state));
 
             if !ghost_hosts.is_empty() {
                 ui.add_space(16.0);
@@ -788,6 +901,13 @@ pub fn render_host_grid(
         sort_menu_open,
         &[
             MenuEntry::Item {
+                id: 4,
+                icon: MenuIcon::Phosphor(regular::LIST_BULLETS, IconStyle::Regular),
+                label: s.sort_custom,
+                selected: *sort_mode == HostSortMode::Custom,
+            },
+            MenuEntry::Separator,
+            MenuEntry::Item {
                 id: 0,
                 icon: MenuIcon::Badge("Az"),
                 label: s.sort_az,
@@ -815,6 +935,7 @@ pub fn render_host_grid(
         ],
     ) {
         *sort_mode = match id {
+            4 => HostSortMode::Custom,
             0 => HostSortMode::Az,
             1 => HostSortMode::Za,
             2 => HostSortMode::NewestFirst,
