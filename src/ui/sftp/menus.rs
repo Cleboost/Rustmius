@@ -157,7 +157,7 @@ pub(super) fn render_actions_menu(
                 &mut y,
                 "sftp_act",
                 "open",
-                &*t!("sftp_ctx_open"),
+                &t!("sftp_ctx_open"),
                 can_open,
                 false,
             ) && let Some(entry) = &single_entry
@@ -178,7 +178,7 @@ pub(super) fn render_actions_menu(
                 &mut y,
                 "sftp_act",
                 "open_with",
-                &*t!("sftp_ctx_open_with"),
+                &t!("sftp_ctx_open_with"),
                 can_open_with,
                 false,
             ) && let Some(entry) = single_entry.clone()
@@ -196,7 +196,7 @@ pub(super) fn render_actions_menu(
                 &mut y,
                 "sftp_act",
                 "copy",
-                &*t!("sftp_ctx_copy_to_target"),
+                &t!("sftp_ctx_copy_to_target"),
                 has_sel && other_browsable,
                 false,
             ) {
@@ -213,7 +213,7 @@ pub(super) fn render_actions_menu(
                 &mut y,
                 "sftp_act",
                 "rename",
-                &*t!("sftp_ctx_rename"),
+                &t!("sftp_ctx_rename"),
                 has_single,
                 false,
             ) && let Some(entry) = &single_entry
@@ -261,7 +261,7 @@ pub(super) fn render_actions_menu(
                 &mut y,
                 "sftp_act",
                 "refresh",
-                &*t!("sftp_ctx_refresh"),
+                &t!("sftp_ctx_refresh"),
                 true,
                 false,
             ) {
@@ -275,7 +275,7 @@ pub(super) fn render_actions_menu(
                 &mut y,
                 "sftp_act",
                 "new_folder",
-                &*t!("sftp_ctx_new_folder"),
+                &t!("sftp_ctx_new_folder"),
                 true,
                 false,
             ) {
@@ -298,7 +298,7 @@ pub(super) fn render_actions_menu(
                 &mut y,
                 "sftp_act",
                 "hidden",
-                &hidden_lbl,
+                hidden_lbl,
                 true,
                 false,
             ) {
@@ -312,7 +312,7 @@ pub(super) fn render_actions_menu(
                 &mut y,
                 "sftp_act",
                 "perms",
-                &*t!("sftp_ctx_edit_perms"),
+                &t!("sftp_ctx_edit_perms"),
                 has_single,
                 false,
             ) && let Some(entry) = &single_entry
@@ -334,7 +334,7 @@ pub(super) fn render_actions_menu(
                 &mut y,
                 "sftp_act",
                 "select_all",
-                &*t!("sftp_select_all"),
+                &t!("sftp_select_all"),
                 true,
                 false,
             ) {
@@ -357,7 +357,7 @@ pub(super) fn render_actions_menu(
                 &mut y,
                 "sftp_act",
                 "close",
-                &*t!("close"),
+                &t!("close"),
                 true,
                 true,
             ) {
@@ -444,7 +444,7 @@ pub(super) fn render_context_menu(
                     &mut y,
                     "sftp_ctx",
                     "open",
-                    &*t!("sftp_ctx_open"),
+                    &t!("sftp_ctx_open"),
                     false,
                     false,
                 );
@@ -454,7 +454,7 @@ pub(super) fn render_context_menu(
                     &mut y,
                     "sftp_ctx",
                     "open_with",
-                    &*t!("sftp_ctx_open_with"),
+                    &t!("sftp_ctx_open_with"),
                     false,
                     false,
                 );
@@ -465,7 +465,7 @@ pub(super) fn render_context_menu(
                     &mut y,
                     "sftp_ctx",
                     "open_with",
-                    &*t!("sftp_ctx_open_with"),
+                    &t!("sftp_ctx_open_with"),
                     true,
                     false,
                 )
@@ -484,7 +484,7 @@ pub(super) fn render_context_menu(
                 &mut y,
                 "sftp_ctx",
                 "copy",
-                &*t!("sftp_ctx_copy_to_target"),
+                &t!("sftp_ctx_copy_to_target"),
                 is_target && other_browsable,
                 false,
             ) {
@@ -501,7 +501,7 @@ pub(super) fn render_context_menu(
                 &mut y,
                 "sftp_ctx",
                 "rename",
-                &*t!("sftp_ctx_rename"),
+                &t!("sftp_ctx_rename"),
                 single_entry.is_some(),
                 false,
             ) && let Some(entry) = single_entry
@@ -549,7 +549,7 @@ pub(super) fn render_context_menu(
                 &mut y,
                 "sftp_ctx",
                 "refresh",
-                &*t!("sftp_ctx_refresh"),
+                &t!("sftp_ctx_refresh"),
                 true,
                 false,
             ) {
@@ -563,7 +563,7 @@ pub(super) fn render_context_menu(
                 &mut y,
                 "sftp_ctx",
                 "new_folder",
-                &*t!("sftp_ctx_new_folder"),
+                &t!("sftp_ctx_new_folder"),
                 true,
                 false,
             ) {
@@ -581,7 +581,7 @@ pub(super) fn render_context_menu(
                 &mut y,
                 "sftp_ctx",
                 "perms",
-                &*t!("sftp_ctx_edit_perms"),
+                &t!("sftp_ctx_edit_perms"),
                 single_entry.is_some(),
                 false,
             ) && let Some(entry) = single_entry

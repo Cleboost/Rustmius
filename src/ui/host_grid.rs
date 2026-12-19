@@ -194,7 +194,7 @@ fn render_header(
         ui,
         input_rect,
         quick_connect,
-        &*t!("quick_connect_hint"),
+        &t!("quick_connect_hint"),
         "quick_connect",
     );
     let submitted = qresp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -211,7 +211,7 @@ fn render_header(
         "tb_new_host",
         pos2(l + 13.0, cy - btn_h / 2.0),
         btn_h,
-        &*t!("new_host"),
+        &t!("new_host"),
         new_host_menu_open,
     );
     let new_host = split.rect;
@@ -349,7 +349,7 @@ fn render_empty_state(
         ui,
         field.shrink2(vec2(11.0, 0.0)),
         input,
-        &*t!("empty_hint"),
+        &t!("empty_hint"),
         "empty_host_input",
     );
     let init_id = resp.id.with("initial_focus");

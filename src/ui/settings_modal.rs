@@ -869,8 +869,8 @@ fn render_sync_vault_tab(
                 ui,
                 theme::ACCENT_BLUE,
                 fill::PLUS,
-                &*t!("sync_new_title"),
-                &*t!("sync_new_desc"),
+                &t!("sync_new_title"),
+                &t!("sync_new_desc"),
             ) {
                 state.sync_error = None;
                 state.sync_status = None;
@@ -883,8 +883,8 @@ fn render_sync_vault_tab(
                 ui,
                 theme::ACCENT_GREEN,
                 fill::VAULT,
-                &*t!("sync_existing_title"),
-                &*t!("sync_existing_desc"),
+                &t!("sync_existing_title"),
+                &t!("sync_existing_desc"),
             ) {
                 state.sync_error = None;
                 state.sync_status = None;
@@ -989,7 +989,7 @@ fn render_sync_vault_tab(
                     ui,
                     "sync_pass_input",
                     &mut state.password_input,
-                    &*t!("panel_password"),
+                    &t!("panel_password"),
                     regular::LOCK,
                     &mut state.show_password,
                     true,
@@ -1001,7 +1001,7 @@ fn render_sync_vault_tab(
                         ui,
                         "sync_pass_confirm",
                         &mut state.confirm_password_input,
-                        &*t!("sync_master_pass_confirm"),
+                        &t!("sync_master_pass_confirm"),
                         regular::LOCK,
                         &mut state.show_password,
                         false,

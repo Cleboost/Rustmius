@@ -327,7 +327,7 @@ impl RustmiusApp {
                 } else {
                     &*t!("kh_btn_cancel")
                 };
-                if secondary_btn(&mut footer_ui, &cancel_label).clicked() {
+                if secondary_btn(&mut footer_ui, cancel_label).clicked() {
                     decision = Some(HostKeyDecision::Cancel);
                 }
 
@@ -353,7 +353,7 @@ impl RustmiusApp {
                         {
                             decision = Some(HostKeyDecision::TrustAndSave);
                         }
-                        if secondary_btn(ui, &*t!("kh_btn_once")).clicked() {
+                        if secondary_btn(ui, &t!("kh_btn_once")).clicked() {
                             decision = Some(HostKeyDecision::AllowOnce);
                         }
                     } else {
@@ -374,7 +374,7 @@ impl RustmiusApp {
                         {
                             decision = Some(HostKeyDecision::TrustAndSave);
                         }
-                        if secondary_btn(ui, &*t!("kh_btn_once")).clicked() {
+                        if secondary_btn(ui, &t!("kh_btn_once")).clicked() {
                             decision = Some(HostKeyDecision::AllowOnce);
                         }
                     }

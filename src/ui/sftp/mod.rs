@@ -273,7 +273,7 @@ fn render_pane(
             match render_file_panel(
                 ui,
                 panel_id,
-                &*t!("sftp_local"),
+                &t!("sftp_local"),
                 PanelBadge::Local,
                 panel,
                 side,

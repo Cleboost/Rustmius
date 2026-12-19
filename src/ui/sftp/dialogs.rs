@@ -56,7 +56,7 @@ pub(super) fn render_action_dialog(
                 parent_path,
                 name,
             } => {
-                if render_dark_modal_header(ui, &*t!("sftp_dlg_new_folder"), "sftp_nf_close") {
+                if render_dark_modal_header(ui, &t!("sftp_dlg_new_folder"), "sftp_nf_close") {
                     keep_open = false;
                 }
                 ui.add_space(12.0);
@@ -112,7 +112,7 @@ pub(super) fn render_action_dialog(
                 old_path,
                 new_name,
             } => {
-                if render_dark_modal_header(ui, &*t!("sftp_dlg_rename"), "sftp_ren_close") {
+                if render_dark_modal_header(ui, &t!("sftp_dlg_rename"), "sftp_ren_close") {
                     keep_open = false;
                 }
                 ui.add_space(12.0);
@@ -152,7 +152,7 @@ pub(super) fn render_action_dialog(
                 } else {
                     &*t!("sftp_dlg_delete_desc")
                 };
-                if render_dark_modal_header(ui, &title, "sftp_del_close") {
+                if render_dark_modal_header(ui, title, "sftp_del_close") {
                     keep_open = false;
                 }
                 ui.add_space(12.0);
@@ -207,7 +207,7 @@ pub(super) fn render_action_dialog(
                 owner,
                 group,
             } => {
-                if render_dark_modal_header(ui, &*t!("sftp_dlg_perms_title"), "sftp_perms_close") {
+                if render_dark_modal_header(ui, &t!("sftp_dlg_perms_title"), "sftp_perms_close") {
                     keep_open = false;
                 }
                 ui.add_space(10.0);
@@ -329,7 +329,7 @@ pub(super) fn render_action_dialog(
                 });
             }
             SftpDialog::FileExists { from, entry } => {
-                if render_dark_modal_header(ui, &*t!("sftp_exists_title"), "sftp_exists_close") {
+                if render_dark_modal_header(ui, &t!("sftp_exists_title"), "sftp_exists_close") {
                     keep_open = false;
                 }
                 ui.add_space(12.0);
@@ -408,7 +408,7 @@ pub(super) fn render_action_dialog(
                 file_name,
                 local_path,
             } => {
-                if render_dark_modal_header(ui, &*t!("sftp_reupload_title"), "sftp_reup_close") {
+                if render_dark_modal_header(ui, &t!("sftp_reupload_title"), "sftp_reup_close") {
                     out = Some(SftpViewAction::ReuploadDecision {
                         local_path: local_path.clone(),
                         choice: ReuploadChoice::Cancel,

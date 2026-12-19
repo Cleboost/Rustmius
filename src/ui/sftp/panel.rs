@@ -624,7 +624,7 @@ pub(super) fn render_file_panel(
                 p.text(
                     pos2(c3 + 14.0, row_rect.center().y),
                     Align2::LEFT_CENTER,
-                    entry_kind(&entry.name, entry.is_dir, &*t!("sftp_kind_folder")),
+                    entry_kind(&entry.name, entry.is_dir, &t!("sftp_kind_folder")),
                     theme::regular(12.0),
                     muted_col,
                 );

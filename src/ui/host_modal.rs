@@ -328,7 +328,7 @@ pub fn render_host_panel(
                             ui,
                             "panel_hostname",
                             &mut state.hostname,
-                            &*t!("panel_ip_hint"),
+                            &t!("panel_ip_hint"),
                             None,
                             None,
                         );
@@ -349,7 +349,7 @@ pub fn render_host_panel(
                         ui,
                         "panel_label",
                         &mut state.label,
-                        &*t!("panel_label_hint"),
+                        &t!("panel_label_hint"),
                         None,
                         None,
                     );
@@ -433,7 +433,7 @@ pub fn render_host_panel(
                         ui,
                         "panel_user",
                         &mut state.username,
-                        &*t!("panel_username"),
+                        &t!("panel_username"),
                         None,
                         Some(regular::USER),
                     );
@@ -452,7 +452,7 @@ pub fn render_host_panel(
                             ui,
                             "panel_pass",
                             &mut state.password,
-                            &*t!("panel_password"),
+                            &t!("panel_password"),
                             Some(&mut state.show_password),
                             Some(regular::LOCK),
                         );

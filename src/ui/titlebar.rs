@@ -345,7 +345,7 @@ pub fn render_titlebar(
         ui.scope_id().with("tab_sftp"),
         fill::FOLDER_SIMPLE,
         None,
-        &*t!("tab_sftp"),
+        &t!("tab_sftp"),
         active == ActiveTab::Sftp,
         false,
     );
