@@ -99,6 +99,11 @@ cargo test
 - `src/ui/`: Custom frameless Termius-inspired `egui` interface with Inter typography and Phosphor icons.
 - `src/i18n.rs`: Compile-time checked English & French localization tables.
 
+## 🗺️ Roadmap & Contributing
+
+- See [ROADMAP.md](ROADMAP.md) for the project vision, planned features, and future ideas.
+- See [CONTRIBUTING.md](CONTRIBUTING.md) if you'd like to contribute to Rustmius.
+
 ## 📄 License
 
 Licensed under **AGPL-3.0-or-later**. See [LICENSE](LICENSE).
