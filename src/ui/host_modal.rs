@@ -1,10 +1,10 @@
 use crate::i18n::Language;
-use rust_i18n::t;
 use crate::storage::{AuthMethod, Host, HostSource, OsKind};
 use crate::ui::icons::{self, IconStyle, fill, regular};
 use crate::ui::theme;
 use chrono::Utc;
 use egui::{Color32, CornerRadius, Margin, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use rust_i18n::t;
 use uuid::Uuid;
 
 pub struct HostModalState {

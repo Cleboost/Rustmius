@@ -1,11 +1,11 @@
 //! Termius "Hosts" view: quick-connect bar, toolbar, empty state and host cards.
 
 use crate::i18n::Language;
-use rust_i18n::t;
 use crate::storage::{Host, Vault};
 use crate::ui::icons::{self, IconStyle, fill, regular};
 use crate::ui::os_icons::paint_os_tile;
 use crate::ui::popover_menu::{MenuEntry, MenuIcon, render_context_menu, render_popover_menu};
+use rust_i18n::t;
 
 #[derive(Clone, Copy, Default)]
 struct HostContextMenuState {

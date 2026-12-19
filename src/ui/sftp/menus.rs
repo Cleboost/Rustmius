@@ -5,10 +5,10 @@ use super::state::{
     parse_perms_mode,
 };
 use crate::i18n::Language;
-use rust_i18n::t;
 use crate::ui::icons::{self, IconStyle, regular};
 use crate::ui::theme;
 use egui::{Align2, Color32, CornerRadius, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
+use rust_i18n::t;
 
 const ITEM_H: f32 = 34.0;
 const MENU_W: f32 = 236.0;
@@ -293,7 +293,14 @@ pub(super) fn render_actions_menu(
                 &*t!("sftp_show_hidden")
             };
             if draw_menu_item(
-                ui, rect, &mut y, "sftp_act", "hidden", &hidden_lbl, true, false,
+                ui,
+                rect,
+                &mut y,
+                "sftp_act",
+                "hidden",
+                &hidden_lbl,
+                true,
+                false,
             ) {
                 panel.show_hidden = !panel.show_hidden;
                 close_menu = true;
@@ -344,7 +351,16 @@ pub(super) fn render_actions_menu(
                 close_menu = true;
             }
 
-            if draw_menu_item(ui, rect, &mut y, "sftp_act", "close", &*t!("close"), true, true) {
+            if draw_menu_item(
+                ui,
+                rect,
+                &mut y,
+                "sftp_act",
+                "close",
+                &*t!("close"),
+                true,
+                true,
+            ) {
                 out = Some(SftpViewAction::ClosePane(menu.side));
                 close_menu = true;
             }

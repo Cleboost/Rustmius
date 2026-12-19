@@ -1,7 +1,6 @@
 use crate::core::ssh::SshCommand;
 use crate::core::terminal::{DetectedLink, TerminalState};
 use crate::i18n::Language;
-use rust_i18n::t;
 use crate::ui::icons::{self, IconStyle, regular};
 use crate::ui::theme;
 use alacritty_terminal::term::cell::Flags;
@@ -10,6 +9,7 @@ use egui::{
     Align2, Color32, CornerRadius, Event, FontId, Key, PointerButton, Pos2, Rect, Sense, Stroke,
     StrokeKind, Ui, Vec2, pos2, vec2,
 };
+use rust_i18n::t;
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
 

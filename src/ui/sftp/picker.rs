@@ -1,12 +1,12 @@
 //! Host/Local picker and remote connection error views for an SFTP pane.
 
 use crate::i18n::Language;
-use rust_i18n::t;
 use crate::storage::Host;
 use crate::ui::icons::{self, IconStyle, bold, regular};
 use crate::ui::os_icons::paint_os_tile;
 use crate::ui::theme;
 use egui::{Align2, Color32, CornerRadius, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
+use rust_i18n::t;
 
 pub(super) enum PickerChoice {
     None,

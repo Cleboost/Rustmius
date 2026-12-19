@@ -12,7 +12,6 @@ pub use state::{
 };
 
 use crate::i18n::Language;
-use rust_i18n::t;
 use crate::storage::Host;
 use crate::ui::connecting::{ConnectingAction, render_connecting_screen};
 use crate::ui::icons::{self, IconStyle, fill, regular};
@@ -22,6 +21,7 @@ use egui::{Align2, Color32, CornerRadius, Id, Rect, Sense, Stroke, Ui, pos2, vec
 use menus::{render_actions_menu, render_context_menu};
 use panel::{PanelAction, PanelBadge, render_file_panel};
 use picker::{ErrorAction, PickerChoice, render_host_picker, render_remote_error};
+use rust_i18n::t;
 
 #[allow(clippy::too_many_arguments)]
 pub fn render_sftp_view(

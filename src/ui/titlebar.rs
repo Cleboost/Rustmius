@@ -1,7 +1,6 @@
 //! Custom Termius title bar: hamburger, Vaults/SFTP/session tabs, window controls.
 
 use crate::i18n::Language;
-use rust_i18n::t;
 use crate::storage::OsKind;
 use crate::ui::icons::{self, IconStyle, fill, regular};
 use crate::ui::os_icons::paint_os_mini_badge;
@@ -12,6 +11,7 @@ use egui::{
     Align2, Color32, CornerRadius, Painter, PointerButton, Rect, Sense, Ui, ViewportCommand, pos2,
     vec2,
 };
+use rust_i18n::t;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

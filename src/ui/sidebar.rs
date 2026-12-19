@@ -1,10 +1,10 @@
 //! Termius left navigation rail.
 
 use crate::i18n::Language;
-use rust_i18n::t;
 use crate::ui::icons::{self, IconStyle, bold, fill, regular};
 use crate::ui::theme;
 use egui::{Align2, CornerRadius, Rect, Sense, Stroke, Ui, pos2, vec2};
+use rust_i18n::t;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NavSection {

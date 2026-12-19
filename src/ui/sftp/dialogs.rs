@@ -5,11 +5,11 @@ use super::state::{
     unique_duplicate_name,
 };
 use crate::i18n::Language;
-use rust_i18n::t;
 use crate::ui::icons::{self, IconStyle, regular};
 use crate::ui::settings_modal::toggle_switch;
 use crate::ui::theme;
 use egui::{Align2, Color32, CornerRadius, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
+use rust_i18n::t;
 
 pub(super) fn render_action_dialog(
     ctx: &egui::Context,
@@ -84,13 +84,13 @@ pub(super) fn render_action_dialog(
                 let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
                 ui.add_space(14.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let btn = egui::Button::new(egui::RichText::new(&*t!("sftp_dlg_confirm")).color(
-                        if valid {
+                    let btn = egui::Button::new(
+                        egui::RichText::new(&*t!("sftp_dlg_confirm")).color(if valid {
                             Color32::WHITE
                         } else {
                             theme::TEXT_DISABLED
-                        },
-                    ))
+                        }),
+                    )
                     .fill(if valid {
                         theme::ACCENT_BLUE
                     } else {
@@ -123,13 +123,13 @@ pub(super) fn render_action_dialog(
                 ui.add_space(14.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let valid = !new_name.trim().is_empty();
-                    let btn = egui::Button::new(egui::RichText::new(&*t!("sftp_dlg_confirm")).color(
-                        if valid {
+                    let btn = egui::Button::new(
+                        egui::RichText::new(&*t!("sftp_dlg_confirm")).color(if valid {
                             Color32::WHITE
                         } else {
                             theme::TEXT_DISABLED
-                        },
-                    ))
+                        }),
+                    )
                     .fill(if valid {
                         theme::ACCENT_BLUE
                     } else {
@@ -336,7 +336,9 @@ pub(super) fn render_action_dialog(
                 ui.label(
                     egui::RichText::new(format!(
                         "\"{}\" {}\n{}",
-                        entry.name, &*t!("sftp_exists_body_1"), &*t!("sftp_exists_body_2")
+                        entry.name,
+                        &*t!("sftp_exists_body_1"),
+                        &*t!("sftp_exists_body_2")
                     ))
                     .font(theme::regular(13.0))
                     .color(theme::TEXT_PRIMARY),
@@ -415,9 +417,13 @@ pub(super) fn render_action_dialog(
                 }
                 ui.add_space(12.0);
                 ui.label(
-                    egui::RichText::new(format!("\"{}\" {}", file_name, &*t!("sftp_reupload_body")))
-                        .font(theme::regular(13.0))
-                        .color(theme::TEXT_PRIMARY),
+                    egui::RichText::new(format!(
+                        "\"{}\" {}",
+                        file_name,
+                        &*t!("sftp_reupload_body")
+                    ))
+                    .font(theme::regular(13.0))
+                    .color(theme::TEXT_PRIMARY),
                 );
                 ui.add_space(18.0);
                 ui.horizontal(|ui| {

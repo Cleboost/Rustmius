@@ -1,5 +1,4 @@
 use super::RustmiusApp;
-use rust_i18n::t;
 use crate::storage::Vault;
 use crate::storage::gist_sync::{
     SyncConfig, create_vault_gist, decode_encrypted_vault, encode_encrypted_vault,
@@ -10,6 +9,7 @@ use crate::storage::ssh_config::find_unimported_ssh_hosts;
 use crate::storage::store::{save_app_settings, save_plain_vault, validate_master_password};
 use crate::ui::settings_modal::{SyncOnboardingStep, SyncUiAction};
 use chrono::Utc;
+use rust_i18n::t;
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc;
 use zeroize::Zeroizing;

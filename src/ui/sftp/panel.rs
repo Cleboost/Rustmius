@@ -6,12 +6,12 @@ use super::state::{
 };
 use crate::core::sftp::{FileEntry, SortColumn, entry_kind, format_modified, format_size};
 use crate::i18n::Language;
-use rust_i18n::t;
 use crate::storage::{HostSource, OsKind};
 use crate::ui::icons::{self, IconStyle, bold, fill, regular};
 use crate::ui::os_icons::paint_os_tile;
 use crate::ui::theme;
 use egui::{Align2, Color32, CornerRadius, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
+use rust_i18n::t;
 
 #[derive(Clone, Copy)]
 pub(super) enum PanelBadge<'a> {
@@ -373,7 +373,13 @@ pub(super) fn render_file_panel(
 
     let col_defs = [
         (SortColumn::Name, &*t!("sftp_col_name"), c0, c1, true),
-        (SortColumn::DateModified, &*t!("sftp_col_date"), c1, c2, true),
+        (
+            SortColumn::DateModified,
+            &*t!("sftp_col_date"),
+            c1,
+            c2,
+            true,
+        ),
         (SortColumn::Size, &*t!("sftp_col_size"), c2, c3, true),
         (SortColumn::Kind, &*t!("sftp_col_kind"), c3, c4, false),
     ];

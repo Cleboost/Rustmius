@@ -1,6 +1,5 @@
 use super::RustmiusApp;
 use crate::core::ssh::{CredentialKind, CredentialPrompt, HostKeyDecision, HostKeyPrompt};
-use rust_i18n::t;
 use crate::storage::gist_sync::load_sync_config;
 use crate::storage::known_hosts::{
     HostKeyCheckResult, KnownHostEntry, load_os_known_hosts, now_unix_secs, remove_os_known_host,
@@ -8,6 +7,7 @@ use crate::storage::known_hosts::{
 use crate::ui::icons::{self, IconStyle};
 use crate::ui::theme;
 use egui::{Align2, Color32, CornerRadius, CursorIcon, RichText, Stroke, vec2};
+use rust_i18n::t;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
@@ -205,9 +205,12 @@ impl RustmiusApp {
                             });
                             ui.add_space(8.0);
                             ui.label(
-                                RichText::new(format!("{} ({old_algorithm})", &*t!("kh_old_key_label")))
-                                    .font(theme::medium(11.5))
-                                    .color(theme::TEXT_MUTED),
+                                RichText::new(format!(
+                                    "{} ({old_algorithm})",
+                                    &*t!("kh_old_key_label")
+                                ))
+                                .font(theme::medium(11.5))
+                                .color(theme::TEXT_MUTED),
                             );
                             ui.label(
                                 RichText::new(old_fingerprint)
@@ -219,7 +222,8 @@ impl RustmiusApp {
                             ui.label(
                                 RichText::new(format!(
                                     "{} ({})",
-                                    &*t!("kh_new_key_label"), pending.prompt.algorithm
+                                    &*t!("kh_new_key_label"),
+                                    pending.prompt.algorithm
                                 ))
                                 .font(theme::medium(11.5))
                                 .color(Color32::from_rgb(0xB9, 0x1C, 0x1C)),

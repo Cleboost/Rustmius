@@ -5,7 +5,6 @@ mod sync;
 
 use crate::core::ssh::{SshCommand, SshEvent, SshSession, spawn_ssh_session};
 use crate::core::terminal::{TermEvent, TerminalState};
-use rust_i18n::t;
 use crate::storage::gist_sync::{SyncConfig, load_sync_config};
 use crate::storage::known_hosts::KnownHostEntry;
 use crate::storage::ssh_config::{find_unimported_ssh_hosts, import_ssh_config_into_vault};
@@ -31,6 +30,7 @@ use chrono::Utc;
 use egui::{Align2, CursorIcon, ResizeDirection, ViewportCommand};
 use modals::{PendingCredential, PendingHostKey};
 use quick_connect::parse_quick_connect;
+use rust_i18n::t;
 use sftp::SftpTabState;
 use std::path::PathBuf;
 use sync::{PushRequest, SyncEvent};
@@ -657,9 +657,10 @@ impl eframe::App for RustmiusApp {
                         self.app_settings.language,
                     );
                 }
-                ActiveTab::Settings => {
-                    placeholder(ui, &format!("{} — {}", &*t!("menu_settings"), &*t!("coming_soon")))
-                }
+                ActiveTab::Settings => placeholder(
+                    ui,
+                    &format!("{} — {}", &*t!("menu_settings"), &*t!("coming_soon")),
+                ),
                 ActiveTab::Vaults => match self.nav {
                     NavSection::Hosts => {
                         host_action = render_host_grid(
@@ -769,15 +770,17 @@ impl eframe::App for RustmiusApp {
                         ui,
                         &format!("{} — {}", &*t!("nav_port_forwarding"), &*t!("coming_soon")),
                     ),
-                    NavSection::Snippets => {
-                        placeholder(ui, &format!("{} — {}", &*t!("nav_snippets"), &*t!("coming_soon")))
-                    }
+                    NavSection::Snippets => placeholder(
+                        ui,
+                        &format!("{} — {}", &*t!("nav_snippets"), &*t!("coming_soon")),
+                    ),
                     NavSection::KnownHosts => {
                         self.render_known_hosts_view(ui, ctx);
                     }
-                    NavSection::Logs => {
-                        placeholder(ui, &format!("{} — {}", &*t!("nav_logs"), &*t!("coming_soon")))
-                    }
+                    NavSection::Logs => placeholder(
+                        ui,
+                        &format!("{} — {}", &*t!("nav_logs"), &*t!("coming_soon")),
+                    ),
                 },
             });
         self.handle_host_action(host_action, ctx);

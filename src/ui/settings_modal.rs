@@ -1,7 +1,6 @@
 //! Termius-style Settings modal (General + Terminal + Sync Vault).
 
 use crate::i18n::Language;
-use rust_i18n::t;
 use crate::storage::gist_sync::SyncConfig;
 use crate::storage::store::AppSettings;
 use crate::ui::icons::{self, IconStyle, bold, fill, regular};
@@ -11,6 +10,7 @@ use egui::{
     Align2, Color32, CornerRadius, Margin, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2,
     vec2,
 };
+use rust_i18n::t;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsTab {
@@ -791,8 +791,8 @@ fn render_sync_vault_tab(
                 };
                 let sync_btn = egui::Button::new(
                     RichText::new(&*sync_label)
-                    .color(Color32::WHITE)
-                    .font(theme::semibold(13.0)),
+                        .color(Color32::WHITE)
+                        .font(theme::semibold(13.0)),
                 )
                 .fill(theme::ACCENT_BLUE)
                 .corner_radius(CornerRadius::same(7))
