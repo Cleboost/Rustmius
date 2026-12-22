@@ -1,14 +1,147 @@
-//! Shared Termius-style card action buttons (pencil + optional trash) for Hosts & Keychain.
+//! Shared flat Termius-style item card component (no drop shadow) for Hosts & Keychain.
 
 use crate::ui::icons::{self, IconStyle, fill, regular};
 use crate::ui::theme;
-use egui::{Color32, CornerRadius, Rect, Sense, Ui, pos2, vec2};
+use egui::{
+    Align2, Color32, CornerRadius, Painter, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
+};
+
+pub const CARD_HEIGHT: f32 = 54.0;
+pub const CARD_CORNER_RADIUS: u8 = 10;
+const ACCENT_BLUE: Color32 = Color32::from_rgb(0x1E, 0x88, 0xE5);
 
 pub struct CardActionsResponse {
     pub edit_clicked: bool,
     pub delete_clicked: bool,
     #[allow(dead_code)]
     pub hovered: bool,
+}
+
+pub struct ItemCardResponse {
+    pub clicked: bool,
+    pub double_clicked: bool,
+    pub secondary_clicked: bool,
+    pub edit_clicked: bool,
+    pub delete_clicked: bool,
+    pub drag_started: bool,
+    pub drag_stopped: bool,
+    #[allow(dead_code)]
+    pub hovered: bool,
+}
+
+/// Paints the flat card surface modeled on SSH key cards (no drop shadow underneath).
+pub fn paint_card_frame(painter: &Painter, rect: Rect, hovered: bool, selected: bool) {
+    let fill = if hovered {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 200)
+    } else {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 160)
+    };
+    let stroke = if selected {
+        Stroke::new(1.5_f32, ACCENT_BLUE)
+    } else if hovered {
+        Stroke::new(1.0_f32, theme::shade(36))
+    } else {
+        Stroke::new(1.0_f32, theme::SEPARATOR)
+    };
+    painter.rect(
+        rect,
+        CornerRadius::same(CARD_CORNER_RADIUS),
+        fill,
+        stroke,
+        StrokeKind::Inside,
+    );
+}
+
+/// Renders a flat item card (icon badge, title, subtitle, and optional edit/delete actions)
+/// inside `rect`.
+#[allow(clippy::too_many_arguments)]
+pub fn render_item_card(
+    ui: &mut Ui,
+    id_salt: impl std::hash::Hash + std::fmt::Debug + Copy,
+    rect: Rect,
+    title: &str,
+    subtitle: &str,
+    selected: bool,
+    show_edit: bool,
+    show_delete: bool,
+    paint_icon: impl FnOnce(&Painter, Rect),
+) -> ItemCardResponse {
+    let card_resp = ui
+        .interact(
+            rect,
+            ui.scope_id().with((id_salt, "card")),
+            Sense::click_and_drag(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+
+    paint_card_frame(ui.painter(), rect, card_resp.hovered(), selected);
+
+    let badge_size = 36.0;
+    let badge = Rect::from_min_size(
+        pos2(rect.left() + 10.0, rect.center().y - badge_size * 0.5),
+        vec2(badge_size, badge_size),
+    );
+    paint_icon(ui.painter(), badge);
+
+    let actions_w = if show_edit && show_delete {
+        68.0
+    } else if show_edit || show_delete {
+        38.0
+    } else {
+        12.0
+    };
+    let tx = badge.right() + 12.0;
+    let right_pad = if card_resp.hovered() || selected {
+        actions_w
+    } else {
+        12.0
+    };
+    let max_w = (rect.right() - tx - right_pad).max(40.0);
+
+    let label = ui.painter().layout(
+        title.to_string(),
+        theme::medium(13.0),
+        theme::TEXT_SIDEBAR,
+        max_w,
+    );
+    ui.painter()
+        .galley(pos2(tx, rect.center().y - 16.0), label, theme::TEXT_SIDEBAR);
+    ui.painter().text(
+        pos2(tx, rect.center().y + 9.0),
+        Align2::LEFT_CENTER,
+        subtitle,
+        theme::regular(11.5),
+        theme::TEXT_MUTED,
+    );
+
+    let actions = if show_edit {
+        render_card_actions(
+            ui,
+            id_salt,
+            rect,
+            show_delete,
+            card_resp.hovered() || selected,
+        )
+    } else {
+        CardActionsResponse {
+            edit_clicked: false,
+            delete_clicked: false,
+            hovered: false,
+        }
+    };
+
+    ItemCardResponse {
+        clicked: card_resp.clicked() && !actions.edit_clicked && !actions.delete_clicked,
+        double_clicked: card_resp.double_clicked()
+            && !actions.edit_clicked
+            && !actions.delete_clicked,
+        secondary_clicked: card_resp.secondary_clicked(),
+        edit_clicked: actions.edit_clicked,
+        delete_clicked: actions.delete_clicked,
+        drag_started: card_resp.drag_started(),
+        drag_stopped: card_resp.drag_stopped(),
+        hovered: card_resp.hovered() || actions.hovered,
+    }
 }
 
 /// Paints and interacts with the trailing edit (filled pencil) and optional

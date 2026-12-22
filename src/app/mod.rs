@@ -688,6 +688,7 @@ impl eframe::App for RustmiusApp {
                             ui,
                             &self.vault,
                             &self.ghost_hosts,
+                            self.modal.as_ref().and_then(|m| m.editing_id),
                             &mut self.quick_connect,
                             &mut self.empty_host_input,
                             &mut self.view_mode,

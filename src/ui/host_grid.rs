@@ -437,6 +437,7 @@ fn render_cards(
     area: Rect,
     vault: &Vault,
     ghost_hosts: &[Host],
+    selected_host_id: Option<Uuid>,
     view_mode: HostViewMode,
     sort_mode: HostSortMode,
     _lang: Language,
@@ -479,7 +480,6 @@ fn render_cards(
             let rows = hosts.len().div_ceil(cols);
             let (grid, _) =
                 ui.allocate_exact_size(vec2(width, rows as f32 * (card_h + gap)), Sense::hover());
-            let painter = ui.painter();
 
             let drag_state_id = egui::Id::unique("host_drag_state");
             let mut drag_state = ui
@@ -516,121 +516,60 @@ fn render_cards(
                     ),
                     vec2(card_w, card_h),
                 );
-                let resp = ui
-                    .interact(
-                        rect,
-                        ui.scope_id().with(("host_card", host.id)),
-                        Sense::click_and_drag(),
-                    )
-                    .on_hover_cursor(if drag_state.dragging_id == Some(host.id) {
-                        egui::CursorIcon::Grabbing
-                    } else {
-                        egui::CursorIcon::PointingHand
-                    });
-                let edit_rect = Rect::from_center_size(
-                    pos2(rect.right() - 22.0, rect.center().y),
-                    vec2(28.0, 28.0),
-                );
-                let edit_resp = ui
-                    .interact(
-                        edit_rect,
-                        ui.scope_id().with(("host_edit", host.id)),
-                        Sense::click(),
-                    )
-                    .on_hover_cursor(egui::CursorIcon::PointingHand);
-                let hovered =
-                    drag_state.dragging_id.is_none() && (resp.hovered() || edit_resp.hovered());
+                let is_dragged = drag_state.dragging_id == Some(host.id);
+                let is_drop_target = drag_state.dragging_id.is_some()
+                    && !is_dragged
+                    && drag_state.target_idx == Some(idx);
+                let selected = selected_host_id == Some(host.id);
 
-                if resp.drag_started() && !edit_resp.hovered() {
+                let resp = crate::ui::item_card::render_item_card(
+                    ui,
+                    ("host_card", host.id),
+                    rect,
+                    &host.label,
+                    &format!("ssh, {}", host.username),
+                    selected,
+                    true,
+                    false,
+                    |painter, badge| paint_os_tile(painter, badge, host.os, &host.source),
+                );
+
+                if resp.drag_started {
                     drag_state.dragging_id = Some(host.id);
                     drag_state.target_idx = Some(idx);
                 }
                 if drag_state.dragging_id == Some(host.id) {
                     dragged_card_label = Some(host.label.clone());
-                    if resp.drag_stopped() {
+                    if resp.drag_stopped {
                         drag_released = true;
                     }
                 }
 
-                let is_dragged = drag_state.dragging_id == Some(host.id);
-                let is_drop_target = drag_state.dragging_id.is_some()
-                    && !is_dragged
-                    && drag_state.target_idx == Some(idx);
-
-                let card_bg = if is_dragged {
-                    Color32::from_rgba_unmultiplied(0xE0, 0xE6, 0xEB, 130)
-                } else if hovered {
-                    Color32::from_rgba_unmultiplied(0xCA, 0xD1, 0xD5, 165)
-                } else {
-                    Color32::from_rgba_unmultiplied(0xF6, 0xF8, 0xF9, 200)
-                };
-                let shadow_alpha = if is_dragged {
-                    6
-                } else if hovered {
-                    26
-                } else {
-                    16
-                };
-                painter.rect_filled(
-                    rect.translate(vec2(0.0, 3.0)),
-                    CornerRadius::same(8),
-                    Color32::from_black_alpha(shadow_alpha),
-                );
-                painter.rect_filled(rect, CornerRadius::same(8), card_bg);
-                let stroke = if is_drop_target {
-                    Stroke::new(2.0_f32, theme::ACCENT_BLUE)
-                } else {
-                    Stroke::new(1.0_f32, theme::shade(12))
-                };
-                painter.rect_stroke(rect, CornerRadius::same(8), stroke, StrokeKind::Inside);
-
-                let tile = Rect::from_min_size(
-                    pos2(rect.left() + 12.0, rect.center().y - 20.0),
-                    vec2(40.0, 40.0),
-                );
-                paint_os_tile(painter, tile, host.os, &host.source);
-
-                let tx = tile.right() + 12.0;
-                let right_pad = if hovered { 42.0 } else { 12.0 };
-                let max_w = rect.right() - tx - right_pad;
-                let label = painter.layout(
-                    host.label.clone(),
-                    theme::semibold(14.0),
-                    theme::TEXT_PRIMARY,
-                    max_w,
-                );
-                painter.galley(pos2(tx, rect.center().y - 18.0), label, theme::TEXT_PRIMARY);
-                painter.text(
-                    pos2(tx, rect.center().y + 10.0),
-                    Align2::LEFT_CENTER,
-                    format!("ssh, {}", host.username),
-                    theme::regular(12.0),
-                    theme::TEXT_MUTED,
-                );
-
-                if hovered {
-                    if edit_resp.hovered() {
-                        painter.rect_filled(edit_rect, CornerRadius::same(6), theme::shade(16));
-                    }
-                    icons::paint(
-                        painter,
-                        edit_rect.center(),
-                        fill::PENCIL_SIMPLE,
-                        15.0,
-                        theme::ICON_DARK,
-                        IconStyle::Fill,
+                if is_dragged {
+                    ui.painter().rect_filled(
+                        rect,
+                        CornerRadius::same(crate::ui::item_card::CARD_CORNER_RADIUS),
+                        Color32::from_rgba_unmultiplied(0xE0, 0xE6, 0xEB, 120),
+                    );
+                } else if is_drop_target {
+                    ui.painter().rect_stroke(
+                        rect,
+                        CornerRadius::same(crate::ui::item_card::CARD_CORNER_RADIUS),
+                        Stroke::new(2.0_f32, theme::ACCENT_BLUE),
+                        StrokeKind::Inside,
                     );
                 }
 
-                if edit_resp.clicked() {
+                if resp.edit_clicked {
                     *action = HostGridAction::EditHost((*host).clone());
-                } else if drag_state.dragging_id.is_none() && resp.double_clicked() {
+                } else if drag_state.dragging_id.is_none() && resp.double_clicked {
                     *action = HostGridAction::Connect((*host).clone());
                 }
-                if resp.secondary_clicked() {
-                    let pos = resp
-                        .interact_pointer_pos()
-                        .unwrap_or_else(|| resp.rect.center());
+                if resp.secondary_clicked {
+                    let pos = ui
+                        .ctx()
+                        .pointer_interact_pos()
+                        .unwrap_or_else(|| rect.center());
                     ui.ctx().data_mut(|d| {
                         d.insert_temp(
                             egui::Id::unique("host_ctx_menu_state"),
@@ -730,18 +669,7 @@ fn render_cards(
                         ui.scope_id().with(("ghost_card", &host.label, idx)),
                         Sense::hover(),
                     );
-                    let bg = if resp.hovered() {
-                        theme::light(80)
-                    } else {
-                        theme::light(42)
-                    };
-                    painter.rect_filled(rect, CornerRadius::same(8), bg);
-                    painter.rect_stroke(
-                        rect,
-                        CornerRadius::same(8),
-                        Stroke::new(1.0_f32, theme::shade(24)),
-                        StrokeKind::Inside,
-                    );
+                    crate::ui::item_card::paint_card_frame(painter, rect, resp.hovered(), false);
 
                     let tile = Rect::from_min_size(
                         pos2(rect.left() + 12.0, rect.center().y - 20.0),
@@ -818,6 +746,7 @@ pub fn render_host_grid(
     ui: &mut Ui,
     vault: &Vault,
     ghost_hosts: &[Host],
+    selected_host_id: Option<Uuid>,
     quick_connect: &mut String,
     empty_host_input: &mut String,
     view_mode: &mut HostViewMode,
@@ -848,6 +777,7 @@ pub fn render_host_grid(
             content,
             vault,
             ghost_hosts,
+            selected_host_id,
             *view_mode,
             *sort_mode,
             lang,
