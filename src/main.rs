@@ -6,6 +6,8 @@ mod i18n;
 mod storage;
 mod ui;
 
+rust_i18n::i18n!("locales", fallback = "en");
+
 use app::RustmiusApp;
 
 fn main() -> eframe::Result<()> {

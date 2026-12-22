@@ -4,21 +4,21 @@ use super::state::{
     PaneSide, PanelState, ReuploadChoice, SftpDialog, SftpUiState, SftpViewAction,
     unique_duplicate_name,
 };
-use crate::i18n::{Language, tr};
+use crate::i18n::Language;
 use crate::ui::icons::{self, IconStyle, regular};
 use crate::ui::settings_modal::toggle_switch;
 use crate::ui::theme;
 use egui::{Align2, Color32, CornerRadius, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
+use rust_i18n::t;
 
 pub(super) fn render_action_dialog(
     ctx: &egui::Context,
     ui_state: &mut SftpUiState,
     left_panel: &PanelState,
     right_panel: &PanelState,
-    lang: Language,
+    _lang: Language,
 ) -> Option<SftpViewAction> {
     let mut dialog = ui_state.dialog.take()?;
-    let s = tr(lang);
     let mut out = None;
     let mut keep_open = true;
 
@@ -56,7 +56,7 @@ pub(super) fn render_action_dialog(
                 parent_path,
                 name,
             } => {
-                if render_dark_modal_header(ui, s.sftp_dlg_new_folder, "sftp_nf_close") {
+                if render_dark_modal_header(ui, &t!("sftp_dlg_new_folder"), "sftp_nf_close") {
                     keep_open = false;
                 }
                 ui.add_space(12.0);
@@ -64,7 +64,7 @@ pub(super) fn render_action_dialog(
                 let resp = ui.add(
                     egui::TextEdit::singleline(name)
                         .desired_width(f32::INFINITY)
-                        .hint_text(format!("{} *", s.sftp_dlg_new_folder)),
+                        .hint_text(format!("{} *", &*t!("sftp_dlg_new_folder"))),
                 );
                 if !valid {
                     ui.painter().rect_stroke(
@@ -84,13 +84,13 @@ pub(super) fn render_action_dialog(
                 let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
                 ui.add_space(14.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let btn = egui::Button::new(egui::RichText::new(s.sftp_dlg_confirm).color(
-                        if valid {
+                    let btn = egui::Button::new(
+                        egui::RichText::new(&*t!("sftp_dlg_confirm")).color(if valid {
                             Color32::WHITE
                         } else {
                             theme::TEXT_DISABLED
-                        },
-                    ))
+                        }),
+                    )
                     .fill(if valid {
                         theme::ACCENT_BLUE
                     } else {
@@ -112,7 +112,7 @@ pub(super) fn render_action_dialog(
                 old_path,
                 new_name,
             } => {
-                if render_dark_modal_header(ui, s.sftp_dlg_rename, "sftp_ren_close") {
+                if render_dark_modal_header(ui, &t!("sftp_dlg_rename"), "sftp_ren_close") {
                     keep_open = false;
                 }
                 ui.add_space(12.0);
@@ -123,13 +123,13 @@ pub(super) fn render_action_dialog(
                 ui.add_space(14.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let valid = !new_name.trim().is_empty();
-                    let btn = egui::Button::new(egui::RichText::new(s.sftp_dlg_confirm).color(
-                        if valid {
+                    let btn = egui::Button::new(
+                        egui::RichText::new(&*t!("sftp_dlg_confirm")).color(if valid {
                             Color32::WHITE
                         } else {
                             theme::TEXT_DISABLED
-                        },
-                    ))
+                        }),
+                    )
                     .fill(if valid {
                         theme::ACCENT_BLUE
                     } else {
@@ -148,9 +148,9 @@ pub(super) fn render_action_dialog(
             }
             SftpDialog::DeleteConfirm { side, items } => {
                 let title = if items.len() > 1 {
-                    s.sftp_dlg_delete_many_desc
+                    &*t!("sftp_dlg_delete_many_desc")
                 } else {
-                    s.sftp_dlg_delete_desc
+                    &*t!("sftp_dlg_delete_desc")
                 };
                 if render_dark_modal_header(ui, title, "sftp_del_close") {
                     keep_open = false;
@@ -179,9 +179,9 @@ pub(super) fn render_action_dialog(
                 ui.add_space(16.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let btn_label = if items.len() > 1 {
-                        format!("{} ({})", s.sftp_ctx_delete, items.len())
+                        format!("{} ({})", &*t!("sftp_ctx_delete"), items.len())
                     } else {
-                        s.sftp_ctx_delete.to_string()
+                        t!("sftp_ctx_delete").to_string()
                     };
                     if ui
                         .add(
@@ -207,7 +207,7 @@ pub(super) fn render_action_dialog(
                 owner,
                 group,
             } => {
-                if render_dark_modal_header(ui, s.sftp_dlg_perms_title, "sftp_perms_close") {
+                if render_dark_modal_header(ui, &t!("sftp_dlg_perms_title"), "sftp_perms_close") {
                     keep_open = false;
                 }
                 ui.add_space(10.0);
@@ -312,7 +312,7 @@ pub(super) fn render_action_dialog(
                     if ui
                         .add(
                             egui::Button::new(
-                                egui::RichText::new(s.panel_save).color(Color32::WHITE),
+                                egui::RichText::new(&*t!("panel_save")).color(Color32::WHITE),
                             )
                             .fill(theme::ACCENT_BLUE)
                             .corner_radius(CornerRadius::same(8)),
@@ -329,14 +329,16 @@ pub(super) fn render_action_dialog(
                 });
             }
             SftpDialog::FileExists { from, entry } => {
-                if render_dark_modal_header(ui, s.sftp_exists_title, "sftp_exists_close") {
+                if render_dark_modal_header(ui, &t!("sftp_exists_title"), "sftp_exists_close") {
                     keep_open = false;
                 }
                 ui.add_space(12.0);
                 ui.label(
                     egui::RichText::new(format!(
                         "\"{}\" {}\n{}",
-                        entry.name, s.sftp_exists_body_1, s.sftp_exists_body_2
+                        entry.name,
+                        &*t!("sftp_exists_body_1"),
+                        &*t!("sftp_exists_body_2")
                     ))
                     .font(theme::regular(13.0))
                     .color(theme::TEXT_PRIMARY),
@@ -346,7 +348,7 @@ pub(super) fn render_action_dialog(
                     if ui
                         .add(
                             egui::Button::new(
-                                egui::RichText::new(s.sftp_exists_stop).color(Color32::WHITE),
+                                egui::RichText::new(&*t!("sftp_exists_stop")).color(Color32::WHITE),
                             )
                             .fill(theme::DANGER)
                             .corner_radius(CornerRadius::same(8)),
@@ -359,7 +361,7 @@ pub(super) fn render_action_dialog(
                         if ui
                             .add(
                                 egui::Button::new(
-                                    egui::RichText::new(s.sftp_exists_duplicate)
+                                    egui::RichText::new(&*t!("sftp_exists_duplicate"))
                                         .color(Color32::WHITE),
                                 )
                                 .fill(theme::ACCENT_BLUE)
@@ -381,7 +383,7 @@ pub(super) fn render_action_dialog(
                         }
                         if ui
                             .add(
-                                egui::Button::new(s.sftp_exists_replace)
+                                egui::Button::new(&*t!("sftp_exists_replace"))
                                     .corner_radius(CornerRadius::same(8)),
                             )
                             .clicked()
@@ -394,7 +396,7 @@ pub(super) fn render_action_dialog(
                             keep_open = false;
                         }
                         if ui
-                            .add(egui::Button::new(s.sftp_exists_skip).frame(false))
+                            .add(egui::Button::new(&*t!("sftp_exists_skip")).frame(false))
                             .clicked()
                         {
                             keep_open = false;
@@ -406,7 +408,7 @@ pub(super) fn render_action_dialog(
                 file_name,
                 local_path,
             } => {
-                if render_dark_modal_header(ui, s.sftp_reupload_title, "sftp_reup_close") {
+                if render_dark_modal_header(ui, &t!("sftp_reupload_title"), "sftp_reup_close") {
                     out = Some(SftpViewAction::ReuploadDecision {
                         local_path: local_path.clone(),
                         choice: ReuploadChoice::Cancel,
@@ -415,13 +417,17 @@ pub(super) fn render_action_dialog(
                 }
                 ui.add_space(12.0);
                 ui.label(
-                    egui::RichText::new(format!("\"{}\" {}", file_name, s.sftp_reupload_body))
-                        .font(theme::regular(13.0))
-                        .color(theme::TEXT_PRIMARY),
+                    egui::RichText::new(format!(
+                        "\"{}\" {}",
+                        file_name,
+                        &*t!("sftp_reupload_body")
+                    ))
+                    .font(theme::regular(13.0))
+                    .color(theme::TEXT_PRIMARY),
                 );
                 ui.add_space(18.0);
                 ui.horizontal(|ui| {
-                    if ui.button(s.kh_btn_cancel).clicked() {
+                    if ui.button(&*t!("kh_btn_cancel")).clicked() {
                         out = Some(SftpViewAction::ReuploadDecision {
                             local_path: local_path.clone(),
                             choice: ReuploadChoice::Cancel,
@@ -432,7 +438,7 @@ pub(super) fn render_action_dialog(
                         if ui
                             .add(
                                 egui::Button::new(
-                                    egui::RichText::new(s.sftp_reupload_always)
+                                    egui::RichText::new(&*t!("sftp_reupload_always"))
                                         .color(Color32::WHITE),
                                 )
                                 .fill(theme::ACCENT_BLUE)
@@ -448,7 +454,7 @@ pub(super) fn render_action_dialog(
                         }
                         if ui
                             .add(
-                                egui::Button::new(s.sftp_reupload_upload)
+                                egui::Button::new(&*t!("sftp_reupload_upload"))
                                     .corner_radius(CornerRadius::same(8)),
                             )
                             .clicked()

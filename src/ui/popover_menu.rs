@@ -10,17 +10,17 @@ pub enum MenuIcon {
     Badge(&'static str),
 }
 
-pub enum MenuEntry {
+pub enum MenuEntry<'a> {
     Item {
         id: usize,
         icon: MenuIcon,
-        label: &'static str,
+        label: &'a str,
         selected: bool,
     },
     DangerItem {
         id: usize,
         icon: MenuIcon,
-        label: &'static str,
+        label: &'a str,
     },
     Separator,
 }
@@ -33,7 +33,7 @@ pub fn render_popover_menu(
     anchor: Rect,
     width: f32,
     open: &mut bool,
-    entries: &[MenuEntry],
+    entries: &[MenuEntry<'_>],
 ) -> Option<usize> {
     let anim_t = ctx.animate_bool_with_time(egui::Id::unique(salt).with("anim"), *open, 0.14);
     if anim_t <= 0.01 {
@@ -66,7 +66,7 @@ pub fn render_context_menu(
     pos: egui::Pos2,
     width: f32,
     open: &mut bool,
-    entries: &[MenuEntry],
+    entries: &[MenuEntry<'_>],
 ) -> Option<usize> {
     let anim_t = ctx.animate_bool_with_time(egui::Id::unique(salt).with("anim"), *open, 0.14);
     if anim_t <= 0.01 {
@@ -108,7 +108,7 @@ fn render_menu_at(
     width: f32,
     anim_t: f32,
     open: &mut bool,
-    entries: &[MenuEntry],
+    entries: &[MenuEntry<'_>],
 ) -> Option<usize> {
     let height = menu_height(entries);
 
