@@ -15,7 +15,9 @@ use crate::storage::store::{
 use crate::storage::{Host, HostSource, OsKind, Vault};
 use crate::ui::background::paint_backdrop;
 use crate::ui::connecting::{ConnectingAction, render_connecting_screen};
-use crate::ui::host_grid::{HostGridAction, HostSortMode, HostViewMode, render_host_grid, sort_hosts};
+use crate::ui::host_grid::{
+    HostGridAction, HostSortMode, HostViewMode, render_host_grid, sort_hosts,
+};
 use crate::ui::host_modal::{HostModalAction, HostModalState, render_host_panel};
 use crate::ui::settings_modal::{SettingsModalState, render_settings_modal};
 use crate::ui::sftp::{PaneViewInfo, SftpViewAction, render_sftp_view};
