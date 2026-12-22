@@ -10,24 +10,22 @@
 ```mermaid
 xychart-beta
   title "RAM Scaling — PSS (MB, lower is better)"
-  x-axis ["Idle", "1 tab", "5 tabs", "10 tabs"]
+  x-axis ["Idle (R)", "Idle (T)", "1 tab (R)", "1 tab (T)", "5 tabs (R)", "5 tabs (T)", "10 tabs (R)", "10 tabs (T)"]
   y-axis "PSS (MB)"
-  bar [113.6, 147.9, 281.8, 447.1]
-  bar [601.1, 630.8, 709.0, 787.9]
+  bar [113.6, 601.1, 147.9, 630.8, 281.8, 709.0, 447.1, 787.9]
 ```
 
-> Bar 1 = Rustmius, Bar 2 = Termius.
+> `(R)` = Rustmius, `(T)` = Termius.
 
 ```mermaid
 xychart-beta
   title "CPU Usage (%, lower is better)"
-  x-axis ["Idle", "1 tab", "5 tabs", "10 tabs"]
+  x-axis ["Idle (R)", "Idle (T)", "1 tab (R)", "1 tab (T)", "5 tabs (R)", "5 tabs (T)", "10 tabs (R)", "10 tabs (T)"]
   y-axis "CPU (%)"
-  bar [1.63, 2.15, 3.30, 4.69]
-  bar [67.47, 35.23, 34.42, 36.05]
+  bar [1.63, 67.47, 2.15, 35.23, 3.30, 34.42, 4.69, 36.05]
 ```
 
-> Bar 1 = Rustmius, Bar 2 = Termius.
+> `(R)` = Rustmius, `(T)` = Termius.
 
 ## Rustmius Evolution Across Runs
 
