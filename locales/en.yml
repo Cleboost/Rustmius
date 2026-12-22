@@ -39,6 +39,7 @@ sort_az: "A-z"
 sort_za: "Z-a"
 sort_newest: "Newest to oldest"
 sort_oldest: "Oldest to newest"
+sort_custom: "Custom order"
 
 # Host right panel
 panel_new_host: "New Host"

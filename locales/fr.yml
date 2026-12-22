@@ -39,6 +39,7 @@ sort_az: "A-z"
 sort_za: "Z-a"
 sort_newest: "Plus récents d'abord"
 sort_oldest: "Plus anciens d'abord"
+sort_custom: "Ordre personnalisé"
 
 # Panneau droit Hôte
 panel_new_host: "Nouvel hôte"

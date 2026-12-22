@@ -23,6 +23,8 @@ pub struct ItemCardResponse {
     pub secondary_clicked: bool,
     pub edit_clicked: bool,
     pub delete_clicked: bool,
+    pub drag_started: bool,
+    pub drag_stopped: bool,
     #[allow(dead_code)]
     pub hovered: bool,
 }
@@ -65,7 +67,11 @@ pub fn render_item_card(
     paint_icon: impl FnOnce(&Painter, Rect),
 ) -> ItemCardResponse {
     let card_resp = ui
-        .interact(rect, ui.scope_id().with((id_salt, "card")), Sense::click())
+        .interact(
+            rect,
+            ui.scope_id().with((id_salt, "card")),
+            Sense::click_and_drag(),
+        )
         .on_hover_cursor(egui::CursorIcon::PointingHand);
 
     paint_card_frame(ui.painter(), rect, card_resp.hovered(), selected);
@@ -132,6 +138,8 @@ pub fn render_item_card(
         secondary_clicked: card_resp.secondary_clicked(),
         edit_clicked: actions.edit_clicked,
         delete_clicked: actions.delete_clicked,
+        drag_started: card_resp.drag_started(),
+        drag_stopped: card_resp.drag_stopped(),
         hovered: card_resp.hovered() || actions.hovered,
     }
 }
