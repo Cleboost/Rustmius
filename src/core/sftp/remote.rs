@@ -124,14 +124,22 @@ pub fn spawn_sftp_session(
     rt: &tokio::runtime::Handle,
     host: Host,
     vault_known_hosts: Vec<KnownHostEntry>,
+    keychain_key: Option<crate::storage::keychain::SshKeyEntry>,
     ctx: egui::Context,
 ) -> SftpHandle {
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
     let (evt_tx, evt_rx) = mpsc::channel(SFTP_EVENT_CHANNEL_CAPACITY);
 
     let join_handle = rt.spawn(async move {
-        if let Err(err) =
-            run_sftp(host, vault_known_hosts, cmd_rx, evt_tx.clone(), ctx.clone()).await
+        if let Err(err) = run_sftp(
+            host,
+            vault_known_hosts,
+            keychain_key,
+            cmd_rx,
+            evt_tx.clone(),
+            ctx.clone(),
+        )
+        .await
         {
             let _ = evt_tx
                 .send(SftpEvent::Ssh(SshEvent::Error(format!("{err:#}"))))
@@ -152,6 +160,7 @@ pub fn spawn_sftp_session(
 async fn run_sftp(
     host: Host,
     vault_known_hosts: Vec<KnownHostEntry>,
+    keychain_key: Option<crate::storage::keychain::SshKeyEntry>,
     mut cmd_rx: mpsc::UnboundedReceiver<SftpCommand>,
     evt_tx: mpsc::Sender<SftpEvent>,
     ctx: egui::Context,
@@ -173,7 +182,14 @@ async fn run_sftp(
         .await;
     ctx.request_repaint();
 
-    let mut session = connect_authenticated(&host, vault_known_hosts, &ssh_tx, &ctx).await?;
+    let mut session = connect_authenticated(
+        &host,
+        vault_known_hosts,
+        keychain_key.as_ref(),
+        &ssh_tx,
+        &ctx,
+    )
+    .await?;
     drop(ssh_tx);
 
     let _ = evt_tx

@@ -243,6 +243,8 @@ fn recover_truncated_plain_vault(data: &str) -> Option<Vault> {
         deleted_hosts: std::collections::HashMap::new(),
         deleted_groups: std::collections::HashMap::new(),
         known_hosts: Vec::new(),
+        keys: Vec::new(),
+        deleted_keys: std::collections::HashMap::new(),
     })
 }
 

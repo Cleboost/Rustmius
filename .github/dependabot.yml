@@ -9,6 +9,9 @@ updates:
         patterns:
           - "egui*"
           - "eframe"
+      tracing:
+        patterns:
+          - "tracing*"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:

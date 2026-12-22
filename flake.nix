@@ -101,6 +101,84 @@
             buildInputs = libs ++ (with pkgs; [ openssl aws-lc ]);
 
             LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath libs;
+
+            shellHook = ''
+              if [ -x "./dev/start-ssh-container.sh" ]; then
+                ./dev/start-ssh-container.sh || true
+              fi
+
+              cargo() {
+                if [ "''${1:-}" = "run" ]; then
+                  if [ -x "./dev/start-ssh-container.sh" ]; then
+                    ./dev/start-ssh-container.sh || true
+                  fi
+                  mkdir -p "$PWD/.dev-home/data/rustmius" "$PWD/.dev-home/config"
+                  if [ ! -f "$PWD/.dev-home/data/rustmius/vault.json" ]; then
+                    cat > "$PWD/.dev-home/data/rustmius/vault.json" <<'EOF'
+{
+  "version": 1,
+  "hosts": [
+    {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "label": "Debian Dev (Docker)",
+      "hostname": "127.0.0.1",
+      "port": 2222,
+      "username": "dev",
+      "auth": "Password",
+      "password": "dev",
+      "group_id": null,
+      "source": "Manual",
+      "ssh_config_alias": null,
+      "os": "Debian",
+      "updated_at": "2026-01-01T00:00:00Z"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "label": "Debian Dev (SSH Key)",
+      "hostname": "127.0.0.1",
+      "port": 2222,
+      "username": "dev",
+      "auth": {
+        "Keychain": {
+          "key_id": "00000000-0000-4000-8000-000000000010"
+        }
+      },
+      "password": null,
+      "group_id": null,
+      "source": "Manual",
+      "ssh_config_alias": null,
+      "os": "Debian",
+      "updated_at": "2026-01-01T00:00:00Z"
+    }
+  ],
+  "groups": [],
+  "deleted_hosts": {},
+  "deleted_groups": {},
+  "known_hosts": [],
+  "keys": [
+    {
+      "id": "00000000-0000-4000-8000-000000000010",
+      "label": "Dev Ed25519",
+      "key_type": "Ed25519",
+      "public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFevcxLK95cSwiUyIjr1phlSb05yvj2VQMweDulYucqA rustmius-dev",
+      "fingerprint_sha256": "",
+      "private_key_pem": "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW\nQyNTUxOQAAACBXr3MSyveXEsIlMiI69aYZUm9Ocr49lUDMHg7pWLnKgAAAAJAnMzCMJzMw\njAAAAAtzc2gtZWQyNTUxOQAAACBXr3MSyveXEsIlMiI69aYZUm9Ocr49lUDMHg7pWLnKgA\nAAAECwoIaJLKr3MlY0V+QomGLGv0eqBi0PYkGsJMOEVFyAs1evcxLK95cSwiUyIjr1phlS\nb05yvj2VQMweDulYucqAAAAADHJ1c3RtaXVzLWRldgE=\n-----END OPENSSH PRIVATE KEY-----\n",
+      "passphrase": null,
+      "updated_at": "2026-01-01T00:00:00Z"
+    }
+  ],
+  "deleted_keys": {}
+}
+EOF
+                  fi
+                  XDG_DATA_HOME="$PWD/.dev-home/data" \
+                  XDG_CONFIG_HOME="$PWD/.dev-home/config" \
+                    command cargo "$@"
+                  return
+                fi
+                command cargo "$@"
+              }
+            '';
           };
         }
       );

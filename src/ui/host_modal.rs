@@ -16,6 +16,7 @@ pub struct HostModalState {
     pub password: String,
     pub show_password: bool,
     pub key_path: String,
+    pub keychain_key_id: Option<Uuid>,
     pub source: HostSource,
     pub ssh_config_alias: Option<String>,
     pub os: OsKind,
@@ -33,6 +34,7 @@ impl HostModalState {
             password: String::new(),
             show_password: false,
             key_path: "~/.ssh/id_ed25519".to_string(),
+            keychain_key_id: None,
             source: HostSource::Manual,
             ssh_config_alias: None,
             os: OsKind::Unknown,
@@ -40,10 +42,11 @@ impl HostModalState {
     }
 
     pub fn from_host(host: &Host) -> Self {
-        let (auth_mode, key_path) = match &host.auth {
-            AuthMethod::Agent => (0, "~/.ssh/id_ed25519".to_string()),
-            AuthMethod::Password => (1, "~/.ssh/id_ed25519".to_string()),
-            AuthMethod::PrivateKey { path } => (2, path.clone()),
+        let (auth_mode, key_path, keychain_key_id) = match &host.auth {
+            AuthMethod::Agent => (0, "~/.ssh/id_ed25519".to_string(), None),
+            AuthMethod::Password => (1, "~/.ssh/id_ed25519".to_string(), None),
+            AuthMethod::PrivateKey { path } => (2, path.clone(), None),
+            AuthMethod::Keychain { key_id } => (2, "~/.ssh/id_ed25519".to_string(), Some(*key_id)),
         };
         Self {
             editing_id: Some(host.id),
@@ -55,6 +58,7 @@ impl HostModalState {
             password: host.password.clone().unwrap_or_default(),
             show_password: false,
             key_path,
+            keychain_key_id,
             source: host.source.clone(),
             ssh_config_alias: host.ssh_config_alias.clone(),
             os: host.os,
@@ -68,9 +72,15 @@ impl HostModalState {
     pub fn to_host(&self) -> Host {
         let auth = match self.auth_mode {
             1 => AuthMethod::Password,
-            2 => AuthMethod::PrivateKey {
-                path: self.key_path.trim().to_string(),
-            },
+            2 => {
+                if let Some(key_id) = self.keychain_key_id {
+                    AuthMethod::Keychain { key_id }
+                } else {
+                    AuthMethod::PrivateKey {
+                        path: self.key_path.trim().to_string(),
+                    }
+                }
+            }
             _ => AuthMethod::Agent,
         };
         Host {
@@ -219,6 +229,7 @@ fn section_card(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
 pub fn render_host_panel(
     ui: &mut Ui,
     state: &mut HostModalState,
+    keychain_keys: &[crate::storage::keychain::SshKeyEntry],
     lang: Language,
 ) -> HostModalAction {
     let s = tr(lang);
@@ -428,15 +439,6 @@ pub fn render_host_panel(
                     );
                     ui.add_space(8.0);
 
-                    styled_field(
-                        ui,
-                        "panel_pass",
-                        &mut state.password,
-                        s.panel_password,
-                        Some(&mut state.show_password),
-                        Some(regular::LOCK),
-                    );
-
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         ui.radio_value(&mut state.auth_mode, 0, s.panel_auth_auto);
@@ -444,16 +446,45 @@ pub fn render_host_panel(
                         ui.radio_value(&mut state.auth_mode, 2, s.panel_auth_key);
                     });
 
-                    if state.auth_mode == 2 {
+                    if state.auth_mode == 1 {
                         ui.add_space(8.0);
                         styled_field(
                             ui,
-                            "panel_key",
-                            &mut state.key_path,
-                            "~/.ssh/id_ed25519",
-                            None,
-                            Some(regular::KEY),
+                            "panel_pass",
+                            &mut state.password,
+                            s.panel_password,
+                            Some(&mut state.show_password),
+                            Some(regular::LOCK),
                         );
+                    } else if state.auth_mode == 2 {
+                        ui.add_space(8.0);
+                        let selected_label = state
+                            .keychain_key_id
+                            .and_then(|id| keychain_keys.iter().find(|k| k.id == id))
+                            .map(|k| k.display_label().to_string())
+                            .unwrap_or_else(|| {
+                                if keychain_keys.is_empty() {
+                                    "No keys in Keychain".to_string()
+                                } else {
+                                    "Select a key...".to_string()
+                                }
+                            });
+                        egui::ComboBox::from_id_salt("host_keychain_select")
+                            .width(ui.available_width())
+                            .selected_text(selected_label)
+                            .show_ui(ui, |ui| {
+                                for key in keychain_keys {
+                                    ui.selectable_value(
+                                        &mut state.keychain_key_id,
+                                        Some(key.id),
+                                        format!(
+                                            "{} ({})",
+                                            key.display_label(),
+                                            key.key_type.label()
+                                        ),
+                                    );
+                                }
+                            });
                     }
                 });
             });

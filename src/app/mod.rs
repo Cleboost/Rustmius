@@ -98,6 +98,7 @@ pub struct RustmiusApp {
     sort_mode: HostSortMode,
     sort_menu_open: bool,
     new_host_menu_open: bool,
+    keychain_state: crate::ui::keychain::KeychainViewState,
     titlebar_menu_open: bool,
     settings_modal: SettingsModalState,
     app_settings: AppSettings,
@@ -178,6 +179,7 @@ impl RustmiusApp {
             sort_mode: app_settings.host_sort_mode,
             sort_menu_open: false,
             new_host_menu_open: false,
+            keychain_state: crate::ui::keychain::KeychainViewState::default(),
             titlebar_menu_open: false,
             settings_modal: SettingsModalState::default(),
             app_settings,
@@ -207,12 +209,19 @@ impl RustmiusApp {
         let content_size = ctx.content_rect().size();
         let avail = egui::vec2(content_size.x, (content_size.y - 40.0).max(100.0));
         let (cols, rows) = estimate_terminal_grid(ctx, self.app_settings.text_size, avail);
+        let keychain_key = match &host.auth {
+            crate::storage::AuthMethod::Keychain { key_id } => {
+                self.vault.keys.iter().find(|k| k.id == *key_id).cloned()
+            }
+            _ => None,
+        };
         let ssh = spawn_ssh_session(
             self.rt.handle(),
             host.clone(),
             cols as u32,
             rows as u32,
             self.vault.known_hosts.clone(),
+            keychain_key,
             ctx.clone(),
         );
         let initial_log = format!(
@@ -543,14 +552,28 @@ impl eframe::App for RustmiusApp {
                 .show_separator_line(false)
                 .frame(egui::Frame::NONE)
                 .show(ui, |ui| {
-                    render_sidebar(ui, &mut self.nav, self.app_settings.language)
+                    let prev_nav = self.nav;
+                    render_sidebar(ui, &mut self.nav, self.app_settings.language);
+                    if self.nav != prev_nav {
+                        self.panel_open = false;
+                        self.keychain_state.panel_mode =
+                            crate::ui::keychain::KeychainPanelMode::None;
+                    }
                 });
         }
 
         // ---- Host editor right panel (smooth slide-in/out)
         let anim_t =
             ctx.animate_bool_with_time(egui::Id::unique("host_panel_anim"), self.panel_open, 0.18);
-        if anim_t > 0.0 && self.active == ActiveTab::Vaults {
+        let _ = ctx.animate_bool_with_time(
+            egui::Id::unique("keychain_panel_anim"),
+            !matches!(
+                self.keychain_state.panel_mode,
+                crate::ui::keychain::KeychainPanelMode::None
+            ),
+            0.18,
+        );
+        if anim_t > 0.0 && self.active == ActiveTab::Vaults && self.nav == NavSection::Hosts {
             if let Some(m) = &mut self.modal {
                 let mut panel_action = HostModalAction::None;
                 let width = (324.0 * anim_t).max(1.0);
@@ -560,7 +583,8 @@ impl eframe::App for RustmiusApp {
                     .show_separator_line(false)
                     .frame(egui::Frame::NONE)
                     .show(ui, |ui| {
-                        panel_action = render_host_panel(ui, m, self.app_settings.language);
+                        panel_action =
+                            render_host_panel(ui, m, &self.vault.keys, self.app_settings.language);
                     });
 
                 match panel_action {
@@ -701,7 +725,93 @@ impl eframe::App for RustmiusApp {
                         }
                     }
                     NavSection::Keychain => {
-                        placeholder(ui, &format!("{} — {}", s.nav_keychain, s.coming_soon))
+                        let kc_action = crate::ui::keychain::render_keychain_view(
+                            ui,
+                            &self.vault.keys,
+                            &mut self.keychain_state,
+                        );
+                        match kc_action {
+                            crate::ui::keychain::KeychainAction::None => {}
+                            crate::ui::keychain::KeychainAction::Generate {
+                                label,
+                                key_type,
+                                ecdsa_bits,
+                                rsa_bits,
+                                passphrase,
+                                save_passphrase,
+                            } => match crate::storage::keychain::generate_ssh_key(
+                                label,
+                                key_type,
+                                ecdsa_bits,
+                                rsa_bits,
+                                passphrase.as_deref(),
+                                save_passphrase,
+                            ) {
+                                Ok(entry) => {
+                                    let id = entry.id;
+                                    self.vault.keys.push(entry);
+                                    self.keychain_state.selected_key_id = Some(id);
+                                    self.keychain_state.panel_mode =
+                                        crate::ui::keychain::KeychainPanelMode::None;
+                                    self.persist_vault(Some(ctx));
+                                }
+                                Err(err) => {
+                                    if let crate::ui::keychain::KeychainPanelMode::GenerateKey(
+                                        ref mut form,
+                                    ) = self.keychain_state.panel_mode
+                                    {
+                                        form.error = Some(format!("{err:#}"));
+                                    }
+                                }
+                            },
+                            crate::ui::keychain::KeychainAction::Import {
+                                label,
+                                private_key_pem,
+                                passphrase,
+                                save_passphrase,
+                            } => match crate::storage::keychain::import_ssh_key_pem(
+                                label,
+                                &private_key_pem,
+                                passphrase.as_deref(),
+                                save_passphrase,
+                            ) {
+                                Ok(entry) => {
+                                    let id = entry.id;
+                                    self.vault.keys.push(entry);
+                                    self.keychain_state.selected_key_id = Some(id);
+                                    self.keychain_state.panel_mode =
+                                        crate::ui::keychain::KeychainPanelMode::None;
+                                    self.persist_vault(Some(ctx));
+                                }
+                                Err(err) => {
+                                    if let crate::ui::keychain::KeychainPanelMode::ImportKey(
+                                        ref mut form,
+                                    ) = self.keychain_state.panel_mode
+                                    {
+                                        form.error = Some(format!("{err:#}"));
+                                    }
+                                }
+                            },
+                            crate::ui::keychain::KeychainAction::Rename { id, label } => {
+                                if let Some(entry) = self.vault.keys.iter_mut().find(|k| k.id == id)
+                                {
+                                    entry.label = label.trim().to_string();
+                                    entry.updated_at = chrono::Utc::now();
+                                    self.persist_vault(Some(ctx));
+                                }
+                            }
+                            crate::ui::keychain::KeychainAction::Delete(id) => {
+                                self.vault.keys.retain(|k| k.id != id);
+                                self.vault.deleted_keys.insert(id, chrono::Utc::now());
+                                if self.keychain_state.selected_key_id == Some(id) {
+                                    self.keychain_state.selected_key_id = None;
+                                }
+                                self.persist_vault(Some(ctx));
+                            }
+                            crate::ui::keychain::KeychainAction::CopyPublicKey(pub_key) => {
+                                ctx.copy_text(pub_key);
+                            }
+                        }
                     }
                     NavSection::PortForwarding => placeholder(
                         ui,
