@@ -2,7 +2,9 @@
 
 use crate::ui::icons::{self, IconStyle, fill, regular};
 use crate::ui::theme;
-use egui::{Align2, Color32, CornerRadius, Painter, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{
+    Align2, Color32, CornerRadius, Painter, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
+};
 
 pub const CARD_HEIGHT: f32 = 54.0;
 pub const CARD_CORNER_RADIUS: u8 = 10;
@@ -90,9 +92,12 @@ pub fn render_item_card(
     };
     let max_w = (rect.right() - tx - right_pad).max(40.0);
 
-    let label = ui
-        .painter()
-        .layout(title.to_string(), theme::medium(13.0), theme::TEXT_SIDEBAR, max_w);
+    let label = ui.painter().layout(
+        title.to_string(),
+        theme::medium(13.0),
+        theme::TEXT_SIDEBAR,
+        max_w,
+    );
     ui.painter()
         .galley(pos2(tx, rect.center().y - 16.0), label, theme::TEXT_SIDEBAR);
     ui.painter().text(
