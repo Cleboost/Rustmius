@@ -8,7 +8,7 @@
     "termius_version": "9.43.1",
     "os": "NixOS 27.05 (Axolotl)",
     "kernel": "7.3.9-xanmod1",
-    "cpu": "",
+    "cpu": "AMD Ryzen 7 5800H with Radeon Graphics",
     "cores": 16,
     "ram": "30Gi",
     "display_server": "wayland",

@@ -26,7 +26,7 @@ print_env() {
     echo "Date:     $(date -u +"%Y-%m-%dT%H:%M:%SZ")"
     echo "OS:       $(grep -m1 '^PRETTY_NAME=' /etc/os-release 2>/dev/null | cut -d= -f2- | tr -d '"' || uname -s)"
     echo "Kernel:   $(uname -r)"
-    echo "CPU:      $(lscpu 2>/dev/null | awk -F: '/Model name/ {gsub(/^ +/, "", $2); print $2; exit}' || uname -p)"
+    echo "CPU:      $(awk -F: '/^model name/ {gsub(/^ +/, "", $2); print $2; exit}' /proc/cpuinfo 2>/dev/null || uname -p)"
     echo "Cores:    $(nproc 2>/dev/null || echo unknown)"
     echo "RAM:      $(free -h 2>/dev/null | awk '/Mem:/ {print $2}' || echo unknown)"
     echo "Display:  ${XDG_SESSION_TYPE:-unknown}"
