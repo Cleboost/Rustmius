@@ -1,0 +1,14 @@
+{
+  "run_id": "2026-12-22_initial",
+  "date": "2026-12-22T12:22:40Z",
+  "git_commit": "2d3ad2d",
+  "git_branch": "benchmark",
+  "rustmius_version": "3.3.0",
+  "termius_version": "9.43.1",
+  "os": "NixOS 27.05 (Axolotl)",
+  "kernel": "7.3.9-xanmod1",
+  "cpu": "",
+  "cores": 16,
+  "ram": "30Gi",
+  "display_server": "wayland"
+}

@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Generate bench/results/HISTORY.md tracking Rustmius benchmark evolution across runs."""
+
+import csv
+import json
+import sys
+from pathlib import Path
+
+
+def load_csv_map(csv_path: Path):
+    out = {}
+    if not csv_path.is_file():
+        return out
+    with csv_path.open(newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            key = (row["app"].strip().lower(), row["scenario"].strip(), row["metric"].strip())
+            try:
+                out[key] = float(row["value"])
+            except ValueError:
+                pass
+    return out
+
+
+def fmt(val, unit=""):
+    if val is None:
+        return "—"
+    return f"{val:.2f}{unit}"
+
+
+def main() -> int:
+    runs_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("bench/results/runs")
+    if not runs_dir.is_dir():
+        print(f"Error: directory not found: {runs_dir}", file=sys.stderr)
+        return 1
+
+    run_dirs = sorted(p for p in runs_dir.iterdir() if p.is_dir())
+    if not run_dirs:
+        print("No benchmark runs found.", file=sys.stderr)
+        return 1
+
+    print("# Rustmius Benchmark History\n")
+    print("| Run | Date (UTC) | Commit | Rustmius | Disk (MB) | Idle PSS (MB) | Idle CPU (%) | 1 tab PSS | 5 tabs PSS | 10 tabs PSS | Termius 10 tabs PSS |")
+    print("| :--- | :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+
+    for rdir in run_dirs:
+        meta_path = rdir / "meta.json"
+        meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
+        data = load_csv_map(rdir / "results.csv")
+
+        date = meta.get("date", "—")[:10]
+        commit = meta.get("git_commit", "—")[:7]
+        version = meta.get("rustmius_version", "—")
+
+        disk = fmt(data.get(("rustmius", "disk", "size")))
+        idle_pss = fmt(data.get(("rustmius", "idle", "pss_avg")))
+        idle_cpu = fmt(data.get(("rustmius", "idle", "cpu_avg")))
+        t1_pss = fmt(data.get(("rustmius", "ssh_1tab", "pss_avg")))
+        t5_pss = fmt(data.get(("rustmius", "ssh_5tabs", "pss_avg")))
+        t10_pss = fmt(data.get(("rustmius", "ssh_10tabs", "pss_avg")))
+        term10_pss = fmt(data.get(("termius", "ssh_10tabs", "pss_avg")))
+
+        print(
+            f"| [`{rdir.name}`](runs/{rdir.name}/REPORT.md) | {date} | `{commit}` | {version} "
+            f"| {disk} | {idle_pss} | {idle_cpu} | {t1_pss} | {t5_pss} | {t10_pss} | {term10_pss} |"
+        )
+
+    print()
+    print("> Each run directory contains `meta.json` (hardware/OS/versions/commit), `results.csv`, and `REPORT.md`.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
