@@ -409,6 +409,28 @@ fn render_empty_state(
     }
 }
 
+pub fn cmp_hosts(a: &Host, b: &Host, mode: HostSortMode) -> std::cmp::Ordering {
+    match mode {
+        HostSortMode::Custom => std::cmp::Ordering::Equal,
+        HostSortMode::Az => a
+            .label
+            .to_ascii_lowercase()
+            .cmp(&b.label.to_ascii_lowercase()),
+        HostSortMode::Za => b
+            .label
+            .to_ascii_lowercase()
+            .cmp(&a.label.to_ascii_lowercase()),
+        HostSortMode::NewestFirst => b.updated_at.cmp(&a.updated_at),
+        HostSortMode::OldestFirst => a.updated_at.cmp(&b.updated_at),
+    }
+}
+
+pub fn sort_hosts(hosts: &mut [Host], mode: HostSortMode) {
+    if mode != HostSortMode::Custom {
+        hosts.sort_by(|a, b| cmp_hosts(a, b, mode));
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_cards(
     ui: &mut Ui,
@@ -421,12 +443,8 @@ fn render_cards(
     action: &mut HostGridAction,
 ) {
     let mut hosts: Vec<&Host> = vault.hosts.iter().collect();
-    match sort_mode {
-        HostSortMode::Custom => {}
-        HostSortMode::Az => hosts.sort_by_key(|h| h.label.to_ascii_lowercase()),
-        HostSortMode::Za => hosts.sort_by_key(|h| std::cmp::Reverse(h.label.to_ascii_lowercase())),
-        HostSortMode::NewestFirst => hosts.sort_by_key(|h| std::cmp::Reverse(h.updated_at)),
-        HostSortMode::OldestFirst => hosts.sort_by_key(|h| h.updated_at),
+    if sort_mode != HostSortMode::Custom {
+        hosts.sort_by(|a, b| cmp_hosts(a, b, sort_mode));
     }
 
     let inner = area.shrink2(vec2(13.0, 0.0));
@@ -476,6 +494,16 @@ fn render_cards(
             }
 
             let pointer_pos = ui.input(|i| i.pointer.interact_pos());
+            if drag_state.dragging_id.is_some()
+                && let Some(pos) = pointer_pos
+            {
+                let rel_x = (pos.x - grid.left()).max(0.0);
+                let rel_y = (pos.y - grid.top()).max(0.0);
+                let col = ((rel_x / (card_w + gap)).floor() as usize).min(cols - 1);
+                let row = (rel_y / (card_h + gap)).floor() as usize;
+                let candidate = (row * cols + col).min(hosts.len().saturating_sub(1));
+                drag_state.target_idx = Some(candidate);
+            }
             let mut drag_released = false;
             let mut dragged_card_label: Option<String> = None;
 
@@ -618,13 +646,6 @@ fn render_cards(
 
             if let Some(dragging_id) = drag_state.dragging_id {
                 if let Some(pos) = pointer_pos {
-                    let rel_x = (pos.x - grid.left()).max(0.0);
-                    let rel_y = (pos.y - grid.top()).max(0.0);
-                    let col = ((rel_x / (card_w + gap)).floor() as usize).min(cols - 1);
-                    let row = (rel_y / (card_h + gap)).floor() as usize;
-                    let candidate = (row * cols + col).min(hosts.len().saturating_sub(1));
-                    drag_state.target_idx = Some(candidate);
-
                     if let Some(label) = dragged_card_label {
                         let ghost_rect = Rect::from_center_size(pos, vec2(180.0, 36.0));
                         let fg = ui.ctx().layer_painter(egui::LayerId::new(

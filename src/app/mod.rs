@@ -15,7 +15,7 @@ use crate::storage::store::{
 use crate::storage::{Host, HostSource, OsKind, Vault};
 use crate::ui::background::paint_backdrop;
 use crate::ui::connecting::{ConnectingAction, render_connecting_screen};
-use crate::ui::host_grid::{HostGridAction, HostSortMode, HostViewMode, render_host_grid};
+use crate::ui::host_grid::{HostGridAction, HostSortMode, HostViewMode, render_host_grid, sort_hosts};
 use crate::ui::host_modal::{HostModalAction, HostModalState, render_host_panel};
 use crate::ui::settings_modal::{SettingsModalState, render_settings_modal};
 use crate::ui::sftp::{PaneViewInfo, SftpViewAction, render_sftp_view};
@@ -352,6 +352,12 @@ impl RustmiusApp {
         }
     }
 
+    fn persist_app_settings(&self) {
+        if let Err(err) = save_app_settings(&self.settings_path, &self.app_settings) {
+            tracing::error!(error = %err, "Failed to persist app settings");
+        }
+    }
+
     fn handle_host_action(&mut self, action: HostGridAction, ctx: &egui::Context) {
         match action {
             HostGridAction::Connect(host) => self.connect_host(host, ctx),
@@ -383,39 +389,14 @@ impl RustmiusApp {
                 self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
             }
             HostGridAction::ReorderHost { host_id, new_index } => {
-                match self.sort_mode {
-                    HostSortMode::Custom => {}
-                    HostSortMode::Az => {
-                        self.vault
-                            .hosts
-                            .sort_by_key(|h| h.label.to_ascii_lowercase());
-                    }
-                    HostSortMode::Za => {
-                        self.vault
-                            .hosts
-                            .sort_by_key(|h| std::cmp::Reverse(h.label.to_ascii_lowercase()));
-                    }
-                    HostSortMode::NewestFirst => {
-                        self.vault
-                            .hosts
-                            .sort_by_key(|h| std::cmp::Reverse(h.updated_at));
-                    }
-                    HostSortMode::OldestFirst => {
-                        self.vault.hosts.sort_by_key(|h| h.updated_at);
-                    }
-                }
+                sort_hosts(&mut self.vault.hosts, self.sort_mode);
                 if let Some(old_index) = self.vault.hosts.iter().position(|h| h.id == host_id) {
                     let host = self.vault.hosts.remove(old_index);
                     let target = new_index.min(self.vault.hosts.len());
                     self.vault.hosts.insert(target, host);
                     self.sort_mode = HostSortMode::Custom;
                     self.app_settings.host_sort_mode = HostSortMode::Custom;
-                    if let Err(err) = crate::storage::store::save_app_settings(
-                        &self.settings_path,
-                        &self.app_settings,
-                    ) {
-                        tracing::error!(error = %err, "Failed to persist app settings");
-                    }
+                    self.persist_app_settings();
                     self.persist_vault(Some(ctx));
                 }
             }
@@ -716,12 +697,7 @@ impl eframe::App for RustmiusApp {
                         );
                         if self.sort_mode != prev_sort_mode {
                             self.app_settings.host_sort_mode = self.sort_mode;
-                            if let Err(err) = crate::storage::store::save_app_settings(
-                                &self.settings_path,
-                                &self.app_settings,
-                            ) {
-                                tracing::error!(error = %err, "Failed to persist app settings");
-                            }
+                            self.persist_app_settings();
                         }
                     }
                     NavSection::Keychain => {
