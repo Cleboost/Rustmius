@@ -43,9 +43,20 @@ def main() -> int:
     print("| :--- | :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
 
     for rdir in run_dirs:
-        meta_path = rdir / "meta.json"
-        meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
-        data = load_csv_map(rdir / "results.csv")
+        json_path = rdir / "results.json"
+        if json_path.is_file():
+            payload = json.loads(json_path.read_text(encoding="utf-8"))
+            meta = payload.get("meta", {})
+            data = {}
+            for app, scenarios in payload.get("metrics", {}).items():
+                for scenario, metrics in scenarios.items():
+                    for metric, entry in metrics.items():
+                        val = entry["value"] if isinstance(entry, dict) else entry
+                        data[(app, scenario, metric)] = float(val)
+        else:
+            meta_path = rdir / "meta.json"
+            meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
+            data = load_csv_map(rdir / "results.csv")
 
         date = meta.get("date", "—")[:10]
         commit = meta.get("git_commit", "—")[:7]
