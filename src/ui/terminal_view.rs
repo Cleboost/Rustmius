@@ -200,7 +200,9 @@ pub fn render_terminal(
                 response.id,
                 egui::EventFilter {
                     tab: true,
-                    ..Default::default()
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                    escape: true,
                 },
             );
         });
