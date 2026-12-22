@@ -204,6 +204,28 @@ impl RustmiusApp {
         if initial_pull {
             app.spawn_pull(cc.egui_ctx.clone());
         }
+        #[cfg(feature = "bench")]
+        if let Ok(count_str) = std::env::var("RUSTMIUS_BENCH_TABS")
+            && let Ok(count) = count_str.parse::<usize>()
+        {
+            let hostname =
+                std::env::var("RUSTMIUS_BENCH_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
+            let port = std::env::var("RUSTMIUS_BENCH_PORT")
+                .ok()
+                .and_then(|p| p.parse::<u16>().ok())
+                .unwrap_or(2222);
+            let username =
+                std::env::var("RUSTMIUS_BENCH_USER").unwrap_or_else(|_| "dev".to_string());
+            let password =
+                std::env::var("RUSTMIUS_BENCH_PASSWORD").unwrap_or_else(|_| "dev".to_string());
+            for i in 0..count {
+                let mut host = Host::new(format!("Bench #{i}"), hostname.clone(), username.clone());
+                host.port = port;
+                host.auth = crate::storage::AuthMethod::Password;
+                host.password = Some(password.clone());
+                app.connect_host(host, &cc.egui_ctx);
+            }
+        }
         Ok(app)
     }
 

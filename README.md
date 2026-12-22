@@ -24,6 +24,23 @@
 
 ---
 
+## ⚡ Benchmarks (vs Termius)
+
+Measured on Linux (`AMD Ryzen 7 5800H`, NixOS, Wayland) — Rustmius `3.3.0` vs Termius `9.43.1`:
+
+| Metric | Rustmius | Termius | Improvement |
+| :--- | ---: | ---: | :--- |
+| **Disk size** | 17.57 MB (1 file) | 436.49 MB (185 files) | **24.8× smaller** |
+| **Processes** | 1 | 11 | **11× fewer** |
+| **Idle RAM (PSS)** | 113.62 MB | 601.07 MB | **5.3× lower** |
+| **Idle CPU** | 1.63 % | 67.47 % | **41.4× lower** |
+| **10 SSH tabs RAM (PSS)** | 447.05 MB | 787.94 MB | **1.8× lower** |
+| **10 SSH tabs CPU** | 4.69 % | 36.05 % | **7.7× lower** |
+
+See full charts and history in [bench/results/HISTORY.md](bench/results/HISTORY.md) or reproduce them with [bench/README.md](bench/README.md).
+
+---
+
 ## 📦 Installation
 
 ### Arch Linux (AUR)

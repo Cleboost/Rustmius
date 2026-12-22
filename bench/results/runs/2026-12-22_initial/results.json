@@ -1,0 +1,188 @@
+{
+  "meta": {
+    "run_id": "2026-12-22_initial",
+    "date": "2026-12-22T12:22:40Z",
+    "git_commit": "0cec860",
+    "git_branch": "benchmark",
+    "rustmius_version": "3.3.0",
+    "termius_version": "9.43.1",
+    "os": "NixOS 27.05 (Axolotl)",
+    "kernel": "7.3.9-xanmod1",
+    "cpu": "AMD Ryzen 7 5800H with Radeon Graphics",
+    "cores": 16,
+    "ram": "30Gi",
+    "display_server": "wayland",
+    "git_commit_full": "0cec860a50b41a6b2c2d44067f3d5a7353aa49e8",
+    "release_tag": "v3.3.0"
+  },
+  "metrics": {
+    "rustmius": {
+      "disk": {
+        "size": {
+          "value": 17.57,
+          "unit": "MB"
+        },
+        "file_count": {
+          "value": 1.0,
+          "unit": "files"
+        }
+      },
+      "idle": {
+        "rss_avg": {
+          "value": 189.32,
+          "unit": "MB"
+        },
+        "pss_avg": {
+          "value": 113.62,
+          "unit": "MB"
+        },
+        "cpu_avg": {
+          "value": 1.63,
+          "unit": "%"
+        },
+        "proc_count": {
+          "value": 1.0,
+          "unit": "procs"
+        }
+      },
+      "ssh_1tab": {
+        "rss_avg": {
+          "value": 223.58,
+          "unit": "MB"
+        },
+        "pss_avg": {
+          "value": 147.88,
+          "unit": "MB"
+        },
+        "cpu_avg": {
+          "value": 2.15,
+          "unit": "%"
+        },
+        "proc_count": {
+          "value": 1.0,
+          "unit": "procs"
+        }
+      },
+      "ssh_5tabs": {
+        "rss_avg": {
+          "value": 357.48,
+          "unit": "MB"
+        },
+        "pss_avg": {
+          "value": 281.78,
+          "unit": "MB"
+        },
+        "cpu_avg": {
+          "value": 3.3,
+          "unit": "%"
+        },
+        "proc_count": {
+          "value": 1.0,
+          "unit": "procs"
+        }
+      },
+      "ssh_10tabs": {
+        "rss_avg": {
+          "value": 522.75,
+          "unit": "MB"
+        },
+        "pss_avg": {
+          "value": 447.05,
+          "unit": "MB"
+        },
+        "cpu_avg": {
+          "value": 4.69,
+          "unit": "%"
+        },
+        "proc_count": {
+          "value": 1.0,
+          "unit": "procs"
+        }
+      }
+    },
+    "termius": {
+      "disk": {
+        "size": {
+          "value": 436.49,
+          "unit": "MB"
+        },
+        "file_count": {
+          "value": 185.0,
+          "unit": "files"
+        }
+      },
+      "idle": {
+        "rss_avg": {
+          "value": 1239.29,
+          "unit": "MB"
+        },
+        "pss_avg": {
+          "value": 601.07,
+          "unit": "MB"
+        },
+        "cpu_avg": {
+          "value": 67.47,
+          "unit": "%"
+        },
+        "proc_count": {
+          "value": 11.0,
+          "unit": "procs"
+        }
+      },
+      "ssh_1tab": {
+        "rss_avg": {
+          "value": 1272.79,
+          "unit": "MB"
+        },
+        "pss_avg": {
+          "value": 630.75,
+          "unit": "MB"
+        },
+        "cpu_avg": {
+          "value": 35.23,
+          "unit": "%"
+        },
+        "proc_count": {
+          "value": 11.0,
+          "unit": "procs"
+        }
+      },
+      "ssh_5tabs": {
+        "rss_avg": {
+          "value": 1357.33,
+          "unit": "MB"
+        },
+        "pss_avg": {
+          "value": 709.04,
+          "unit": "MB"
+        },
+        "cpu_avg": {
+          "value": 34.42,
+          "unit": "%"
+        },
+        "proc_count": {
+          "value": 11.0,
+          "unit": "procs"
+        }
+      },
+      "ssh_10tabs": {
+        "rss_avg": {
+          "value": 1436.57,
+          "unit": "MB"
+        },
+        "pss_avg": {
+          "value": 787.94,
+          "unit": "MB"
+        },
+        "cpu_avg": {
+          "value": 36.05,
+          "unit": "%"
+        },
+        "proc_count": {
+          "value": 11.0,
+          "unit": "procs"
+        }
+      }
+    }
+  }
+}

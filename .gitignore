@@ -9,3 +9,6 @@ packages/**/src/
 packages/**/*.tar.gz
 packages/**/*.tar.zst
 packages/**/*.pkg.tar.*
+
+# Benchmark generated payloads
+bench/workloads/
