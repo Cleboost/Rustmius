@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 400" width="760" height="400" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">
+  <rect width="760" height="400" rx="12" fill="#0d1117"/>
+  <rect x="1" y="1" width="758" height="398" rx="11" fill="none" stroke="#262c36" stroke-width="1"/>
+  <text x="70" y="34" fill="#e6edf3" font-size="18" font-weight="600">RAM Scaling — PSS (lower is better)</text>
+  <text x="70" y="54" fill="#8b949e" font-size="12">Run 2026-12-22_initial • Rustmius 3.3.0 vs Termius 9.43.1 • AMD Ryzen 7 5800H with Radeon Graphics</text>
+  <rect x="550" y="22" width="12" height="12" rx="3" fill="#10b981"/>
+  <text x="568" y="32" fill="#e6edf3" font-size="12">Rustmius</text>
+  <rect x="645" y="22" width="12" height="12" rx="3" fill="#64748b"/>
+  <text x="663" y="32" fill="#e6edf3" font-size="12">Termius</text>
+  <line x1="70" y1="342.0" x2="730" y2="342.0" stroke="#262c36" stroke-width="1"/>
+  <text x="60" y="346.0" fill="#8b949e" font-size="11" text-anchor="end">0</text>
+  <line x1="70" y1="290.0" x2="730" y2="290.0" stroke="#262c36" stroke-width="1"/>
+  <text x="60" y="294.0" fill="#8b949e" font-size="11" text-anchor="end">186</text>
+  <line x1="70" y1="238.0" x2="730" y2="238.0" stroke="#262c36" stroke-width="1"/>
+  <text x="60" y="242.0" fill="#8b949e" font-size="11" text-anchor="end">372</text>
+  <line x1="70" y1="186.0" x2="730" y2="186.0" stroke="#262c36" stroke-width="1"/>
+  <text x="60" y="190.0" fill="#8b949e" font-size="11" text-anchor="end">558</text>
+  <line x1="70" y1="134.0" x2="730" y2="134.0" stroke="#262c36" stroke-width="1"/>
+  <text x="60" y="138.0" fill="#8b949e" font-size="11" text-anchor="end">744</text>
+  <line x1="70" y1="82.0" x2="730" y2="82.0" stroke="#262c36" stroke-width="1"/>
+  <text x="60" y="86.0" fill="#8b949e" font-size="11" text-anchor="end">930</text>
+  <rect x="102.5" y="310.2" width="46.0" height="31.8" rx="4" fill="#10b981"/>
+  <rect x="156.5" y="173.9" width="46.0" height="168.1" rx="4" fill="#64748b"/>
+  <text x="125.5" y="304.2" fill="#10b981" font-size="11" font-weight="600" text-anchor="middle">113.6 MB</text>
+  <text x="179.5" y="167.9" fill="#8b949e" font-size="11" font-weight="600" text-anchor="middle">601.1 MB</text>
+  <text x="152.5" y="366" fill="#e6edf3" font-size="12" text-anchor="middle">Idle</text>
+  <rect x="267.5" y="300.6" width="46.0" height="41.4" rx="4" fill="#10b981"/>
+  <rect x="321.5" y="165.6" width="46.0" height="176.4" rx="4" fill="#64748b"/>
+  <text x="290.5" y="294.6" fill="#10b981" font-size="11" font-weight="600" text-anchor="middle">147.9 MB</text>
+  <text x="344.5" y="159.6" fill="#8b949e" font-size="11" font-weight="600" text-anchor="middle">630.8 MB</text>
+  <text x="317.5" y="366" fill="#e6edf3" font-size="12" text-anchor="middle">1 SSH tab</text>
+  <rect x="432.5" y="263.2" width="46.0" height="78.8" rx="4" fill="#10b981"/>
+  <rect x="486.5" y="143.7" width="46.0" height="198.3" rx="4" fill="#64748b"/>
+  <text x="455.5" y="257.2" fill="#10b981" font-size="11" font-weight="600" text-anchor="middle">281.8 MB</text>
+  <text x="509.5" y="137.7" fill="#8b949e" font-size="11" font-weight="600" text-anchor="middle">709.0 MB</text>
+  <text x="482.5" y="366" fill="#e6edf3" font-size="12" text-anchor="middle">5 SSH tabs</text>
+  <rect x="597.5" y="217.0" width="46.0" height="125.0" rx="4" fill="#10b981"/>
+  <rect x="651.5" y="121.7" width="46.0" height="220.3" rx="4" fill="#64748b"/>
+  <text x="620.5" y="211.0" fill="#10b981" font-size="11" font-weight="600" text-anchor="middle">447.1 MB</text>
+  <text x="674.5" y="115.7" fill="#8b949e" font-size="11" font-weight="600" text-anchor="middle">787.9 MB</text>
+  <text x="647.5" y="366" fill="#e6edf3" font-size="12" text-anchor="middle">10 SSH tabs</text>
+  <line x1="70" y1="342" x2="730" y2="342" stroke="#8b949e" stroke-width="1"/>
+</svg>

@@ -22,3 +22,11 @@
 | `ssh_5tabs` | `rss_avg` | 357.48 MB | 1357.33 MB | **3.8× lower** (Rustmius) |
 
 > Lower is better for size, file count, RAM (PSS/RSS), CPU%, process count, and elapsed time.
+
+## Charts
+
+![RAM Scaling — PSS](charts/ram_pss.svg)
+
+![CPU Usage](charts/cpu_usage.svg)
+
+![Disk Footprint](charts/disk_footprint.svg)

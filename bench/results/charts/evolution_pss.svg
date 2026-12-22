@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 380" width="760" height="380" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">
+  <rect width="760" height="380" rx="12" fill="#0d1117"/>
+  <rect x="1" y="1" width="758" height="378" rx="11" fill="none" stroke="#262c36" stroke-width="1"/>
+  <text x="70" y="34" fill="#e6edf3" font-size="18" font-weight="600">Rustmius PSS Evolution Across Runs</text>
+  <text x="70" y="54" fill="#8b949e" font-size="12">Lower is better — compares Idle and 10 SSH tabs across benchmark runs</text>
+  <rect x="525" y="22" width="12" height="12" rx="3" fill="#10b981"/>
+  <text x="543" y="32" fill="#e6edf3" font-size="12">Idle PSS</text>
+  <rect x="625" y="22" width="12" height="12" rx="3" fill="#38bdf8"/>
+  <text x="643" y="32" fill="#e6edf3" font-size="12">10 tabs PSS</text>
+  <line x1="70" y1="318.0" x2="720" y2="318.0" stroke="#262c36" stroke-width="1"/>
+  <text x="60" y="322.0" fill="#8b949e" font-size="11" text-anchor="end">0</text>
+  <line x1="70" y1="270.8" x2="720" y2="270.8" stroke="#262c36" stroke-width="1"/>
+  <text x="60" y="274.8" fill="#8b949e" font-size="11" text-anchor="end">107</text>
+  <line x1="70" y1="223.6" x2="720" y2="223.6" stroke="#262c36" stroke-width="1"/>
+  <text x="60" y="227.6" fill="#8b949e" font-size="11" text-anchor="end">215</text>
+  <line x1="70" y1="176.4" x2="720" y2="176.4" stroke="#262c36" stroke-width="1"/>
+  <text x="60" y="180.4" fill="#8b949e" font-size="11" text-anchor="end">322</text>
+  <line x1="70" y1="129.2" x2="720" y2="129.2" stroke="#262c36" stroke-width="1"/>
+  <text x="60" y="133.2" fill="#8b949e" font-size="11" text-anchor="end">429</text>
+  <line x1="70" y1="82.0" x2="720" y2="82.0" stroke="#262c36" stroke-width="1"/>
+  <text x="60" y="86.0" fill="#8b949e" font-size="11" text-anchor="end">536</text>
+  <circle cx="395.0" cy="268.0" r="5" fill="#10b981"/>
+  <text x="395.0" y="258.0" fill="#10b981" font-size="11" font-weight="600" text-anchor="middle">113.6 MB</text>
+  <circle cx="395.0" cy="121.3" r="5" fill="#38bdf8"/>
+  <text x="395.0" y="111.3" fill="#38bdf8" font-size="11" font-weight="600" text-anchor="middle">447.1 MB</text>
+  <text x="395.0" y="342" fill="#e6edf3" font-size="12" text-anchor="middle">2026-12-22_initial</text>
+  <line x1="70" y1="318" x2="720" y2="318" stroke="#8b949e" stroke-width="1"/>
+</svg>

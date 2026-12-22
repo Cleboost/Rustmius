@@ -7,37 +7,14 @@
 
 ## Latest Run Charts (`2026-12-22_initial`)
 
-```mermaid
-xychart-beta
-  title "RAM Scaling — PSS (MB, lower is better)"
-  x-axis ["Idle (R)", "Idle (T)", "1 tab (R)", "1 tab (T)", "5 tabs (R)", "5 tabs (T)", "10 tabs (R)", "10 tabs (T)"]
-  y-axis "PSS (MB)"
-  bar [113.6, 601.1, 147.9, 630.8, 281.8, 709.0, 447.1, 787.9]
-```
+![RAM Scaling — PSS](runs/2026-12-22_initial/charts/ram_pss.svg)
 
-> `(R)` = Rustmius, `(T)` = Termius.
+![CPU Usage](runs/2026-12-22_initial/charts/cpu_usage.svg)
 
-```mermaid
-xychart-beta
-  title "CPU Usage (%, lower is better)"
-  x-axis ["Idle (R)", "Idle (T)", "1 tab (R)", "1 tab (T)", "5 tabs (R)", "5 tabs (T)", "10 tabs (R)", "10 tabs (T)"]
-  y-axis "CPU (%)"
-  bar [1.63, 67.47, 2.15, 35.23, 3.30, 34.42, 4.69, 36.05]
-```
+![Disk Footprint](runs/2026-12-22_initial/charts/disk_footprint.svg)
 
-> `(R)` = Rustmius, `(T)` = Termius.
+## Evolution Across Runs
 
-## Rustmius Evolution Across Runs
-
-```mermaid
-xychart-beta
-  title "Rustmius PSS Evolution (MB, lower is better)"
-  x-axis ["2026-12-22_initial"]
-  y-axis "PSS (MB)"
-  line [113.6]
-  line [447.1]
-```
-
-> Line 1 = Idle PSS, Line 2 = 10 tabs PSS.
+![Rustmius PSS Evolution](charts/evolution_pss.svg)
 
 > Each run directory contains `results.json` (metadata + metrics), `meta.json`, `results.csv`, and `REPORT.md`.

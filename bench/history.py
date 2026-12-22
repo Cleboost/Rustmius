@@ -85,52 +85,11 @@ def main() -> int:
     t_cpu = [latest_data.get(("termius", s, "cpu_avg"), 0) for s in scenarios]
 
     print(f"\n## Latest Run Charts (`{latest_name}`)\n")
-    paired_labels = []
-    paired_pss = []
-    paired_cpu = []
-    for label, s in [("Idle", "idle"), ("1 tab", "ssh_1tab"), ("5 tabs", "ssh_5tabs"), ("10 tabs", "ssh_10tabs")]:
-        paired_labels.extend([f'"{label} (R)"', f'"{label} (T)"'])
-        paired_pss.extend([
-            f"{latest_data.get(('rustmius', s, 'pss_avg'), 0):.1f}",
-            f"{latest_data.get(('termius', s, 'pss_avg'), 0):.1f}",
-        ])
-        paired_cpu.extend([
-            f"{latest_data.get(('rustmius', s, 'cpu_avg'), 0):.2f}",
-            f"{latest_data.get(('termius', s, 'cpu_avg'), 0):.2f}",
-        ])
-
-    print("```mermaid")
-    print("xychart-beta")
-    print('  title "RAM Scaling — PSS (MB, lower is better)"')
-    print(f"  x-axis [{', '.join(paired_labels)}]")
-    print('  y-axis "PSS (MB)"')
-    print(f"  bar [{', '.join(paired_pss)}]")
-    print("```\n")
-    print("> `(R)` = Rustmius, `(T)` = Termius.\n")
-
-    print("```mermaid")
-    print("xychart-beta")
-    print('  title "CPU Usage (%, lower is better)"')
-    print(f"  x-axis [{', '.join(paired_labels)}]")
-    print('  y-axis "CPU (%)"')
-    print(f"  bar [{', '.join(paired_cpu)}]")
-    print("```\n")
-    print("> `(R)` = Rustmius, `(T)` = Termius.\n")
-
-    if len(rows) >= 1:
-        labels = [f'"{name}"' for name, _, _ in rows]
-        evo_idle = [d.get(("rustmius", "idle", "pss_avg"), 0) for _, d, _ in rows]
-        evo_10 = [d.get(("rustmius", "ssh_10tabs", "pss_avg"), 0) for _, d, _ in rows]
-        print("## Rustmius Evolution Across Runs\n")
-        print("```mermaid")
-        print("xychart-beta")
-        print('  title "Rustmius PSS Evolution (MB, lower is better)"')
-        print(f"  x-axis [{', '.join(labels)}]")
-        print('  y-axis "PSS (MB)"')
-        print(f"  line [{', '.join(f'{v:.1f}' for v in evo_idle)}]")
-        print(f"  line [{', '.join(f'{v:.1f}' for v in evo_10)}]")
-        print("```\n")
-        print("> Line 1 = Idle PSS, Line 2 = 10 tabs PSS.\n")
+    print(f"![RAM Scaling — PSS](runs/{latest_name}/charts/ram_pss.svg)\n")
+    print(f"![CPU Usage](runs/{latest_name}/charts/cpu_usage.svg)\n")
+    print(f"![Disk Footprint](runs/{latest_name}/charts/disk_footprint.svg)\n")
+    print("## Evolution Across Runs\n")
+    print("![Rustmius PSS Evolution](charts/evolution_pss.svg)\n")
 
     print("> Each run directory contains `results.json` (metadata + metrics), `meta.json`, `results.csv`, and `REPORT.md`.")
     return 0
