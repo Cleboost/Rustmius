@@ -7,7 +7,7 @@ use crate::ui::icons::{self, IconStyle, bold, regular};
 use crate::ui::theme;
 use egui::{
     Align, Align2, Color32, CornerRadius, Frame, Layout, Margin, Rect, RichText, Sense, Stroke,
-    StrokeKind, TextEdit, Ui, Vec2, pos2, vec2,
+    TextEdit, Ui, Vec2, pos2, vec2,
 };
 use uuid::Uuid;
 
@@ -517,52 +517,35 @@ fn render_keys_list(ui: &mut Ui, keys: &[&SshKeyEntry], state: &mut KeychainView
     });
 }
 
-fn render_key_card(ui: &mut Ui, title: &str, subtitle: &str, selected: bool) -> egui::Response {
-    let width = ui.available_width().min(360.0);
-    let (rect, resp) = ui.allocate_exact_size(vec2(width, 54.0), Sense::click());
-    let stroke = if selected {
-        Stroke::new(1.5_f32, ACCENT_BLUE)
-    } else if resp.hovered() {
-        Stroke::new(1.0_f32, theme::shade(36))
-    } else {
-        Stroke::new(1.0_f32, theme::SEPARATOR)
-    };
-    ui.painter().rect(
-        rect,
-        CornerRadius::same(10),
-        Color32::from_rgba_unmultiplied(255, 255, 255, 160),
-        stroke,
-        StrokeKind::Inside,
-    );
-
-    let badge = Rect::from_min_size(pos2(rect.left() + 10.0, rect.top() + 9.0), vec2(36.0, 36.0));
-    ui.painter()
-        .rect_filled(badge, CornerRadius::same(8), KEY_BADGE_BG);
+fn paint_key_badge(painter: &egui::Painter, badge: Rect) {
+    painter.rect_filled(badge, CornerRadius::same(8), KEY_BADGE_BG);
     icons::paint(
-        ui.painter(),
+        painter,
         badge.center(),
         regular::KEY,
         17.0,
         Color32::WHITE,
         IconStyle::Regular,
     );
+}
 
-    ui.painter().text(
-        pos2(badge.right() + 12.0, rect.top() + 19.0),
-        Align2::LEFT_CENTER,
+fn render_key_card(ui: &mut Ui, title: &str, subtitle: &str, selected: bool) {
+    let width = ui.available_width().min(360.0);
+    let (rect, _) = ui.allocate_exact_size(
+        vec2(width, crate::ui::item_card::CARD_HEIGHT),
+        Sense::hover(),
+    );
+    crate::ui::item_card::render_item_card(
+        ui,
+        "key_preview",
+        rect,
         title,
-        theme::medium(13.0),
-        theme::TEXT_SIDEBAR,
-    );
-    ui.painter().text(
-        pos2(badge.right() + 12.0, rect.top() + 36.0),
-        Align2::LEFT_CENTER,
         subtitle,
-        theme::regular(11.5),
-        theme::TEXT_MUTED,
+        selected,
+        false,
+        false,
+        paint_key_badge,
     );
-
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 fn render_key_card_with_actions(
@@ -573,67 +556,22 @@ fn render_key_card_with_actions(
     selected: bool,
 ) -> (bool, bool, bool) {
     let width = ui.available_width().min(360.0);
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 54.0), Sense::hover());
-
-    let card_resp = ui
-        .interact(rect, ui.scope_id().with((id, "card")), Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-
-    let stroke = if selected {
-        Stroke::new(1.5_f32, ACCENT_BLUE)
-    } else if card_resp.hovered() {
-        Stroke::new(1.0_f32, theme::shade(36))
-    } else {
-        Stroke::new(1.0_f32, theme::SEPARATOR)
-    };
-    ui.painter().rect(
-        rect,
-        CornerRadius::same(10),
-        Color32::from_rgba_unmultiplied(255, 255, 255, 160),
-        stroke,
-        StrokeKind::Inside,
+    let (rect, _) = ui.allocate_exact_size(
+        vec2(width, crate::ui::item_card::CARD_HEIGHT),
+        Sense::hover(),
     );
-
-    let badge = Rect::from_min_size(pos2(rect.left() + 10.0, rect.top() + 9.0), vec2(36.0, 36.0));
-    ui.painter()
-        .rect_filled(badge, CornerRadius::same(8), KEY_BADGE_BG);
-    icons::paint(
-        ui.painter(),
-        badge.center(),
-        regular::KEY,
-        17.0,
-        Color32::WHITE,
-        IconStyle::Regular,
-    );
-
-    ui.painter().text(
-        pos2(badge.right() + 12.0, rect.top() + 19.0),
-        Align2::LEFT_CENTER,
-        title,
-        theme::medium(13.0),
-        theme::TEXT_SIDEBAR,
-    );
-    ui.painter().text(
-        pos2(badge.right() + 12.0, rect.top() + 36.0),
-        Align2::LEFT_CENTER,
-        subtitle,
-        theme::regular(11.5),
-        theme::TEXT_MUTED,
-    );
-
-    let actions = crate::ui::item_card::render_card_actions(
+    let resp = crate::ui::item_card::render_item_card(
         ui,
         id,
         rect,
+        title,
+        subtitle,
+        selected,
         true,
-        card_resp.hovered() || selected,
+        true,
+        paint_key_badge,
     );
-
-    (
-        card_resp.clicked() && !actions.edit_clicked && !actions.delete_clicked,
-        actions.edit_clicked,
-        actions.delete_clicked,
-    )
+    (resp.clicked, resp.edit_clicked, resp.delete_clicked)
 }
 
 fn render_right_panel(
