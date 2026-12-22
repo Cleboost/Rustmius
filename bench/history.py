@@ -42,6 +42,7 @@ def main() -> int:
     print("| Run | Date (UTC) | Commit | Rustmius | Disk (MB) | Idle PSS (MB) | Idle CPU (%) | 1 tab PSS | 5 tabs PSS | 10 tabs PSS | Termius 10 tabs PSS |")
     print("| :--- | :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
 
+    rows = []
     for rdir in run_dirs:
         json_path = rdir / "results.json"
         if json_path.is_file():
@@ -70,13 +71,56 @@ def main() -> int:
         t10_pss = fmt(data.get(("rustmius", "ssh_10tabs", "pss_avg")))
         term10_pss = fmt(data.get(("termius", "ssh_10tabs", "pss_avg")))
 
+        rows.append((rdir.name, data, meta))
         print(
             f"| [`{rdir.name}`](runs/{rdir.name}/REPORT.md) | {date} | `{commit}` | {version} "
             f"| {disk} | {idle_pss} | {idle_cpu} | {t1_pss} | {t5_pss} | {t10_pss} | {term10_pss} |"
         )
 
-    print()
-    print("> Each run directory contains `meta.json` (hardware/OS/versions/commit), `results.csv`, and `REPORT.md`.")
+    latest_name, latest_data, _ = rows[-1]
+    scenarios = ["idle", "ssh_1tab", "ssh_5tabs", "ssh_10tabs"]
+    r_pss = [latest_data.get(("rustmius", s, "pss_avg"), 0) for s in scenarios]
+    t_pss = [latest_data.get(("termius", s, "pss_avg"), 0) for s in scenarios]
+    r_cpu = [latest_data.get(("rustmius", s, "cpu_avg"), 0) for s in scenarios]
+    t_cpu = [latest_data.get(("termius", s, "cpu_avg"), 0) for s in scenarios]
+
+    print(f"\n## Latest Run Charts (`{latest_name}`)\n")
+    print("```mermaid")
+    print("xychart-beta")
+    print('  title "RAM Scaling — PSS (MB, lower is better)"')
+    print('  x-axis ["Idle", "1 tab", "5 tabs", "10 tabs"]')
+    print('  y-axis "PSS (MB)"')
+    print(f"  bar [{', '.join(f'{v:.1f}' for v in r_pss)}]")
+    print(f"  bar [{', '.join(f'{v:.1f}' for v in t_pss)}]")
+    print("```\n")
+    print("> Bar 1 = Rustmius, Bar 2 = Termius.\n")
+
+    print("```mermaid")
+    print("xychart-beta")
+    print('  title "CPU Usage (%, lower is better)"')
+    print('  x-axis ["Idle", "1 tab", "5 tabs", "10 tabs"]')
+    print('  y-axis "CPU (%)"')
+    print(f"  bar [{', '.join(f'{v:.2f}' for v in r_cpu)}]")
+    print(f"  bar [{', '.join(f'{v:.2f}' for v in t_cpu)}]")
+    print("```\n")
+    print("> Bar 1 = Rustmius, Bar 2 = Termius.\n")
+
+    if len(rows) >= 1:
+        labels = [f'"{name}"' for name, _, _ in rows]
+        evo_idle = [d.get(("rustmius", "idle", "pss_avg"), 0) for _, d, _ in rows]
+        evo_10 = [d.get(("rustmius", "ssh_10tabs", "pss_avg"), 0) for _, d, _ in rows]
+        print("## Rustmius Evolution Across Runs\n")
+        print("```mermaid")
+        print("xychart-beta")
+        print('  title "Rustmius PSS Evolution (MB, lower is better)"')
+        print(f"  x-axis [{', '.join(labels)}]")
+        print('  y-axis "PSS (MB)"')
+        print(f"  line [{', '.join(f'{v:.1f}' for v in evo_idle)}]")
+        print(f"  line [{', '.join(f'{v:.1f}' for v in evo_10)}]")
+        print("```\n")
+        print("> Line 1 = Idle PSS, Line 2 = 10 tabs PSS.\n")
+
+    print("> Each run directory contains `results.json` (metadata + metrics), `meta.json`, `results.csv`, and `REPORT.md`.")
     return 0
 
 
