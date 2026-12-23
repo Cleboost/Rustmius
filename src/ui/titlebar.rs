@@ -613,7 +613,7 @@ pub fn render_titlebar(
 
                             ui.add_space(6.0);
                             let mode_key = egui::Id::unique(("titlebar_share_mode_rw", sid));
-                            let is_rw = ctx.data(|d| d.get_temp::<bool>(mode_key)).unwrap_or(true);
+                            let is_rw = ctx.data(|d| d.get_temp::<bool>(mode_key)).unwrap_or(false);
                             let (mr, mresp) = ui.allocate_exact_size(vec2(52.0, 26.0), Sense::click());
                             let mresp = mresp.on_hover_cursor(egui::CursorIcon::PointingHand);
                             let mbg = if is_rw {
@@ -653,6 +653,44 @@ pub fn render_titlebar(
                                     });
                                     action = TitlebarAction::SetSessionShareMode(sid, next);
                                 }
+                            });
+                        } else {
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let my_mode_key = egui::Id::unique(("titlebar_guest_my_mode", sid));
+                                let is_rw =
+                                    ctx.data(|d| d.get_temp::<bool>(my_mode_key)).unwrap_or(false);
+                                let (mr, _) =
+                                    ui.allocate_exact_size(vec2(52.0, 26.0), Sense::hover());
+                                let mbg = if is_rw {
+                                    Color32::from_rgb(0x78, 0x35, 0x0F)
+                                } else {
+                                    Color32::from_rgb(0x14, 0x53, 0x2D)
+                                };
+                                let mfg = if is_rw {
+                                    Color32::from_rgb(0xFC, 0xD3, 0x4D)
+                                } else {
+                                    Color32::from_rgb(0x86, 0xEF, 0xAC)
+                                };
+                                ui.painter().rect_filled(mr, CornerRadius::same(6), mbg);
+                                icons::paint(
+                                    ui.painter(),
+                                    pos2(mr.left() + 13.0, mr.center().y),
+                                    if is_rw {
+                                        regular::PENCIL_SIMPLE
+                                    } else {
+                                        regular::EYE
+                                    },
+                                    12.0,
+                                    mfg,
+                                    IconStyle::Regular,
+                                );
+                                ui.painter().text(
+                                    pos2(mr.left() + 24.0, mr.center().y),
+                                    Align2::LEFT_CENTER,
+                                    if is_rw { "RW" } else { "RO" },
+                                    theme::medium(11.5),
+                                    mfg,
+                                );
                             });
                         }
                     });
@@ -875,58 +913,52 @@ pub fn render_titlebar(
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
+                                        let (pr, presp) = ui.allocate_exact_size(
+                                            vec2(48.0, 22.0),
+                                            if popup_can_share {
+                                                Sense::click()
+                                            } else {
+                                                Sense::hover()
+                                            },
+                                        );
+                                        let pbg = if peer_rw {
+                                            Color32::from_rgb(0x78, 0x35, 0x0F)
+                                        } else {
+                                            Color32::from_rgb(0x14, 0x53, 0x2D)
+                                        };
+                                        let pfg = if peer_rw {
+                                            Color32::from_rgb(0xFC, 0xD3, 0x4D)
+                                        } else {
+                                            Color32::from_rgb(0x86, 0xEF, 0xAC)
+                                        };
+                                        ui.painter().rect_filled(pr, CornerRadius::same(5), pbg);
+                                        icons::paint(
+                                            ui.painter(),
+                                            pos2(pr.left() + 12.0, pr.center().y),
+                                            if peer_rw {
+                                                regular::PENCIL_SIMPLE
+                                            } else {
+                                                regular::EYE
+                                            },
+                                            11.0,
+                                            pfg,
+                                            IconStyle::Regular,
+                                        );
+                                        ui.painter().text(
+                                            pos2(pr.left() + 22.0, pr.center().y),
+                                            Align2::LEFT_CENTER,
+                                            if peer_rw { "RW" } else { "RO" },
+                                            theme::medium(11.0),
+                                            pfg,
+                                        );
                                         if popup_can_share {
-                                            let (pr, presp) = ui.allocate_exact_size(
-                                                vec2(48.0, 22.0),
-                                                Sense::click(),
-                                            );
                                             let presp = presp
                                                 .on_hover_cursor(egui::CursorIcon::PointingHand);
-                                            let pbg = if peer_rw {
-                                                Color32::from_rgb(0x78, 0x35, 0x0F)
-                                            } else {
-                                                Color32::from_rgb(0x14, 0x53, 0x2D)
-                                            };
-                                            let pfg = if peer_rw {
-                                                Color32::from_rgb(0xFC, 0xD3, 0x4D)
-                                            } else {
-                                                Color32::from_rgb(0x86, 0xEF, 0xAC)
-                                            };
-                                            ui.painter().rect_filled(
-                                                pr,
-                                                CornerRadius::same(5),
-                                                pbg,
-                                            );
-                                            icons::paint(
-                                                ui.painter(),
-                                                pos2(pr.left() + 12.0, pr.center().y),
-                                                if peer_rw {
-                                                    regular::PENCIL_SIMPLE
-                                                } else {
-                                                    regular::EYE
-                                                },
-                                                11.0,
-                                                pfg,
-                                                IconStyle::Regular,
-                                            );
-                                            ui.painter().text(
-                                                pos2(pr.left() + 22.0, pr.center().y),
-                                                Align2::LEFT_CENTER,
-                                                if peer_rw { "RW" } else { "RO" },
-                                                theme::medium(11.0),
-                                                pfg,
-                                            );
                                             if presp.clicked() {
                                                 action = TitlebarAction::SetPeerShareMode(
                                                     sid, peer_id, !peer_rw,
                                                 );
                                             }
-                                        } else {
-                                            ui.label(
-                                                egui::RichText::new("Guest")
-                                                    .font(theme::medium(11.0))
-                                                    .color(Color32::from_rgb(0x6B, 0x72, 0x80)),
-                                            );
                                         }
                                     },
                                 );

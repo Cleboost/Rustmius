@@ -587,7 +587,7 @@ impl RustmiusApp {
             SessionTransport::Serial { cmd_tx, .. } => cmd_tx.clone(),
         };
         let mode_key = egui::Id::unique(("titlebar_share_mode_rw", id));
-        let is_rw = ctx.data(|d| d.get_temp::<bool>(mode_key)).unwrap_or(true);
+        let is_rw = ctx.data(|d| d.get_temp::<bool>(mode_key)).unwrap_or(false);
         let initial_mode = if is_rw {
             crate::core::multiplayer::ShareMode::Rw
         } else {
@@ -1126,27 +1126,45 @@ impl eframe::App for RustmiusApp {
             });
             let peers_key = egui::Id::unique(("titlebar_share_peers", t.id));
             let guest_host_key = egui::Id::unique(("titlebar_guest_host", t.id));
+            let guest_my_mode_key = egui::Id::unique(("titlebar_guest_my_mode", t.id));
             if t.is_guest {
                 let room = t
                     .guest_room_state
                     .as_ref()
                     .and_then(|rs| rs.lock().unwrap_or_else(|e| e.into_inner()).clone());
-                let (guest_host, peers): (
+                let (guest_host, peers, guest_my_mode_rw): (
                     Option<(String, Option<String>)>,
                     Vec<(Uuid, String, Option<String>, bool)>,
+                    bool,
                 ) = match room {
-                    Some(rs) => (
-                        Some((rs.host_nickname, rs.host_github)),
-                        rs.peers
-                            .into_iter()
-                            .map(|p| (Uuid::nil(), p.nickname, p.github_username, false))
-                            .collect(),
-                    ),
-                    None => (None, Vec::new()),
+                    Some(rs) => {
+                        let host = if rs.host_nickname.is_empty() {
+                            None
+                        } else {
+                            Some((rs.host_nickname, rs.host_github))
+                        };
+                        (
+                            host,
+                            rs.peers
+                                .into_iter()
+                                .map(|p| {
+                                    (
+                                        p.id,
+                                        p.nickname,
+                                        p.github_username,
+                                        p.mode == crate::core::multiplayer::ShareMode::Rw,
+                                    )
+                                })
+                                .collect(),
+                            rs.my_mode == crate::core::multiplayer::ShareMode::Rw,
+                        )
+                    }
+                    None => (None, Vec::new(), false),
                 };
                 ctx.data_mut(|d| {
                     d.insert_temp(guest_host_key, guest_host);
                     d.insert_temp(peers_key, peers);
+                    d.insert_temp(guest_my_mode_key, guest_my_mode_rw);
                 });
             } else {
                 let peers: Vec<(Uuid, String, Option<String>, bool)> = t
@@ -1168,6 +1186,7 @@ impl eframe::App for RustmiusApp {
                     .unwrap_or_default();
                 ctx.data_mut(|d| {
                     d.remove::<Option<(String, Option<String>)>>(guest_host_key);
+                    d.remove::<bool>(guest_my_mode_key);
                     d.insert_temp(peers_key, peers);
                 });
             }
@@ -1390,6 +1409,18 @@ impl eframe::App for RustmiusApp {
                                     SessionTransport::Ssh(ssh) => &ssh.cmd_tx,
                                     SessionTransport::Serial { cmd_tx, .. } => cmd_tx,
                                 };
+                                let guest_read_only = tab.is_guest
+                                    && tab
+                                        .guest_room_state
+                                        .as_ref()
+                                        .and_then(|rs| {
+                                            rs.lock()
+                                                .unwrap_or_else(|e| e.into_inner())
+                                                .as_ref()
+                                                .map(|r| r.my_mode)
+                                        })
+                                        .unwrap_or(crate::core::multiplayer::ShareMode::Ro)
+                                        == crate::core::multiplayer::ShareMode::Ro;
                                 render_terminal(
                                     ui,
                                     &mut tab.terminal,
@@ -1398,6 +1429,7 @@ impl eframe::App for RustmiusApp {
                                     self.app_settings.copy_on_select,
                                     self.app_settings.bright_bold,
                                     self.app_settings.language,
+                                    guest_read_only,
                                 );
                             });
                         } else {

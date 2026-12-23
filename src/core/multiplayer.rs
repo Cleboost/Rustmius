@@ -4,6 +4,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use iroh::{Endpoint, EndpointAddr, endpoint::presets};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -26,9 +27,10 @@ fn default_protocol_version() -> u8 {
     PROTOCOL_VERSION
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ShareMode {
+    #[default]
     Ro,
     Rw,
 }
@@ -123,8 +125,12 @@ pub fn github_avatar_url(username: &str) -> String {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoomPeer {
+    #[serde(default)]
+    pub id: Uuid,
     pub nickname: String,
     pub github_username: Option<String>,
+    #[serde(default)]
+    pub mode: ShareMode,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,6 +138,7 @@ pub struct RoomState {
     pub host_nickname: String,
     pub host_github: Option<String>,
     pub peers: Vec<RoomPeer>,
+    pub my_mode: ShareMode,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -163,6 +170,9 @@ pub enum WireMsg {
         host_nickname: String,
         host_github: Option<String>,
         peers: Vec<RoomPeer>,
+    },
+    ModeChanged {
+        mode: ShareMode,
     },
     Close,
 }
@@ -339,6 +349,10 @@ pub struct ShareHost {
     #[allow(dead_code)]
     peer_count: Arc<AtomicUsize>,
     peers: Arc<Mutex<Vec<PeerInfo>>>,
+    peer_mode_txs: Arc<Mutex<HashMap<Uuid, mpsc::UnboundedSender<ShareMode>>>>,
+    room_tx: broadcast::Sender<WireMsg>,
+    host_nickname: String,
+    host_github: Option<String>,
     endpoint: Endpoint,
     rt: tokio::runtime::Handle,
     abort_handle: tokio::task::AbortHandle,
@@ -357,16 +371,52 @@ impl ShareHost {
     pub fn set_default_mode(&mut self, mode: ShareMode) {
         self.mode = mode;
         *self.default_mode.lock().unwrap_or_else(|e| e.into_inner()) = mode;
-        let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
-        for p in peers.iter_mut() {
-            p.mode = mode;
+        let peer_ids: Vec<Uuid> = {
+            let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+            for p in peers.iter_mut() {
+                p.mode = mode;
+            }
+            peers.iter().map(|p| p.id).collect()
+        };
+        {
+            let txs = self.peer_mode_txs.lock().unwrap_or_else(|e| e.into_inner());
+            for id in peer_ids {
+                if let Some(tx) = txs.get(&id) {
+                    let _ = tx.send(mode);
+                }
+            }
         }
+        let _ = self.room_tx.send(build_room_state_msg(
+            &self.host_nickname,
+            &self.host_github,
+            &self.peers,
+        ));
     }
 
     pub fn set_peer_mode(&self, peer_id: Uuid, mode: ShareMode) {
-        let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(p) = peers.iter_mut().find(|p| p.id == peer_id) {
-            p.mode = mode;
+        let found = {
+            let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(p) = peers.iter_mut().find(|p| p.id == peer_id) {
+                p.mode = mode;
+                true
+            } else {
+                false
+            }
+        };
+        if found {
+            if let Some(tx) = self
+                .peer_mode_txs
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&peer_id)
+            {
+                let _ = tx.send(mode);
+            }
+            let _ = self.room_tx.send(build_room_state_msg(
+                &self.host_nickname,
+                &self.host_github,
+                &self.peers,
+            ));
         }
     }
 
@@ -520,6 +570,7 @@ struct PeerGuard {
     id: Uuid,
     peers: Arc<AtomicUsize>,
     peer_list: Arc<Mutex<Vec<PeerInfo>>>,
+    peer_mode_txs: Arc<Mutex<HashMap<Uuid, mpsc::UnboundedSender<ShareMode>>>>,
     room_tx: broadcast::Sender<WireMsg>,
     host_nickname: String,
     host_github: Option<String>,
@@ -533,6 +584,10 @@ impl Drop for PeerGuard {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .retain(|p| p.id != self.id);
+        self.peer_mode_txs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.id);
         let _ = self.room_tx.send(build_room_state_msg(
             &self.host_nickname,
             &self.host_github,
@@ -552,8 +607,10 @@ fn build_room_state_msg(
         .unwrap_or_else(|e| e.into_inner())
         .iter()
         .map(|p| RoomPeer {
+            id: p.id,
             nickname: p.nickname.clone(),
             github_username: p.github_username.clone(),
+            mode: p.mode,
         })
         .collect();
     WireMsg::RoomState {
@@ -608,6 +665,8 @@ pub async fn start_host(
     }));
     let peer_count = Arc::new(AtomicUsize::new(0));
     let peers = Arc::new(Mutex::new(Vec::<PeerInfo>::new()));
+    let peer_mode_txs: Arc<Mutex<HashMap<Uuid, mpsc::UnboundedSender<ShareMode>>>> =
+        Arc::new(Mutex::new(HashMap::new()));
     let pending_joins = Arc::new(Mutex::new(Vec::<PendingJoinKey>::new()));
     let default_mode = Arc::new(Mutex::new(mode));
 
@@ -615,8 +674,11 @@ pub async fn start_host(
     let accept_ring = ring.clone();
     let accept_peers = peer_count.clone();
     let accept_peer_list = peers.clone();
+    let accept_peer_mode_txs = peer_mode_txs.clone();
     let accept_pending_joins = pending_joins.clone();
     let accept_default_mode = default_mode.clone();
+    let accept_host_nickname = host_nickname.clone();
+    let accept_host_github = host_github.clone();
     let endpoint_for_host = endpoint.clone();
 
     let handle = tokio::spawn(async move {
@@ -630,12 +692,13 @@ pub async fn start_host(
             };
             let secret = secret.clone();
             let title = title.clone();
-            let host_nickname = host_nickname.clone();
-            let host_github = host_github.clone();
+            let host_nickname = accept_host_nickname.clone();
+            let host_github = accept_host_github.clone();
             let room_tx = accept_room_tx.clone();
             let ring = accept_ring.clone();
             let peers = accept_peers.clone();
             let peer_list = accept_peer_list.clone();
+            let peer_mode_txs = accept_peer_mode_txs.clone();
             let pending_joins = accept_pending_joins.clone();
             let default_mode_ref = accept_default_mode.clone();
             let cmd_tx = ssh_cmd_tx.clone();
@@ -671,12 +734,13 @@ pub async fn start_host(
                         }
                     };
                 if !constant_time_eq(&hello_secret, &secret) {
+                    let current_mode = *default_mode_ref.lock().unwrap_or_else(|e| e.into_inner());
                     let _ = write_frame(
                         &mut send,
                         &WireMsg::Welcome {
                             protocol_version: PROTOCOL_VERSION,
                             ok: false,
-                            mode,
+                            mode: current_mode,
                             title,
                             reason: Some("invalid secret".into()),
                         },
@@ -695,12 +759,13 @@ pub async fn start_host(
                     (name, impersonates, exists)
                 };
                 if impersonates_host {
+                    let current_mode = *default_mode_ref.lock().unwrap_or_else(|e| e.into_inner());
                     let _ = write_frame(
                         &mut send,
                         &WireMsg::Welcome {
                             protocol_version: PROTOCOL_VERSION,
                             ok: false,
-                            mode,
+                            mode: current_mode,
                             title,
                             reason: Some("cannot use host identity".into()),
                         },
@@ -709,12 +774,13 @@ pub async fn start_host(
                     return;
                 }
                 if already_connected {
+                    let current_mode = *default_mode_ref.lock().unwrap_or_else(|e| e.into_inner());
                     let _ = write_frame(
                         &mut send,
                         &WireMsg::Welcome {
                             protocol_version: PROTOCOL_VERSION,
                             ok: false,
-                            mode,
+                            mode: current_mode,
                             title,
                             reason: Some("already connected".into()),
                         },
@@ -735,12 +801,13 @@ pub async fn start_host(
                     }
                 };
                 if let Some(reason) = pending_err {
+                    let current_mode = *default_mode_ref.lock().unwrap_or_else(|e| e.into_inner());
                     let _ = write_frame(
                         &mut send,
                         &WireMsg::Welcome {
                             protocol_version: PROTOCOL_VERSION,
                             ok: false,
-                            mode,
+                            mode: current_mode,
                             title,
                             reason: Some(reason.into()),
                         },
@@ -770,12 +837,13 @@ pub async fn start_host(
                     res = reply_rx => res.unwrap_or(false),
                     _ = tokio::time::sleep(APPROVAL_TIMEOUT) => {
                         pending_guard.remove_now();
+                        let current_mode = *default_mode_ref.lock().unwrap_or_else(|e| e.into_inner());
                         let _ = write_frame(
                             &mut send,
                             &WireMsg::Welcome {
                                 protocol_version: PROTOCOL_VERSION,
                                 ok: false,
-                                mode,
+                                mode: current_mode,
                                 title: title.clone(),
                                 reason: Some("join request timed out".into()),
                             },
@@ -788,12 +856,13 @@ pub async fn start_host(
                         match frame {
                             Ok(Some(WireMsg::Close)) | Ok(None) | Err(_) => return,
                             Ok(Some(_)) => {
+                                let current_mode = *default_mode_ref.lock().unwrap_or_else(|e| e.into_inner());
                                 let _ = write_frame(
                                     &mut send,
                                     &WireMsg::Welcome {
                                         protocol_version: PROTOCOL_VERSION,
                                         ok: false,
-                                        mode,
+                                        mode: current_mode,
                                         title: title.clone(),
                                         reason: Some("unexpected message before welcome".into()),
                                     },
@@ -806,12 +875,13 @@ pub async fn start_host(
                 };
                 if !accepted {
                     pending_guard.remove_now();
+                    let current_mode = *default_mode_ref.lock().unwrap_or_else(|e| e.into_inner());
                     let _ = write_frame(
                         &mut send,
                         &WireMsg::Welcome {
                             protocol_version: PROTOCOL_VERSION,
                             ok: false,
-                            mode,
+                            mode: current_mode,
                             title,
                             reason: Some("rejected by host".into()),
                         },
@@ -822,8 +892,12 @@ pub async fn start_host(
 
                 // Atomically re-check identity/collision and register the peer
                 // before sending Welcome so no TOCTOU race can admit duplicates.
-                let register_result: Result<PeerInfo, &'static str> = {
+                let register_result: Result<
+                    (PeerInfo, ShareMode, mpsc::UnboundedReceiver<ShareMode>),
+                    (&'static str, ShareMode),
+                > = {
                     let default_guard = default_mode_ref.lock().unwrap_or_else(|e| e.into_inner());
+                    let current_mode = *default_guard;
                     let mut list = peer_list.lock().unwrap_or_else(|e| e.into_inner());
                     if matches_host_identity(
                         &display_name,
@@ -831,30 +905,35 @@ pub async fn start_host(
                         &host_nickname,
                         &host_github,
                     ) {
-                        Err("cannot use host identity")
+                        Err(("cannot use host identity", current_mode))
                     } else if peer_collision(&display_name, &hello_github, &list) {
-                        Err("already connected")
+                        Err(("already connected", current_mode))
                     } else {
                         let info = PeerInfo {
                             id: Uuid::new_v4(),
                             nickname: display_name.clone(),
                             github_username: hello_github.clone(),
-                            mode: *default_guard,
+                            mode: current_mode,
                         };
+                        let (mode_tx, mode_rx) = mpsc::unbounded_channel();
+                        peer_mode_txs
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .insert(info.id, mode_tx);
                         peers.fetch_add(1, Ordering::Relaxed);
                         list.push(info.clone());
-                        Ok(info)
+                        Ok((info, current_mode, mode_rx))
                     }
                 };
-                let peer_info = match register_result {
-                    Ok(info) => info,
-                    Err(reason) => {
+                let (peer_info, current_mode, mut mode_rx) = match register_result {
+                    Ok(res) => res,
+                    Err((reason, current_mode)) => {
                         let _ = write_frame(
                             &mut send,
                             &WireMsg::Welcome {
                                 protocol_version: PROTOCOL_VERSION,
                                 ok: false,
-                                mode,
+                                mode: current_mode,
                                 title,
                                 reason: Some(reason.into()),
                             },
@@ -867,6 +946,7 @@ pub async fn start_host(
                     id: peer_info.id,
                     peers: peers.clone(),
                     peer_list: peer_list.clone(),
+                    peer_mode_txs: peer_mode_txs.clone(),
                     room_tx: room_tx.clone(),
                     host_nickname: host_nickname.clone(),
                     host_github: host_github.clone(),
@@ -879,7 +959,7 @@ pub async fn start_host(
                     &WireMsg::Welcome {
                         protocol_version: PROTOCOL_VERSION,
                         ok: true,
-                        mode,
+                        mode: current_mode,
                         title,
                         reason: None,
                     },
@@ -957,6 +1037,16 @@ pub async fn start_host(
                                     Err(broadcast::error::RecvError::Closed) => break,
                                 }
                             }
+                            mode_update = mode_rx.recv() => {
+                                match mode_update {
+                                    Some(new_mode) => {
+                                        if write_frame(&mut send, &WireMsg::ModeChanged { mode: new_mode }).await.is_err() {
+                                            break;
+                                        }
+                                    }
+                                    None => break,
+                                }
+                            }
                         }
                     }
                     let _ = write_frame(&mut send, &WireMsg::Close).await;
@@ -994,6 +1084,10 @@ pub async fn start_host(
         ring,
         peer_count,
         peers,
+        peer_mode_txs,
+        room_tx,
+        host_nickname,
+        host_github,
         endpoint: endpoint_for_host,
         rt: tokio::runtime::Handle::current(),
         abort_handle: handle.abort_handle(),
@@ -1072,10 +1166,17 @@ pub fn spawn_guest_session(
             return;
         }
 
-        match read_frame(&mut recv).await {
-            Ok(Some(WireMsg::Welcome { ok: true, .. })) => {
+        let welcome_mode = match read_frame(&mut recv).await {
+            Ok(Some(WireMsg::Welcome { ok: true, mode, .. })) => {
+                *room_state_task.lock().unwrap_or_else(|e| e.into_inner()) = Some(RoomState {
+                    host_nickname: String::new(),
+                    host_github: None,
+                    peers: Vec::new(),
+                    my_mode: mode,
+                });
                 let _ = evt_tx.send(SshEvent::Connected).await;
                 ctx.request_repaint();
+                mode
             }
             Ok(Some(WireMsg::Welcome {
                 ok: false, reason, ..
@@ -1097,8 +1198,9 @@ pub fn spawn_guest_session(
                 endpoint.close().await;
                 return;
             }
-        }
+        };
 
+        let room_state_send = room_state_task.clone();
         let evt_tx_out = evt_tx.clone();
         let ctx_out = ctx.clone();
         let recv_task = tokio::spawn(async move {
@@ -1115,12 +1217,30 @@ pub fn spawn_guest_session(
                         host_github,
                         peers,
                     } => {
-                        *room_state_task.lock().unwrap_or_else(|e| e.into_inner()) =
-                            Some(RoomState {
-                                host_nickname,
-                                host_github,
-                                peers,
+                        let mut guard = room_state_task.lock().unwrap_or_else(|e| e.into_inner());
+                        let my_mode = guard.as_ref().map(|rs| rs.my_mode).unwrap_or(welcome_mode);
+                        *guard = Some(RoomState {
+                            host_nickname,
+                            host_github,
+                            peers,
+                            my_mode,
+                        });
+                        drop(guard);
+                        ctx_out.request_repaint();
+                    }
+                    WireMsg::ModeChanged { mode } => {
+                        let mut guard = room_state_task.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(rs) = guard.as_mut() {
+                            rs.my_mode = mode;
+                        } else {
+                            *guard = Some(RoomState {
+                                host_nickname: String::new(),
+                                host_github: None,
+                                peers: Vec::new(),
+                                my_mode: mode,
                             });
+                        }
+                        drop(guard);
                         ctx_out.request_repaint();
                     }
                     WireMsg::Close => break,
@@ -1133,7 +1253,17 @@ pub fn spawn_guest_session(
 
         while let Some(cmd) = cmd_rx.recv().await {
             let msg = match cmd {
-                SshCommand::Data(bytes) => WireMsg::Data(bytes),
+                SshCommand::Data(bytes) => {
+                    let is_rw = room_state_send
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .as_ref()
+                        .is_some_and(|rs| rs.my_mode == ShareMode::Rw);
+                    if !is_rw {
+                        continue;
+                    }
+                    WireMsg::Data(bytes)
+                }
                 SshCommand::Resize { cols, rows } => WireMsg::Resize { cols, rows },
                 SshCommand::Close => {
                     let _ = write_frame(&mut send, &WireMsg::Close).await;
@@ -1192,9 +1322,42 @@ mod tests {
                     cols: 120,
                     rows: 36,
                 },
+                WireMsg::ModeChanged {
+                    mode: ShareMode::Rw,
+                },
+                WireMsg::ModeChanged {
+                    mode: ShareMode::Ro,
+                },
                 WireMsg::Close,
             ];
             for msg in samples {
+                write_frame(&mut a, &msg).await.unwrap();
+                let decoded = read_frame(&mut b).await.unwrap().unwrap();
+                assert_eq!(decoded, msg);
+            }
+        });
+    }
+
+    #[test]
+    fn room_peer_legacy_json_defaults() {
+        let legacy = r#"{"nickname":"Alice","github_username":"octocat"}"#;
+        let peer: RoomPeer = serde_json::from_str(legacy).expect("deserialize legacy RoomPeer");
+        assert_eq!(peer.id, Uuid::nil());
+        assert_eq!(peer.nickname, "Alice");
+        assert_eq!(peer.github_username.as_deref(), Some("octocat"));
+        assert_eq!(peer.mode, ShareMode::Ro);
+    }
+
+    #[test]
+    fn mode_changed_wire_roundtrip() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let (mut a, mut b) = tokio::io::duplex(256);
+            for mode in [ShareMode::Ro, ShareMode::Rw] {
+                let msg = WireMsg::ModeChanged { mode };
                 write_frame(&mut a, &msg).await.unwrap();
                 let decoded = read_frame(&mut b).await.unwrap().unwrap();
                 assert_eq!(decoded, msg);

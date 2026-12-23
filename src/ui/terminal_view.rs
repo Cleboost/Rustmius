@@ -160,6 +160,7 @@ pub fn render_terminal(
     copy_on_select: bool,
     bright_bold: bool,
     lang: Language,
+    read_only: bool,
 ) {
     let font_id = FontId::monospace(font_size);
     let (cell_w, cell_h) = ui.fonts_mut(|f| {
@@ -270,7 +271,7 @@ pub fn render_terminal(
     let mouse_mode = terminal.is_mouse_mode();
     let sgr_mouse = terminal.is_sgr_mouse();
     let ctrl_link_hovered = ctrl_down && hovered_cell_and_link.is_some();
-    if mouse_mode && !ctrl_link_hovered {
+    if mouse_mode && !ctrl_link_hovered && !read_only {
         let report_pos = pointer_pos.or_else(|| response.interact_pointer_pos());
         if let Some(pos) = report_pos
             && grid_rect.contains(pos)
@@ -330,7 +331,7 @@ pub fn render_terminal(
             link_state.popover_open = false;
         }
     } else if response.clicked_by(PointerButton::Secondary) {
-        if copy_on_select {
+        if copy_on_select && !read_only {
             response.request_focus();
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
@@ -537,33 +538,41 @@ pub fn render_terminal(
         for ev in events {
             match ev {
                 Event::Copy if has_focus => {
-                    let _ = cmd_tx.send(SshCommand::Data(vec![0x03]));
+                    if !read_only {
+                        let _ = cmd_tx.send(SshCommand::Data(vec![0x03]));
+                    }
                     link_state.popover_open = false;
                 }
                 Event::Cut if has_focus => {
-                    let _ = cmd_tx.send(SshCommand::Data(vec![0x18]));
+                    if !read_only {
+                        let _ = cmd_tx.send(SshCommand::Data(vec![0x18]));
+                    }
                     link_state.popover_open = false;
                 }
                 Event::Paste(text) if has_focus => {
-                    let bytes = if terminal.is_bracketed_paste() {
-                        let sanitized = text.replace("\x1b[200~", "").replace("\x1b[201~", "");
-                        format!("\x1b[200~{sanitized}\x1b[201~").into_bytes()
-                    } else {
-                        text.into_bytes()
-                    };
-                    let _ = cmd_tx.send(SshCommand::Data(bytes));
+                    if !read_only {
+                        let bytes = if terminal.is_bracketed_paste() {
+                            let sanitized = text.replace("\x1b[200~", "").replace("\x1b[201~", "");
+                            format!("\x1b[200~{sanitized}\x1b[201~").into_bytes()
+                        } else {
+                            text.into_bytes()
+                        };
+                        let _ = cmd_tx.send(SshCommand::Data(bytes));
+                    }
                     link_state.popover_open = false;
                 }
                 Event::Text(text) if has_focus => {
-                    let bytes = if alt_down && !ctrl_down {
-                        let mut v = Vec::with_capacity(1 + text.len());
-                        v.push(0x1b);
-                        v.extend_from_slice(text.as_bytes());
-                        v
-                    } else {
-                        text.into_bytes()
-                    };
-                    let _ = cmd_tx.send(SshCommand::Data(bytes));
+                    if !read_only {
+                        let bytes = if alt_down && !ctrl_down {
+                            let mut v = Vec::with_capacity(1 + text.len());
+                            v.push(0x1b);
+                            v.extend_from_slice(text.as_bytes());
+                            v
+                        } else {
+                            text.into_bytes()
+                        };
+                        let _ = cmd_tx.send(SshCommand::Data(bytes));
+                    }
                     link_state.popover_open = false;
                 }
                 Event::Key {
@@ -582,28 +591,33 @@ pub fn render_terminal(
                                 continue;
                             }
                             Key::V => {
-                                ui.ctx()
-                                    .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                                if !read_only {
+                                    ui.ctx()
+                                        .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                                }
                                 continue;
                             }
                             _ => {}
                         }
                     }
-                    if modifiers.ctrl
-                        && let Some(byte) = ctrl_key_byte(key)
-                    {
-                        let bytes = if modifiers.alt {
-                            vec![0x1b, byte]
-                        } else {
-                            vec![byte]
-                        };
-                        let _ = cmd_tx.send(SshCommand::Data(bytes));
-                        link_state.popover_open = false;
-                        continue;
-                    }
-                    if let Some(seq) = encode_key_event(key, modifiers, terminal.is_app_cursor()) {
-                        let _ = cmd_tx.send(SshCommand::Data(seq));
-                        link_state.popover_open = false;
+                    if !read_only {
+                        if modifiers.ctrl
+                            && let Some(byte) = ctrl_key_byte(key)
+                        {
+                            let bytes = if modifiers.alt {
+                                vec![0x1b, byte]
+                            } else {
+                                vec![byte]
+                            };
+                            let _ = cmd_tx.send(SshCommand::Data(bytes));
+                            link_state.popover_open = false;
+                            continue;
+                        }
+                        if let Some(seq) = encode_key_event(key, modifiers, terminal.is_app_cursor())
+                        {
+                            let _ = cmd_tx.send(SshCommand::Data(seq));
+                            link_state.popover_open = false;
+                        }
                     }
                 }
                 Event::MouseWheel { unit, delta, .. } => {
@@ -613,7 +627,7 @@ pub fn render_terminal(
                         egui::MouseWheelUnit::Page => (delta.y * rows as f32).round() as i32,
                     };
                     if lines != 0 {
-                        if terminal.is_mouse_mode() {
+                        if !read_only && terminal.is_mouse_mode() {
                             let (col, row) = pointer_pos.map(pos_to_cell).unwrap_or((0, 0));
                             let btn = if lines > 0 { 64 } else { 65 };
                             let steps = lines.abs().min(10);
@@ -627,7 +641,7 @@ pub fn render_terminal(
                                 );
                                 let _ = cmd_tx.send(SshCommand::Data(seq));
                             }
-                        } else if terminal.is_alt_screen() {
+                        } else if !read_only && terminal.is_alt_screen() {
                             let seq = encode_alt_scroll_bytes(lines > 0, terminal.is_app_cursor());
                             let steps = lines.abs().min(10);
                             for _ in 0..steps {
