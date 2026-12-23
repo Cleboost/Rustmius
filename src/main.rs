@@ -10,6 +10,11 @@ rust_i18n::i18n!("locales", fallback = "en");
 
 use app::RustmiusApp;
 
+fn load_app_icon() -> Option<egui::IconData> {
+    let bytes = include_bytes!("../packages/rustmius.png");
+    eframe::icon_data::from_png_bytes(bytes).ok()
+}
+
 fn main() -> eframe::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -25,14 +30,21 @@ fn main() -> eframe::Result<()> {
         }
     }
 
-    let make_options = |renderer| eframe::NativeOptions {
-        renderer,
-        viewport: egui::ViewportBuilder::default()
+    let make_options = |renderer| {
+        let mut viewport = egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 800.0])
             .with_min_inner_size([900.0, 560.0])
             .with_decorations(false)
-            .with_title("Rustmius"),
-        ..Default::default()
+            .with_title("Rustmius")
+            .with_app_id("org.rustmius.Rustmius");
+        if let Some(icon) = load_app_icon() {
+            viewport = viewport.with_icon(icon);
+        }
+        eframe::NativeOptions {
+            renderer,
+            viewport,
+            ..Default::default()
+        }
     };
 
     #[cfg(target_os = "macos")]
