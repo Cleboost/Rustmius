@@ -81,6 +81,7 @@ struct TerminalTab {
     ssh: SshSession,
     share_host: Option<crate::core::multiplayer::ShareHost>,
     raw_history: Vec<u8>,
+    is_guest: bool,
 }
 
 enum PendingMultiplayerAction {
@@ -313,6 +314,7 @@ impl RustmiusApp {
             ssh,
             share_host: None,
             raw_history: Vec::new(),
+            is_guest: false,
         });
         self.active = ActiveTab::Session(id);
     }
@@ -687,6 +689,7 @@ impl RustmiusApp {
             ssh,
             share_host: None,
             raw_history: Vec::new(),
+            is_guest: true,
         });
         self.active = ActiveTab::Session(id);
     }
@@ -935,6 +938,10 @@ impl eframe::App for RustmiusApp {
 
         // ---- Title bar
         for t in &self.tabs {
+            let can_share_key = egui::Id::unique(("titlebar_can_share_tab", t.id));
+            ctx.data_mut(|d| {
+                d.insert_temp(can_share_key, !t.is_guest);
+            });
             let peers_key = egui::Id::unique(("titlebar_share_peers", t.id));
             let peers: Vec<(Uuid, String, Option<String>, bool)> = t
                 .share_host

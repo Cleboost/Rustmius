@@ -353,6 +353,14 @@ pub fn render_titlebar(
         }
 
         let mut share_clicked = false;
+        let can_share = session_id
+            .map(|sid| {
+                ctx.data(|d| {
+                    d.get_temp::<bool>(egui::Id::unique(("titlebar_can_share_tab", sid)))
+                        .unwrap_or(true)
+                })
+            })
+            .unwrap_or(false);
         let is_share_open = session_id.is_some() && session_id == open_share_session;
         if closable && hit_r.width() > 0.0 {
             let sr = Rect::from_center_size(pos2(r.right() - 16.0, cy), vec2(20.0, 20.0));
@@ -513,6 +521,10 @@ pub fn render_titlebar(
             .unwrap_or_default();
         let has_gh_input = !gh_input_current.trim().is_empty();
 
+        let popup_can_share = ctx.data(|d| {
+            d.get_temp::<bool>(egui::Id::unique(("titlebar_can_share_tab", sid)))
+                .unwrap_or(true)
+        });
         let area_resp = egui::Area::new(egui::Id::unique("multiplayer_share_popover"))
             .order(egui::Order::Foreground)
             .fixed_pos(popup_pos)
@@ -541,7 +553,8 @@ pub fn render_titlebar(
                                 .color(theme::TOPBAR_MUTED),
                         );
 
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if popup_can_share {
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let label = if just_copied { "Copied!" } else { "Copy link" };
                             let btn_size = vec2(96.0, 26.0);
                             let (br, bresp) = ui.allocate_exact_size(btn_size, Sense::click());
@@ -610,14 +623,15 @@ pub fn render_titlebar(
                                 theme::medium(11.5),
                                 mfg,
                             );
-                            if mresp.clicked() {
-                                let next = !is_rw;
-                                ctx.data_mut(|d| {
-                                    d.insert_temp(mode_key, next);
-                                });
-                                action = TitlebarAction::SetSessionShareMode(sid, next);
-                            }
-                        });
+                                if mresp.clicked() {
+                                    let next = !is_rw;
+                                    ctx.data_mut(|d| {
+                                        d.insert_temp(mode_key, next);
+                                    });
+                                    action = TitlebarAction::SetSessionShareMode(sid, next);
+                                }
+                            });
+                        }
                     });
 
                     ui.add_space(10.0);
@@ -736,13 +750,15 @@ pub fn render_titlebar(
                                     .font(theme::medium(13.0))
                                     .color(theme::TOPBAR_TEXT),
                             );
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.label(
-                                    egui::RichText::new("Host")
-                                        .font(theme::medium(11.0))
-                                        .color(Color32::from_rgb(0x6B, 0x72, 0x80)),
-                                );
-                            });
+                            if popup_can_share {
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    ui.label(
+                                        egui::RichText::new("Host")
+                                            .font(theme::medium(11.0))
+                                            .color(Color32::from_rgb(0x6B, 0x72, 0x80)),
+                                    );
+                                });
+                            }
                         });
                     } else {
                         let mut gh_input = gh_input_current;
