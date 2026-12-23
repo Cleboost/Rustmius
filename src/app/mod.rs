@@ -80,6 +80,7 @@ struct TerminalTab {
     terminal: TerminalState,
     ssh: SshSession,
     share_host: Option<crate::core::multiplayer::ShareHost>,
+    raw_history: Vec<u8>,
 }
 
 enum PendingMultiplayerAction {
@@ -311,6 +312,7 @@ impl RustmiusApp {
             terminal: TerminalState::new(cols, rows),
             ssh,
             share_host: None,
+            raw_history: Vec::new(),
         });
         self.active = ActiveTab::Session(id);
     }
@@ -572,9 +574,8 @@ impl RustmiusApp {
                     self.join_req_tx.clone(),
                 )) {
                     Ok(host) => {
-                        let snapshot = tab.terminal.visible_snapshot_bytes();
-                        if !snapshot.is_empty() {
-                            host.broadcast_output(&snapshot);
+                        if !tab.raw_history.is_empty() {
+                            host.broadcast_output(&tab.raw_history);
                         }
                         ctx.copy_text(host.share_url.clone());
                         tab.logs.push(format!("Sharing enabled: {}", host.share_url));
@@ -685,6 +686,7 @@ impl RustmiusApp {
             terminal: TerminalState::new(100, 30),
             ssh,
             share_host: None,
+            raw_history: Vec::new(),
         });
         self.active = ActiveTab::Session(id);
     }
@@ -724,6 +726,11 @@ impl RustmiusApp {
                         os_updates.push((tab.host_id, os));
                     }
                     SshEvent::Output(bytes) => {
+                        tab.raw_history.extend_from_slice(&bytes);
+                        if tab.raw_history.len() > 64 * 1024 {
+                            let excess = tab.raw_history.len() - 64 * 1024;
+                            tab.raw_history.drain(..excess);
+                        }
                         if let Some(host) = &tab.share_host {
                             host.broadcast_output(&bytes);
                         }
