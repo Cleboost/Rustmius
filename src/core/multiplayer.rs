@@ -14,6 +14,13 @@ pub const MULTIPLAYER_ALPN: &[u8] = b"rustmius/multiplayer/1";
 pub const SHARE_BASE_URL: &str = "https://rustmius.cleboost.com/share/";
 const RING_BUFFER_MAX_BYTES: usize = 64 * 1024;
 const MAX_FRAME_LEN: usize = 4 * 1024 * 1024;
+const FRAME_TAG_DATA: u8 = 0x01;
+const FRAME_TAG_JSON: u8 = 0x02;
+pub const PROTOCOL_VERSION: u8 = 1;
+
+fn default_protocol_version() -> u8 {
+    PROTOCOL_VERSION
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -83,6 +90,8 @@ pub struct RoomState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WireMsg {
     Hello {
+        #[serde(default = "default_protocol_version")]
+        protocol_version: u8,
         secret: String,
         title: String,
         #[serde(default)]
@@ -91,6 +100,8 @@ pub enum WireMsg {
         github_username: Option<String>,
     },
     Welcome {
+        #[serde(default = "default_protocol_version")]
+        protocol_version: u8,
         ok: bool,
         mode: ShareMode,
         title: String,
@@ -110,13 +121,29 @@ pub enum WireMsg {
 }
 
 pub async fn write_frame<W: AsyncWriteExt + Unpin>(w: &mut W, msg: &WireMsg) -> Result<()> {
-    let payload = serde_json::to_vec(msg).context("serialize WireMsg")?;
-    if payload.len() > MAX_FRAME_LEN {
-        return Err(anyhow!("frame too large: {} bytes", payload.len()));
+    match msg {
+        WireMsg::Data(bytes) => {
+            let frame_len = bytes.len().saturating_add(1);
+            if frame_len > MAX_FRAME_LEN {
+                return Err(anyhow!("frame too large: {frame_len} bytes"));
+            }
+            let len = frame_len as u32;
+            w.write_all(&len.to_le_bytes()).await?;
+            w.write_all(&[FRAME_TAG_DATA]).await?;
+            w.write_all(bytes).await?;
+        }
+        _ => {
+            let payload = serde_json::to_vec(msg).context("serialize WireMsg")?;
+            let frame_len = payload.len().saturating_add(1);
+            if frame_len > MAX_FRAME_LEN {
+                return Err(anyhow!("frame too large: {frame_len} bytes"));
+            }
+            let len = frame_len as u32;
+            w.write_all(&len.to_le_bytes()).await?;
+            w.write_all(&[FRAME_TAG_JSON]).await?;
+            w.write_all(&payload).await?;
+        }
     }
-    let len = payload.len() as u32;
-    w.write_all(&len.to_le_bytes()).await?;
-    w.write_all(&payload).await?;
     w.flush().await?;
     Ok(())
 }
@@ -129,13 +156,25 @@ pub async fn read_frame<R: AsyncReadExt + Unpin>(r: &mut R) -> Result<Option<Wir
         Err(e) => return Err(e.into()),
     }
     let len = u32::from_le_bytes(len_buf) as usize;
+    if len == 0 {
+        return Err(anyhow!("incoming frame has zero length"));
+    }
     if len > MAX_FRAME_LEN {
         return Err(anyhow!("incoming frame too large: {len} bytes"));
     }
-    let mut payload = vec![0u8; len];
-    r.read_exact(&mut payload).await?;
-    let msg = serde_json::from_slice(&payload).context("deserialize WireMsg")?;
-    Ok(Some(msg))
+    let mut tag_buf = [0u8; 1];
+    r.read_exact(&mut tag_buf).await?;
+    let tag = tag_buf[0];
+    let mut rest = vec![0u8; len - 1];
+    r.read_exact(&mut rest).await?;
+    match tag {
+        FRAME_TAG_DATA => Ok(Some(WireMsg::Data(rest))),
+        FRAME_TAG_JSON => {
+            let msg = serde_json::from_slice(&rest).context("deserialize WireMsg")?;
+            Ok(Some(msg))
+        }
+        _ => Err(anyhow!("unknown wire frame tag: {tag:#x}")),
+    }
 }
 
 fn push_ring(buf: &Arc<Mutex<Vec<u8>>>, data: &[u8]) {
@@ -365,6 +404,7 @@ pub async fn start_host(
                     let _ = write_frame(
                         &mut send,
                         &WireMsg::Welcome {
+                            protocol_version: PROTOCOL_VERSION,
                             ok: false,
                             mode,
                             title,
@@ -394,6 +434,7 @@ pub async fn start_host(
                     let _ = write_frame(
                         &mut send,
                         &WireMsg::Welcome {
+                            protocol_version: PROTOCOL_VERSION,
                             ok: false,
                             mode,
                             title,
@@ -421,6 +462,7 @@ pub async fn start_host(
                     let _ = write_frame(
                         &mut send,
                         &WireMsg::Welcome {
+                            protocol_version: PROTOCOL_VERSION,
                             ok: false,
                             mode,
                             title,
@@ -434,6 +476,7 @@ pub async fn start_host(
                 if write_frame(
                     &mut send,
                     &WireMsg::Welcome {
+                        protocol_version: PROTOCOL_VERSION,
                         ok: true,
                         mode,
                         title,
@@ -610,6 +653,7 @@ pub fn spawn_guest_session(
         if write_frame(
             &mut send,
             &WireMsg::Hello {
+                protocol_version: PROTOCOL_VERSION,
                 secret: ticket.secret,
                 title: ticket.title,
                 nickname,
@@ -729,12 +773,14 @@ mod tests {
             let (mut a, mut b) = tokio::io::duplex(4096);
             let samples = vec![
                 WireMsg::Hello {
+                    protocol_version: PROTOCOL_VERSION,
                     secret: "abc123".into(),
                     title: "prod-server".into(),
                     nickname: "Alice".into(),
                     github_username: Some("octocat".into()),
                 },
                 WireMsg::Welcome {
+                    protocol_version: PROTOCOL_VERSION,
                     ok: true,
                     mode: ShareMode::Rw,
                     title: "prod-server".into(),
@@ -751,6 +797,113 @@ mod tests {
                 write_frame(&mut a, &msg).await.unwrap();
                 let decoded = read_frame(&mut b).await.unwrap().unwrap();
                 assert_eq!(decoded, msg);
+            }
+        });
+    }
+
+    #[test]
+    fn binary_data_frame_wire_size() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let data = b"hello binary terminal \x1b[32mgreen\x1b[0m\r\n".to_vec();
+            let mut wire = Vec::new();
+            write_frame(&mut wire, &WireMsg::Data(data.clone()))
+                .await
+                .unwrap();
+
+            assert_eq!(wire.len(), 5 + data.len());
+            let len = u32::from_le_bytes(wire[..4].try_into().unwrap()) as usize;
+            assert_eq!(len, 1 + data.len());
+            assert_eq!(wire[4], FRAME_TAG_DATA);
+            assert_eq!(&wire[5..], data.as_slice());
+
+            let mut cursor = std::io::Cursor::new(wire);
+            let decoded = read_frame(&mut cursor).await.unwrap().unwrap();
+            assert_eq!(decoded, WireMsg::Data(data));
+        });
+    }
+
+    #[test]
+    fn read_frame_rejects_unknown_tag_and_zero_length() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            // Zero-length frame
+            let zero_frame = 0u32.to_le_bytes().to_vec();
+            let mut cursor = std::io::Cursor::new(zero_frame);
+            let err = read_frame(&mut cursor).await.unwrap_err();
+            assert!(err.to_string().contains("zero length"), "got: {err:#}");
+
+            // Unknown tag frame
+            let mut unknown_frame = Vec::new();
+            unknown_frame.extend_from_slice(&2u32.to_le_bytes());
+            unknown_frame.push(0xFF);
+            unknown_frame.push(0x00);
+            let mut cursor = std::io::Cursor::new(unknown_frame);
+            let err = read_frame(&mut cursor).await.unwrap_err();
+            assert!(
+                err.to_string().contains("unknown wire frame tag"),
+                "got: {err:#}"
+            );
+        });
+    }
+
+    #[test]
+    fn legacy_hello_and_welcome_default_protocol_version() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let legacy_hello = br#"{"Hello":{"secret":"s","title":"t"}}"#;
+            let legacy_welcome = br#"{"Welcome":{"ok":true,"mode":"rw","title":"t","reason":null}}"#;
+
+            let mut wire = Vec::new();
+            wire.extend_from_slice(&((1 + legacy_hello.len()) as u32).to_le_bytes());
+            wire.push(FRAME_TAG_JSON);
+            wire.extend_from_slice(legacy_hello);
+            wire.extend_from_slice(&((1 + legacy_welcome.len()) as u32).to_le_bytes());
+            wire.push(FRAME_TAG_JSON);
+            wire.extend_from_slice(legacy_welcome);
+
+            let mut cursor = std::io::Cursor::new(wire);
+            match read_frame(&mut cursor).await.unwrap().unwrap() {
+                WireMsg::Hello {
+                    protocol_version,
+                    secret,
+                    title,
+                    nickname,
+                    github_username,
+                } => {
+                    assert_eq!(protocol_version, PROTOCOL_VERSION);
+                    assert_eq!(secret, "s");
+                    assert_eq!(title, "t");
+                    assert_eq!(nickname, "");
+                    assert_eq!(github_username, None);
+                }
+                other => panic!("expected Hello, got {other:?}"),
+            }
+
+            match read_frame(&mut cursor).await.unwrap().unwrap() {
+                WireMsg::Welcome {
+                    protocol_version,
+                    ok,
+                    mode,
+                    title,
+                    reason,
+                } => {
+                    assert_eq!(protocol_version, PROTOCOL_VERSION);
+                    assert!(ok);
+                    assert_eq!(mode, ShareMode::Rw);
+                    assert_eq!(title, "t");
+                    assert_eq!(reason, None);
+                }
+                other => panic!("expected Welcome, got {other:?}"),
             }
         });
     }
