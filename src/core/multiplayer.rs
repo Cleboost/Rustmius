@@ -68,6 +68,12 @@ pub fn github_avatar_url(username: &str) -> String {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoomPeer {
+    pub nickname: String,
+    pub github_username: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WireMsg {
     Hello {
         secret: String,
@@ -87,6 +93,11 @@ pub enum WireMsg {
     Resize {
         cols: u32,
         rows: u32,
+    },
+    RoomState {
+        host_nickname: String,
+        host_github: Option<String>,
+        peers: Vec<RoomPeer>,
     },
     Close,
 }

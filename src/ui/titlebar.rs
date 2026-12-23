@@ -603,7 +603,7 @@ pub fn render_titlebar(
                             ui.add_space(6.0);
                             let mode_key = egui::Id::unique(("titlebar_share_mode_rw", sid));
                             let is_rw = ctx.data(|d| d.get_temp::<bool>(mode_key)).unwrap_or(true);
-                            let (mr, mresp) = ui.allocate_exact_size(vec2(38.0, 26.0), Sense::click());
+                            let (mr, mresp) = ui.allocate_exact_size(vec2(52.0, 26.0), Sense::click());
                             let mresp = mresp.on_hover_cursor(egui::CursorIcon::PointingHand);
                             let mbg = if is_rw {
                                 Color32::from_rgb(0x78, 0x35, 0x0F)
@@ -616,9 +616,21 @@ pub fn render_titlebar(
                                 Color32::from_rgb(0x86, 0xEF, 0xAC)
                             };
                             ui.painter().rect_filled(mr, CornerRadius::same(6), mbg);
+                            icons::paint(
+                                ui.painter(),
+                                pos2(mr.left() + 13.0, mr.center().y),
+                                if is_rw {
+                                    regular::PENCIL_SIMPLE
+                                } else {
+                                    regular::EYE
+                                },
+                                12.0,
+                                mfg,
+                                IconStyle::Regular,
+                            );
                             ui.painter().text(
-                                mr.center(),
-                                Align2::CENTER_CENTER,
+                                pos2(mr.left() + 24.0, mr.center().y),
+                                Align2::LEFT_CENTER,
                                 if is_rw { "RW" } else { "RO" },
                                 theme::medium(11.5),
                                 mfg,
@@ -750,15 +762,13 @@ pub fn render_titlebar(
                                     .font(theme::medium(13.0))
                                     .color(theme::TOPBAR_TEXT),
                             );
-                            if popup_can_share {
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    ui.label(
-                                        egui::RichText::new("Host")
-                                            .font(theme::medium(11.0))
-                                            .color(Color32::from_rgb(0x6B, 0x72, 0x80)),
-                                    );
-                                });
-                            }
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.label(
+                                    egui::RichText::new(if popup_can_share { "Host" } else { "Guest" })
+                                        .font(theme::medium(11.0))
+                                        .color(Color32::from_rgb(0x6B, 0x72, 0x80)),
+                                );
+                            });
                         });
                     } else {
                         let mut gh_input = gh_input_current;
@@ -843,7 +853,7 @@ pub fn render_titlebar(
                         .data(|d| d.get_temp(peers_key))
                         .unwrap_or_default();
 
-                    if connected_peers.is_empty() {
+                    if connected_peers.is_empty() && popup_can_share {
                         ui.add_space(12.0);
                         ui.vertical_centered(|ui| {
                             ui.label(
@@ -858,7 +868,7 @@ pub fn render_titlebar(
                                     .color(Color32::from_rgb(0x7B, 0x80, 0x92)),
                             );
                         });
-                    } else {
+                    } else if !connected_peers.is_empty() {
                         for (peer_id, peer_nick, peer_gh, peer_rw) in connected_peers {
                             ui.add_space(8.0);
                             ui.horizontal(|ui| {
@@ -968,7 +978,7 @@ pub fn render_titlebar(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
                                         let (pr, presp) = ui
-                                            .allocate_exact_size(vec2(36.0, 22.0), Sense::click());
+                                            .allocate_exact_size(vec2(48.0, 22.0), Sense::click());
                                         let presp =
                                             presp.on_hover_cursor(egui::CursorIcon::PointingHand);
                                         let pbg = if peer_rw {
@@ -982,9 +992,21 @@ pub fn render_titlebar(
                                             Color32::from_rgb(0x86, 0xEF, 0xAC)
                                         };
                                         ui.painter().rect_filled(pr, CornerRadius::same(5), pbg);
+                                        icons::paint(
+                                            ui.painter(),
+                                            pos2(pr.left() + 12.0, pr.center().y),
+                                            if peer_rw {
+                                                regular::PENCIL_SIMPLE
+                                            } else {
+                                                regular::EYE
+                                            },
+                                            11.0,
+                                            pfg,
+                                            IconStyle::Regular,
+                                        );
                                         ui.painter().text(
-                                            pr.center(),
-                                            Align2::CENTER_CENTER,
+                                            pos2(pr.left() + 22.0, pr.center().y),
+                                            Align2::LEFT_CENTER,
                                             if peer_rw { "RW" } else { "RO" },
                                             theme::medium(11.0),
                                             pfg,
