@@ -348,6 +348,18 @@ p {
   color: var(--text);
 }
 
+.gh-stars {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  font-size: 12px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
 .nav-toggle {
   display: none;
   flex-direction: column;

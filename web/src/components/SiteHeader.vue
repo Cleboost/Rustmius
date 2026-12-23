@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import { useI18n } from '../composables/useI18n'
 import { usePlatform } from '../composables/usePlatform'
 import { useTheme } from '../composables/useTheme'
+import { STARS } from '../release'
 import DownloadLink from './DownloadLink.vue'
 import LanguagePicker from './LanguagePicker.vue'
 import OsIcon from './OsIcon.vue'
@@ -11,6 +12,12 @@ import PageLink from './PageLink.vue'
 const { t } = useI18n()
 const { theme, toggleTheme } = useTheme()
 const { os } = usePlatform()
+
+const formattedStars = computed(() => {
+  if (STARS.value === null) return null
+  if (STARS.value >= 1000) return `${(STARS.value / 1000).toFixed(1).replace(/\.0$/, '')}k`
+  return String(STARS.value)
+})
 
 const links = [
   { to: '/features', key: 'nav.features' },
@@ -60,6 +67,12 @@ onBeforeUnmount(() => {
         <a class="gh-link" href="https://github.com/Cleboost/Rustmius" target="_blank" rel="noopener noreferrer">
           <img src="../assets/icons/github.svg" alt="" width="16" height="16" />
           <span>GitHub</span>
+          <span v-if="formattedStars !== null" class="gh-stars">
+            <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false">
+              <path fill="currentColor" d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.75.75 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Z" />
+            </svg>
+            <span>{{ formattedStars }}</span>
+          </span>
         </a>
         <button
           class="theme-toggle"

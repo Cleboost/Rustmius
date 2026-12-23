@@ -8,6 +8,7 @@ import type { MacArch } from './composables/usePlatform'
 const FALLBACK_VERSION = '3.3.0'
 
 export const VERSION = ref(FALLBACK_VERSION)
+export const STARS = ref<number | null>(null)
 
 export const REPOSITORY = 'https://github.com/Cleboost/Rustmius'
 export const RELEASES = `${REPOSITORY}/releases`
@@ -61,6 +62,22 @@ async function fetchLatestRelease() {
   }
 }
 
+async function fetchRepoStars() {
+  try {
+    const res = await fetch('https://api.github.com/repos/Cleboost/Rustmius', {
+      headers: { Accept: 'application/vnd.github+json' },
+    })
+    if (!res.ok) return
+    const data: { stargazers_count?: number } = await res.json()
+    if (typeof data.stargazers_count === 'number') {
+      STARS.value = data.stargazers_count
+    }
+  } catch {
+    // Ignore errors (offline, rate limit, etc.)
+  }
+}
+
 if (typeof window !== 'undefined') {
   void fetchLatestRelease()
+  void fetchRepoStars()
 }
