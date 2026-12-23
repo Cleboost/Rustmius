@@ -333,6 +333,29 @@ pub async fn start_host(
                 } else {
                     hello_nickname.trim().to_string()
                 };
+                let already_connected = {
+                    let list = peer_list.lock().unwrap_or_else(|e| e.into_inner());
+                    list.iter().any(|p| {
+                        p.nickname.eq_ignore_ascii_case(&display_name)
+                            || match (&p.github_username, &hello_github) {
+                                (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+                                _ => false,
+                            }
+                    })
+                };
+                if already_connected {
+                    let _ = write_frame(
+                        &mut send,
+                        &WireMsg::Welcome {
+                            ok: false,
+                            mode,
+                            title,
+                            reason: Some("already connected".into()),
+                        },
+                    )
+                    .await;
+                    return;
+                }
                 let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
                 if join_tx
                     .send(JoinRequest {
