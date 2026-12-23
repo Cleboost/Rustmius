@@ -284,7 +284,7 @@ pub fn render_settings_modal(
                 if *t == SettingsTab::Multiplayer {
                     let bc = pos2(item.right() - 18.0, item.center().y);
                     let badge_r = Rect::from_center_size(bc, vec2(18.0, 16.0));
-                    icons::paint_beta_badge(&painter, bc);
+                    icons::paint_beta_badge(painter, bc);
                     ui.interact(badge_r, ui.scope_id().with("beta_badge_tip"), Sense::hover())
                         .on_hover_text("Beta feature: may have bugs or change.");
                 }

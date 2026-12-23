@@ -352,7 +352,7 @@ pub fn render_titlebar(
         }
 
         let mut share_clicked = false;
-        let can_share = session_id
+        let _can_share = session_id
             .map(|sid| {
                 ctx.data(|d| {
                     d.get_temp::<bool>(egui::Id::unique(("titlebar_can_share_tab", sid)))
@@ -386,17 +386,15 @@ pub fn render_titlebar(
                 );
             }
             share_clicked = sresp_clicked;
-            if share_clicked {
-                if let Some(sid) = session_id {
+            if share_clicked
+                && let Some(sid) = session_id {
                     open_share_session = if is_share_open { None } else { Some(sid) };
                     share_toggled_this_frame = true;
                 }
-            }
-            if let Some(sid) = session_id {
-                if open_share_session == Some(sid) {
+            if let Some(sid) = session_id
+                && open_share_session == Some(sid) {
                     share_anchor = Some((sid, pos2(r.right(), r.bottom() + 6.0), title.to_owned()));
                 }
-            }
         }
         let clicked = resp_clicked && !close_clicked && !share_clicked;
         x += width + 4.0;
