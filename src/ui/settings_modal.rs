@@ -281,6 +281,24 @@ pub fn render_settings_modal(
                         theme::ACCENT_GREEN,
                     );
                 }
+                if *t == SettingsTab::Multiplayer {
+                    let badge_r = Rect::from_center_size(
+                        pos2(item.right() - 18.0, item.center().y),
+                        vec2(18.0, 16.0),
+                    );
+                    painter.rect_filled(
+                        badge_r,
+                        CornerRadius::same(4),
+                        Color32::from_rgb(0xF9, 0x73, 0x16),
+                    );
+                    painter.text(
+                        badge_r.center(),
+                        Align2::CENTER_CENTER,
+                        "β",
+                        theme::semibold(11.0),
+                        Color32::WHITE,
+                    );
+                }
                 if resp.clicked() {
                     state.tab = *t;
                 }
