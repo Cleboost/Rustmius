@@ -248,8 +248,7 @@ pub fn render_titlebar(
     let mut x = tabs_left - scroll_x;
     let mut total_tabs_width = 0.0_f32;
     let share_popover_key = egui::Id::unique("titlebar_share_popover_session");
-    let mut open_share_session: Option<Uuid> =
-        ctx.data(|d| d.get_temp::<Uuid>(share_popover_key));
+    let mut open_share_session: Option<Uuid> = ctx.data(|d| d.get_temp::<Uuid>(share_popover_key));
     let mut share_anchor: Option<(Uuid, egui::Pos2, String)> = None;
     let mut share_toggled_this_frame = false;
 
@@ -507,8 +506,8 @@ pub fn render_titlebar(
     if let Some((sid, anchor_right, _session_title)) = share_anchor {
         let popup_w = 340.0;
         let screen_w = ctx.content_rect().width();
-        let popup_x = (anchor_right.x - popup_w + 18.0)
-            .clamp(8.0, (screen_w - popup_w - 8.0).max(8.0));
+        let popup_x =
+            (anchor_right.x - popup_w + 18.0).clamp(8.0, (screen_w - popup_w - 8.0).max(8.0));
         let popup_pos = pos2(popup_x, anchor_right.y);
         let copied_key = egui::Id::unique("titlebar_share_copied_until");
         let now = ctx.input(|i| i.time);

@@ -235,10 +235,7 @@ impl RustmiusApp {
                     egui::Id::unique("titlebar_share_github_saved_name"),
                     gh.clone(),
                 );
-                d.insert_temp(
-                    egui::Id::unique("titlebar_share_github_input"),
-                    gh.clone(),
-                );
+                d.insert_temp(egui::Id::unique("titlebar_share_github_input"), gh.clone());
             });
         }
         for arg in std::env::args().skip(1) {
@@ -580,7 +577,8 @@ impl RustmiusApp {
                             host.broadcast_output(&tab.raw_history);
                         }
                         ctx.copy_text(host.share_url.clone());
-                        tab.logs.push(format!("Sharing enabled: {}", host.share_url));
+                        tab.logs
+                            .push(format!("Sharing enabled: {}", host.share_url));
                         tab.share_host = Some(host);
                     }
                     Err(e) => {

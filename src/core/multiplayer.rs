@@ -313,7 +313,8 @@ pub async fn start_host(
                     }
                 };
 
-                let (hello_secret, hello_nickname, hello_github) = match read_frame(&mut recv).await {
+                let (hello_secret, hello_nickname, hello_github) = match read_frame(&mut recv).await
+                {
                     Ok(Some(WireMsg::Hello {
                         secret: s,
                         nickname,
@@ -645,7 +646,10 @@ mod tests {
                     reason: None,
                 },
                 WireMsg::Data(b"ls -la\r\n".to_vec()),
-                WireMsg::Resize { cols: 120, rows: 36 },
+                WireMsg::Resize {
+                    cols: 120,
+                    rows: 36,
+                },
                 WireMsg::Close,
             ];
             for msg in samples {
