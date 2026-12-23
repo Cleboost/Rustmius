@@ -1,8 +1,9 @@
 [Desktop Entry]
 Name=Rustmius
 Comment=Full local Termius alternative for Linux
-Exec=rustmius
+Exec=rustmius %u
 Icon=rustmius
 Terminal=false
 Type=Application
 Categories=Utility;
+MimeType=x-scheme-handler/rustmius;
