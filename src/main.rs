@@ -33,7 +33,7 @@ fn main() -> eframe::Result<()> {
     let make_options = |renderer| {
         let mut viewport = egui::ViewportBuilder::default()
             .with_inner_size([1280.0, 800.0])
-            .with_min_inner_size([900.0, 560.0])
+            .with_min_inner_size([480.0, 240.0])
             .with_decorations(false)
             .with_title("Rustmius")
             .with_app_id("org.rustmius.Rustmius");
