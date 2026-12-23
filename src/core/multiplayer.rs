@@ -181,6 +181,7 @@ pub struct ShareHost {
     default_mode: Arc<Mutex<ShareMode>>,
     output_tx: broadcast::Sender<Vec<u8>>,
     ring: Arc<Mutex<Vec<u8>>>,
+    #[allow(dead_code)]
     peer_count: Arc<AtomicUsize>,
     peers: Arc<Mutex<Vec<PeerInfo>>>,
     endpoint: Endpoint,
@@ -188,6 +189,7 @@ pub struct ShareHost {
 }
 
 impl ShareHost {
+    #[allow(dead_code)]
     pub fn peer_count(&self) -> usize {
         self.peer_count.load(Ordering::Relaxed)
     }

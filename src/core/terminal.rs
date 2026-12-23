@@ -115,6 +115,7 @@ impl TerminalState {
     }
 
     /// Exports the currently visible terminal lines as plain UTF-8 bytes with CRLF endings.
+    #[allow(dead_code)]
     pub fn visible_snapshot_bytes(&self) -> Vec<u8> {
         use alacritty_terminal::grid::Dimensions;
         use alacritty_terminal::index::{Column, Line};

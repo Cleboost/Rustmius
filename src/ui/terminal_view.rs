@@ -614,7 +614,7 @@ pub fn render_terminal(
                     };
                     if lines != 0 {
                         if terminal.is_mouse_mode() {
-                            let (col, row) = pointer_pos.map(&pos_to_cell).unwrap_or((0, 0));
+                            let (col, row) = pointer_pos.map(pos_to_cell).unwrap_or((0, 0));
                             let btn = if lines > 0 { 64 } else { 65 };
                             let steps = lines.abs().min(10);
                             for _ in 0..steps {
