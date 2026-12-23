@@ -284,10 +284,6 @@ impl RustmiusApp {
         }
         if let Some(gh) = &app.app_settings.multiplayer_github {
             cc.egui_ctx.data_mut(|d| {
-                d.insert_temp(
-                    egui::Id::unique("titlebar_share_github_saved_name"),
-                    gh.clone(),
-                );
                 d.insert_temp(egui::Id::unique("titlebar_share_github_input"), gh.clone());
             });
         }
@@ -1239,6 +1235,22 @@ impl eframe::App for RustmiusApp {
         paint_backdrop(ctx, ctx.content_rect());
 
         // ---- Title bar
+        let nickname_key = egui::Id::unique("titlebar_share_nickname");
+        let gh_saved_name_key = egui::Id::unique("titlebar_share_github_saved_name");
+        ctx.data_mut(|d| {
+            match &self.app_settings.multiplayer_nickname {
+                Some(nick) if !nick.is_empty() => {
+                    d.insert_temp(nickname_key, nick.clone());
+                }
+                _ => d.remove::<String>(nickname_key),
+            }
+            match &self.app_settings.multiplayer_github {
+                Some(gh) if !gh.is_empty() => {
+                    d.insert_temp(gh_saved_name_key, gh.clone());
+                }
+                _ => d.remove::<String>(gh_saved_name_key),
+            }
+        });
         for t in &self.tabs {
             let can_share_key = egui::Id::unique(("titlebar_can_share_tab", t.id));
             let is_sharing_key = egui::Id::unique(("titlebar_is_sharing_tab", t.id));
@@ -1377,7 +1389,14 @@ impl eframe::App for RustmiusApp {
                 }
             }
             TitlebarAction::SaveGithubUsername(gh) => {
-                self.app_settings.multiplayer_github = if gh.is_empty() { None } else { Some(gh) };
+                self.app_settings.multiplayer_github = if gh.is_empty() {
+                    None
+                } else {
+                    Some(gh.clone())
+                };
+                if self.app_settings.multiplayer_nickname.is_none() && !gh.is_empty() {
+                    self.app_settings.multiplayer_nickname = Some(gh);
+                }
                 if let Err(e) = save_app_settings(&self.settings_path, &self.app_settings) {
                     self.report_write_error("Failed to save settings", e);
                 }

@@ -525,7 +525,14 @@ pub fn render_titlebar(
         let gh_input_current = ctx
             .data(|d| d.get_temp::<String>(gh_input_key))
             .unwrap_or_default();
-        let has_gh_input = !gh_input_current.trim().is_empty();
+        let nickname_key = egui::Id::unique("titlebar_share_nickname");
+        let saved_nickname = ctx
+            .data(|d| d.get_temp::<String>(nickname_key))
+            .unwrap_or_default();
+        let gh_saved_name_key = egui::Id::unique("titlebar_share_github_saved_name");
+        let saved_gh = ctx
+            .data(|d| d.get_temp::<String>(gh_saved_name_key))
+            .filter(|s| !s.is_empty());
 
         let popup_can_share = ctx.data(|d| {
             d.get_temp::<bool>(egui::Id::unique(("titlebar_can_share_tab", sid)))
@@ -576,23 +583,13 @@ pub fn render_titlebar(
                             let label = if just_copied { "Copied!" } else { "Copy link" };
                             let btn_size = vec2(96.0, 26.0);
                             let (br, bresp) = ui.allocate_exact_size(btn_size, Sense::click());
-                            let bresp = if has_gh_input {
-                                bresp.on_hover_cursor(egui::CursorIcon::PointingHand)
-                            } else {
-                                bresp.on_hover_cursor(egui::CursorIcon::NotAllowed)
-                            };
-                            let bg = if !has_gh_input {
-                                Color32::from_rgb(0x25, 0x28, 0x33)
-                            } else if bresp.hovered() {
+                            let bresp = bresp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                            let bg = if bresp.hovered() {
                                 Color32::from_rgb(0x3A, 0x3F, 0x4E)
                             } else {
                                 Color32::from_rgb(0x2E, 0x32, 0x3F)
                             };
-                            let fg = if has_gh_input {
-                                theme::TOPBAR_TEXT
-                            } else {
-                                Color32::from_rgb(0x5A, 0x5E, 0x6E)
-                            };
+                            let fg = theme::TOPBAR_TEXT;
                             ui.painter().rect_filled(br, CornerRadius::same(6), bg);
                             icons::paint(
                                 ui.painter(),
@@ -613,9 +610,11 @@ pub fn render_titlebar(
                                 theme::medium(12.5),
                                 fg,
                             );
-                            if has_gh_input && bresp.clicked() {
+                            if bresp.clicked() {
                                 action = TitlebarAction::CopyShareLink(sid);
-                                ctx.data_mut(|d| d.insert_temp(copied_key, now + 1.5));
+                                if !saved_nickname.is_empty() {
+                                    ctx.data_mut(|d| d.insert_temp(copied_key, now + 1.5));
+                                }
                             }
 
                             ui.add_space(6.0);
@@ -713,10 +712,11 @@ pub fn render_titlebar(
                     ui.add_space(16.0);
 
                     ui.add_space(12.0);
-                    let gh_saved_name_key = egui::Id::unique("titlebar_share_github_saved_name");
-                    let saved_name = ctx
-                        .data(|d| d.get_temp::<String>(gh_saved_name_key))
-                        .unwrap_or_default();
+                    let display_name = if !saved_nickname.is_empty() {
+                        saved_nickname.as_str()
+                    } else {
+                        saved_gh.as_deref().unwrap_or("")
+                    };
                     let guest_host_key = egui::Id::unique(("titlebar_guest_host", sid));
                     let guest_host: Option<(String, Option<String>)> = if !popup_can_share {
                         ctx.data(|d| d.get_temp(guest_host_key)).flatten()
@@ -763,21 +763,31 @@ pub fn render_titlebar(
                                 },
                             );
                         });
-                    } else if !saved_name.is_empty() {
+                    } else if !display_name.is_empty() {
                         // Participant row: rounded avatar badge + username
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 10.0;
                             let (av_r, _) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
-                            avatar::paint_github_avatar(
-                                ui,
-                                av_r,
-                                CornerRadius::same(7),
-                                &saved_name,
-                                &saved_name,
-                                theme::medium(12.5),
-                            );
+                            if let Some(gh) = &saved_gh {
+                                avatar::paint_github_avatar(
+                                    ui,
+                                    av_r,
+                                    CornerRadius::same(7),
+                                    gh,
+                                    display_name,
+                                    theme::medium(12.5),
+                                );
+                            } else {
+                                avatar::paint_avatar_fallback(
+                                    ui,
+                                    av_r,
+                                    CornerRadius::same(7),
+                                    display_name,
+                                    theme::medium(12.5),
+                                );
+                            }
                             ui.label(
-                                egui::RichText::new(&saved_name)
+                                egui::RichText::new(display_name)
                                     .font(theme::medium(13.0))
                                     .color(theme::TOPBAR_TEXT),
                             );
