@@ -192,6 +192,7 @@ pub struct ShareHost {
     peer_count: Arc<AtomicUsize>,
     peers: Arc<Mutex<Vec<PeerInfo>>>,
     endpoint: Endpoint,
+    rt: tokio::runtime::Handle,
     abort_handle: tokio::task::AbortHandle,
 }
 
@@ -236,11 +237,9 @@ impl ShareHost {
     pub fn stop(&self) {
         self.abort_handle.abort();
         let ep = self.endpoint.clone();
-        if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            handle.spawn(async move {
-                ep.close().await;
-            });
-        }
+        self.rt.spawn(async move {
+            ep.close().await;
+        });
     }
 }
 
@@ -547,6 +546,7 @@ pub async fn start_host(
         peer_count,
         peers,
         endpoint: endpoint_for_host,
+        rt: tokio::runtime::Handle::current(),
         abort_handle: handle.abort_handle(),
     })
 }
@@ -585,6 +585,7 @@ pub fn spawn_guest_session(
                     .send(SshEvent::Error(format!("connect failed: {e:#}")))
                     .await;
                 ctx.request_repaint();
+                endpoint.close().await;
                 return;
             }
         };
@@ -596,6 +597,7 @@ pub fn spawn_guest_session(
                     .send(SshEvent::Error(format!("open stream failed: {e:#}")))
                     .await;
                 ctx.request_repaint();
+                endpoint.close().await;
                 return;
             }
         };
@@ -616,6 +618,7 @@ pub fn spawn_guest_session(
                 .send(SshEvent::Error("failed to send hello".into()))
                 .await;
             ctx.request_repaint();
+            endpoint.close().await;
             return;
         }
 
@@ -633,6 +636,7 @@ pub fn spawn_guest_session(
                     ))
                     .await;
                 ctx.request_repaint();
+                endpoint.close().await;
                 return;
             }
             _ => {
@@ -640,6 +644,7 @@ pub fn spawn_guest_session(
                     .send(SshEvent::Error("invalid welcome from host".into()))
                     .await;
                 ctx.request_repaint();
+                endpoint.close().await;
                 return;
             }
         }
