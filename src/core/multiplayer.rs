@@ -73,6 +73,13 @@ pub struct RoomPeer {
     pub github_username: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoomState {
+    pub host_nickname: String,
+    pub host_github: Option<String>,
+    pub peers: Vec<RoomPeer>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WireMsg {
     Hello {
@@ -251,10 +258,33 @@ pub struct JoinRequest {
     pub reply: tokio::sync::oneshot::Sender<bool>,
 }
 
+fn build_room_state_msg(
+    host_nickname: &str,
+    host_github: &Option<String>,
+    peer_list: &Arc<Mutex<Vec<PeerInfo>>>,
+) -> WireMsg {
+    let peers = peer_list
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .map(|p| RoomPeer {
+            nickname: p.nickname.clone(),
+            github_username: p.github_username.clone(),
+        })
+        .collect();
+    WireMsg::RoomState {
+        host_nickname: host_nickname.to_string(),
+        host_github: host_github.clone(),
+        peers,
+    }
+}
+
 /// Starts an iroh P2P share host bound to an existing SSH session's `cmd_tx`.
 pub async fn start_host(
     title: String,
     mode: ShareMode,
+    host_nickname: String,
+    host_github: Option<String>,
     ssh_cmd_tx: mpsc::UnboundedSender<SshCommand>,
     join_req_tx: mpsc::UnboundedSender<JoinRequest>,
 ) -> Result<ShareHost> {
@@ -275,12 +305,14 @@ pub async fn start_host(
     let share_url = ticket.to_share_url()?;
 
     let (output_tx, _) = broadcast::channel::<Vec<u8>>(256);
+    let (room_tx, _) = broadcast::channel::<WireMsg>(32);
     let ring = Arc::new(Mutex::new(Vec::new()));
     let peer_count = Arc::new(AtomicUsize::new(0));
     let peers = Arc::new(Mutex::new(Vec::<PeerInfo>::new()));
     let default_mode = Arc::new(Mutex::new(mode));
 
     let accept_output_tx = output_tx.clone();
+    let accept_room_tx = room_tx.clone();
     let accept_ring = ring.clone();
     let accept_peers = peer_count.clone();
     let accept_peer_list = peers.clone();
@@ -298,7 +330,10 @@ pub async fn start_host(
             };
             let secret = secret.clone();
             let title = title.clone();
+            let host_nickname = host_nickname.clone();
+            let host_github = host_github.clone();
             let tx = accept_output_tx.clone();
+            let room_tx = accept_room_tx.clone();
             let ring = accept_ring.clone();
             let peers = accept_peers.clone();
             let peer_list = accept_peer_list.clone();
@@ -426,17 +461,44 @@ pub async fn start_host(
                     github_username: hello_github.clone(),
                     mode: current_mode,
                 };
+                let mut rx = tx.subscribe();
+                let mut room_rx = room_tx.subscribe();
                 peers.fetch_add(1, Ordering::Relaxed);
                 peer_list
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .push(peer_info.clone());
-                let mut rx = tx.subscribe();
+                let _ = room_tx.send(build_room_state_msg(
+                    &host_nickname,
+                    &host_github,
+                    &peer_list,
+                ));
 
                 let send_task = tokio::spawn(async move {
-                    while let Ok(chunk) = rx.recv().await {
-                        if write_frame(&mut send, &WireMsg::Data(chunk)).await.is_err() {
-                            break;
+                    loop {
+                        tokio::select! {
+                            chunk = rx.recv() => {
+                                match chunk {
+                                    Ok(data) => {
+                                        if write_frame(&mut send, &WireMsg::Data(data)).await.is_err() {
+                                            break;
+                                        }
+                                    }
+                                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                                    Err(broadcast::error::RecvError::Closed) => break,
+                                }
+                            }
+                            msg = room_rx.recv() => {
+                                match msg {
+                                    Ok(room_msg) => {
+                                        if write_frame(&mut send, &room_msg).await.is_err() {
+                                            break;
+                                        }
+                                    }
+                                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                                    Err(broadcast::error::RecvError::Closed) => break,
+                                }
+                            }
                         }
                     }
                     let _ = write_frame(&mut send, &WireMsg::Close).await;
@@ -467,6 +529,11 @@ pub async fn start_host(
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .retain(|p| p.id != peer_info.id);
+                let _ = room_tx.send(build_room_state_msg(
+                    &host_nickname,
+                    &host_github,
+                    &peer_list,
+                ));
             });
         }
     });
@@ -491,11 +558,13 @@ pub fn spawn_guest_session(
     ticket_str: String,
     nickname: String,
     github_username: Option<String>,
-) -> Result<(String, SshSession)> {
+) -> Result<(String, SshSession, Arc<Mutex<Option<RoomState>>>)> {
     let ticket = ShareTicket::decode(&ticket_str)?;
     let title = ticket.title.clone();
     let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<SshCommand>();
     let (evt_tx, evt_rx) = mpsc::channel::<SshEvent>(256);
+    let room_state: Arc<Mutex<Option<RoomState>>> = Arc::new(Mutex::new(None));
+    let room_state_task = room_state.clone();
 
     let handle = rt.spawn(async move {
         let endpoint = match Endpoint::bind(presets::N0).await {
@@ -586,6 +655,19 @@ pub fn spawn_guest_session(
                         }
                         ctx_out.request_repaint();
                     }
+                    WireMsg::RoomState {
+                        host_nickname,
+                        host_github,
+                        peers,
+                    } => {
+                        *room_state_task.lock().unwrap_or_else(|e| e.into_inner()) =
+                            Some(RoomState {
+                                host_nickname,
+                                host_github,
+                                peers,
+                            });
+                        ctx_out.request_repaint();
+                    }
                     WireMsg::Close => break,
                     _ => {}
                 }
@@ -619,6 +701,7 @@ pub fn spawn_guest_session(
             evt_rx,
             abort_handle: handle.abort_handle(),
         },
+        room_state,
     ))
 }
 

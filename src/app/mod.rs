@@ -93,6 +93,8 @@ struct TerminalTab {
     share_host: Option<crate::core::multiplayer::ShareHost>,
     raw_history: Vec<u8>,
     is_guest: bool,
+    guest_room_state:
+        Option<std::sync::Arc<std::sync::Mutex<Option<crate::core::multiplayer::RoomState>>>>,
 }
 
 impl TerminalTab {
@@ -331,6 +333,7 @@ impl RustmiusApp {
             share_host: None,
             raw_history: Vec::new(),
             is_guest: false,
+            guest_room_state: None,
         });
         self.active = ActiveTab::Session(id);
     }
@@ -363,6 +366,7 @@ impl RustmiusApp {
             share_host: None,
             raw_history: Vec::new(),
             is_guest: false,
+            guest_room_state: None,
         });
         self.active = ActiveTab::Session(id);
     }
@@ -620,9 +624,17 @@ impl RustmiusApp {
                 } else {
                     crate::core::multiplayer::ShareMode::Ro
                 };
+                let host_nickname = self
+                    .app_settings
+                    .multiplayer_nickname
+                    .clone()
+                    .unwrap_or_else(|| "Host".to_string());
+                let host_github = self.app_settings.multiplayer_github.clone();
                 match self.rt.block_on(crate::core::multiplayer::start_host(
                     title,
                     initial_mode,
+                    host_nickname,
+                    host_github,
                     cmd_tx,
                     self.join_req_tx.clone(),
                 )) {
@@ -712,14 +724,14 @@ impl RustmiusApp {
             .clone()
             .unwrap_or_else(|| "Guest".to_string());
         let github_username = self.app_settings.multiplayer_github.clone();
-        let (title, ssh) = match crate::core::multiplayer::spawn_guest_session(
+        let (title, ssh, room_state) = match crate::core::multiplayer::spawn_guest_session(
             self.rt.handle(),
             ctx.clone(),
             ticket,
             nickname,
             github_username,
         ) {
-            Ok(pair) => pair,
+            Ok(tuple) => tuple,
             Err(e) => {
                 tracing::error!("failed to open shared tab: {e:#}");
                 return;
@@ -742,6 +754,7 @@ impl RustmiusApp {
             share_host: None,
             raw_history: Vec::new(),
             is_guest: true,
+            guest_room_state: Some(room_state),
         });
         self.active = ActiveTab::Session(id);
     }
@@ -1064,26 +1077,52 @@ impl eframe::App for RustmiusApp {
                 d.insert_temp(can_share_key, !t.is_guest);
             });
             let peers_key = egui::Id::unique(("titlebar_share_peers", t.id));
-            let peers: Vec<(Uuid, String, Option<String>, bool)> = t
-                .share_host
-                .as_ref()
-                .map(|h| {
-                    h.peers()
-                        .into_iter()
-                        .map(|p| {
-                            (
-                                p.id,
-                                p.nickname,
-                                p.github_username,
-                                p.mode == crate::core::multiplayer::ShareMode::Rw,
-                            )
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            ctx.data_mut(|d| {
-                d.insert_temp(peers_key, peers);
-            });
+            let guest_host_key = egui::Id::unique(("titlebar_guest_host", t.id));
+            if t.is_guest {
+                let room = t
+                    .guest_room_state
+                    .as_ref()
+                    .and_then(|rs| rs.lock().unwrap_or_else(|e| e.into_inner()).clone());
+                let (guest_host, peers): (
+                    Option<(String, Option<String>)>,
+                    Vec<(Uuid, String, Option<String>, bool)>,
+                ) = match room {
+                    Some(rs) => (
+                        Some((rs.host_nickname, rs.host_github)),
+                        rs.peers
+                            .into_iter()
+                            .map(|p| (Uuid::nil(), p.nickname, p.github_username, false))
+                            .collect(),
+                    ),
+                    None => (None, Vec::new()),
+                };
+                ctx.data_mut(|d| {
+                    d.insert_temp(guest_host_key, guest_host);
+                    d.insert_temp(peers_key, peers);
+                });
+            } else {
+                let peers: Vec<(Uuid, String, Option<String>, bool)> = t
+                    .share_host
+                    .as_ref()
+                    .map(|h| {
+                        h.peers()
+                            .into_iter()
+                            .map(|p| {
+                                (
+                                    p.id,
+                                    p.nickname,
+                                    p.github_username,
+                                    p.mode == crate::core::multiplayer::ShareMode::Rw,
+                                )
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                ctx.data_mut(|d| {
+                    d.remove::<Option<(String, Option<String>)>>(guest_host_key);
+                    d.insert_temp(peers_key, peers);
+                });
+            }
             if let Some(h) = &t.share_host {
                 let mode_key = egui::Id::unique(("titlebar_share_mode_rw", t.id));
                 let is_rw = h.default_mode() == crate::core::multiplayer::ShareMode::Rw;
