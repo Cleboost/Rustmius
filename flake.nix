@@ -96,6 +96,7 @@
             nativeBuildInputs = with pkgs; [
               gcc
               pkg-config
+              python3
             ];
 
             buildInputs = libs ++ (with pkgs; [ openssl aws-lc ]);

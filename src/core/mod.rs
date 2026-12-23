@@ -1,3 +1,5 @@
+pub mod ipc;
+pub mod multiplayer;
 pub mod serial;
 pub mod sftp;
 pub mod ssh;

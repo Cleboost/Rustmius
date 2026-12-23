@@ -114,6 +114,33 @@ impl TerminalState {
         &self.term
     }
 
+    /// Exports the currently visible terminal lines as plain UTF-8 bytes with CRLF endings.
+    #[allow(dead_code)]
+    pub fn visible_snapshot_bytes(&self) -> Vec<u8> {
+        use alacritty_terminal::grid::Dimensions;
+        use alacritty_terminal::index::{Column, Line};
+        let grid = self.term.grid();
+        let rows = grid.screen_lines();
+        let cols = grid.columns();
+        let mut lines: Vec<String> = Vec::with_capacity(rows);
+        for row in 0..rows {
+            let line = Line(row as i32);
+            let mut s = String::with_capacity(cols);
+            for col in 0..cols {
+                s.push(grid[line][Column(col)].c);
+            }
+            lines.push(s.trim_end().to_string());
+        }
+        while lines.last().is_some_and(|l| l.is_empty()) {
+            lines.pop();
+        }
+        let mut out = lines.join("\r\n");
+        if !out.is_empty() {
+            out.push_str("\r\n");
+        }
+        out.into_bytes()
+    }
+
     fn screen_to_point(&self, col: usize, row: usize) -> Point {
         let display_offset = self.term.grid().display_offset() as i32;
         Point::new(

@@ -17,6 +17,7 @@ pub enum SettingsTab {
     General,
     Terminal,
     SyncVault,
+    Multiplayer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -235,6 +236,12 @@ pub fn render_settings_modal(
                     regular::CLOUD,
                     IconStyle::Regular,
                 ),
+                (
+                    SettingsTab::Multiplayer,
+                    "Multiplayer",
+                    regular::SHARE_FAT,
+                    IconStyle::Regular,
+                ),
             ];
             for (i, (t, label, glyph, style)) in tabs.iter().enumerate() {
                 let item = Rect::from_min_size(
@@ -273,6 +280,13 @@ pub fn render_settings_modal(
                         4.0,
                         theme::ACCENT_GREEN,
                     );
+                }
+                if *t == SettingsTab::Multiplayer {
+                    let bc = pos2(item.right() - 18.0, item.center().y);
+                    let badge_r = Rect::from_center_size(bc, vec2(18.0, 16.0));
+                    icons::paint_beta_badge(painter, bc);
+                    ui.interact(badge_r, ui.scope_id().with("beta_badge_tip"), Sense::hover())
+                        .on_hover_text("Beta feature: may have bugs or change.");
                 }
                 if resp.clicked() {
                     state.tab = *t;
@@ -506,6 +520,150 @@ pub fn render_settings_modal(
                             sync_cfg,
                             settings.auto_unlock_password.is_some(),
                         );
+                    });
+                }
+                SettingsTab::Multiplayer => {
+                    egui::ScrollArea::vertical().show(&mut content_ui, |ui| {
+                        settings_card(ui, |ui| {
+                            ui.label(
+                                RichText::new("Multiplayer")
+                                    .font(theme::semibold(14.0))
+                                    .color(theme::TEXT_PRIMARY),
+                            );
+                            ui.add_space(6.0);
+                            ui.label(
+                                RichText::new(
+                                    "Your nickname is shown to other participants when hosting or joining a shared terminal.",
+                                )
+                                .font(theme::regular(12.5))
+                                .color(theme::TEXT_MUTED),
+                            );
+                            ui.add_space(14.0);
+
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("Nickname")
+                                        .font(theme::regular(13.0))
+                                        .color(theme::TEXT_PRIMARY),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        let mut nick =
+                                            settings.multiplayer_nickname.clone().unwrap_or_default();
+                                        let resp = ui.add_sized(
+                                            vec2(220.0, 30.0),
+                                            egui::TextEdit::singleline(&mut nick)
+                                                .hint_text("e.g. Cleboost"),
+                                        );
+                                        let use_github_avatar = settings.multiplayer_github.is_some();
+                                        if resp.changed() {
+                                            let trimmed = nick.trim().trim_start_matches('@');
+                                            settings.multiplayer_nickname = if trimmed.is_empty() {
+                                                None
+                                            } else {
+                                                Some(trimmed.to_owned())
+                                            };
+                                            if use_github_avatar {
+                                                settings.multiplayer_github =
+                                                    settings.multiplayer_nickname.clone();
+                                            }
+                                            settings_changed = true;
+                                        }
+                                    },
+                                );
+                            });
+                            ui.add_space(10.0);
+
+                            let mut enabled = settings.multiplayer_github.is_some();
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("Use GitHub profile picture as avatar")
+                                        .font(theme::regular(13.0))
+                                        .color(theme::TEXT_PRIMARY),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if toggle_switch(ui, "set_use_github_avatar", &mut enabled)
+                                        {
+                                            settings.multiplayer_github = if enabled {
+                                                settings.multiplayer_nickname.clone()
+                                            } else {
+                                                None
+                                            };
+                                            settings_changed = true;
+                                        }
+                                        if enabled
+                                            && let Some(gh) = &settings.multiplayer_github
+                                        {
+                                            ui.add_space(8.0);
+                                            let (av_r, _) = ui.allocate_exact_size(
+                                                vec2(24.0, 24.0),
+                                                Sense::hover(),
+                                            );
+                                            let avatar_key =
+                                                egui::Id::unique(("gh_avatar_tex", gh.clone()));
+                                            let state: Option<Result<egui::TextureHandle, ()>> =
+                                                ui.ctx().data(|d| d.get_temp(avatar_key));
+                                            match state {
+                                                Some(Ok(tex)) => {
+                                                    egui::Image::new(&tex)
+                                                        .fit_to_exact_size(vec2(24.0, 24.0))
+                                                        .corner_radius(CornerRadius::same(6))
+                                                        .paint_at(ui, av_r);
+                                                }
+                                                None => {
+                                                    ui.ctx().data_mut(|d| {
+                                                        d.insert_temp::<Result<egui::TextureHandle, ()>>(
+                                                            avatar_key,
+                                                            Err(()),
+                                                        );
+                                                    });
+                                                    let ctx_bg = ui.ctx().clone();
+                                                    let gh_bg = gh.clone();
+                                                    std::thread::spawn(move || {
+                                                        let url = crate::core::multiplayer::github_avatar_url(&gh_bg);
+                                                        let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                                                            .enable_all()
+                                                            .build()
+                                                        else {
+                                                            return;
+                                                        };
+                                                        let bytes = rt.block_on(async {
+                                                            reqwest::get(&url).await.ok()?.bytes().await.ok()
+                                                        });
+                                                        let Some(bytes) = bytes else { return };
+                                                        let Ok(img) = image::load_from_memory(&bytes) else {
+                                                            return;
+                                                        };
+                                                        let rgba = img.to_rgba8();
+                                                        let size = [rgba.width() as usize, rgba.height() as usize];
+                                                        let color_img = egui::ColorImage::from_rgba_unmultiplied(
+                                                            size,
+                                                            rgba.as_raw(),
+                                                        );
+                                                        let tex = ctx_bg.load_texture(
+                                                            format!("gh_avatar_{gh_bg}"),
+                                                            color_img,
+                                                            egui::TextureOptions::LINEAR,
+                                                        );
+                                                        ctx_bg.data_mut(|d| {
+                                                            d.insert_temp::<Result<egui::TextureHandle, ()>>(
+                                                                avatar_key,
+                                                                Ok(tex),
+                                                            );
+                                                        });
+                                                        ctx_bg.request_repaint();
+                                                    });
+                                                }
+                                                Some(Err(())) => {}
+                                            }
+                                        }
+                                    },
+                                );
+                            });
+                        });
                     });
                 }
             }

@@ -18,6 +18,23 @@ pub fn font(size: f32, style: IconStyle) -> FontId {
     FontId::new(size, FontFamily::Name(family.into()))
 }
 
+/// Paints a compact orange `β` beta badge centered on `center`.
+pub fn paint_beta_badge(painter: &Painter, center: Pos2) {
+    let badge_r = egui::Rect::from_center_size(center, egui::vec2(18.0, 16.0));
+    painter.rect_filled(
+        badge_r,
+        egui::CornerRadius::same(4),
+        Color32::from_rgb(0xF9, 0x73, 0x16),
+    );
+    painter.text(
+        badge_r.center(),
+        Align2::CENTER_CENTER,
+        "β",
+        theme::semibold(11.0),
+        Color32::WHITE,
+    );
+}
+
 /// Paints a Tabler icon glyph centered on `center`.
 pub fn paint(
     painter: &Painter,
@@ -64,6 +81,7 @@ pub mod regular {
     pub const ARROW_LINE_RIGHT: &str = "\u{ea0f}"; // arrow-bar-right
     pub const ARROW_SQUARE_OUT: &str = "\u{ea99}"; // external-link
     pub const BELL: &str = "\u{ea35}"; // bell
+    pub const BRAND_GITHUB: &str = "\u{ec1c}"; // brand-github
     pub const BRACKETS_CURLY: &str = "\u{ebcc}"; // braces
     pub const CALENDAR: &str = "\u{ea53}"; // calendar
     pub const CARET_DOWN: &str = "\u{ea5f}"; // chevron-down

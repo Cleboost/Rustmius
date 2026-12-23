@@ -93,8 +93,6 @@ jobs:
   lint:
     name: Format (rustfmt)
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
 
     steps:
       - name: Checkout code
@@ -105,19 +103,12 @@ jobs:
         with:
           components: rustfmt
 
-      - name: Auto-fix formatting
-        run: cargo fmt --all
-
-      - name: Commit changes
-        uses: stefanzweifel/git-auto-commit-action@v7
-        with:
-          commit_message: "style: apply rustfmt"
+      - name: Check formatting
+        run: cargo fmt --all -- --check
 
   clippy:
     name: Clippy
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
 
     steps:
       - name: Checkout code
@@ -143,14 +134,6 @@ jobs:
 
       - name: Rust Cache
         uses: Swatinem/rust-cache@v2
-
-      - name: Auto-fix clippy
-        run: cargo clippy --fix --allow-dirty --all-targets -- -D warnings
-
-      - name: Commit changes
-        uses: stefanzweifel/git-auto-commit-action@v7
-        with:
-          commit_message: "fix: apply clippy suggestions"
 
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings

@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 210" width="760" height="210" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif">
+  <rect width="760" height="210" rx="12" fill="#0d1117"/>
+  <rect x="1" y="1" width="758" height="208" rx="11" fill="none" stroke="#262c36" stroke-width="1"/>
+  <text x="32" y="34" fill="#e6edf3" font-size="18" font-weight="600">Disk Footprint (MB, lower is better)</text>
+  <text x="32" y="54" fill="#8b949e" font-size="12">Run 2026-12-22_initial • Rustmius 3.3.0 vs Termius 9.43.1 • AMD Ryzen 7 5800H with Radeon Graphics</text>
+
+  <text x="96" y="106" fill="#e6edf3" font-size="13" font-weight="600" text-anchor="end">Rustmius</text>
+  <rect x="110" y="86" width="19.4" height="28" rx="5" fill="#10b981"/>
+  <text x="139.4" y="105" fill="#10b981" font-size="12" font-weight="600">17.57 MB (1 file)</text>
+
+  <text x="96" y="158" fill="#e6edf3" font-size="13" font-weight="600" text-anchor="end">Termius</text>
+  <rect x="110" y="138" width="481.8" height="28" rx="5" fill="#64748b"/>
+  <text x="601.8" y="157" fill="#8b949e" font-size="12" font-weight="600">436.49 MB (185 files)</text>
+</svg>
