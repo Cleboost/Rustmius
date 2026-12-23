@@ -205,6 +205,11 @@ impl RustmiusApp {
         if initial_pull {
             app.spawn_pull(cc.egui_ctx.clone());
         }
+        for arg in std::env::args().skip(1) {
+            if let Some(ticket) = crate::core::multiplayer::parse_join_uri(&arg) {
+                app.open_shared_tab(&cc.egui_ctx, ticket);
+            }
+        }
         #[cfg(feature = "bench")]
         if let Ok(count_str) = std::env::var("RUSTMIUS_BENCH_TABS")
             && let Ok(count) = count_str.parse::<usize>()
@@ -266,6 +271,38 @@ impl RustmiusApp {
             show_logs: false,
             logs: vec![initial_log],
             terminal: TerminalState::new(cols, rows),
+            ssh,
+            share_host: None,
+        });
+        self.active = ActiveTab::Session(id);
+    }
+
+    fn open_shared_tab(&mut self, ctx: &egui::Context, ticket: String) {
+        let id = Uuid::new_v4();
+        let (title, ssh) = match crate::core::multiplayer::spawn_guest_session(
+            self.rt.handle(),
+            ctx.clone(),
+            ticket,
+        ) {
+            Ok(pair) => pair,
+            Err(e) => {
+                tracing::error!("failed to open shared tab: {e:#}");
+                return;
+            }
+        };
+        let initial_log = format!("Joining shared terminal \"{title}\" via iroh...");
+        self.tabs.push(TerminalTab {
+            id,
+            host_id: id,
+            os: OsKind::Unknown,
+            source: HostSource::Manual,
+            title,
+            hostname: "shared".to_string(),
+            port: 0,
+            state: TabConnectionState::Connecting,
+            show_logs: false,
+            logs: vec![initial_log],
+            terminal: TerminalState::new(100, 30),
             ssh,
             share_host: None,
         });
