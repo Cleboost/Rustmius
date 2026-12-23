@@ -38,6 +38,8 @@ pub enum TitlebarAction {
     SaveGithubUsername(String),
     SetSessionShareMode(Uuid, bool),
     SetPeerShareMode(Uuid, Uuid, bool),
+    KickPeer(Uuid, Uuid),
+    StopSharing(Uuid),
 }
 
 pub struct SessionTabView<'a> {
@@ -529,6 +531,11 @@ pub fn render_titlebar(
             d.get_temp::<bool>(egui::Id::unique(("titlebar_can_share_tab", sid)))
                 .unwrap_or(true)
         });
+        let popup_is_sharing = popup_can_share
+            && ctx.data(|d| {
+                d.get_temp::<bool>(egui::Id::unique(("titlebar_is_sharing_tab", sid)))
+                    .unwrap_or(false)
+            });
         let area_resp = egui::Area::new(egui::Id::unique("multiplayer_share_popover"))
             .order(egui::Order::Foreground)
             .fixed_pos(popup_pos)
@@ -959,10 +966,95 @@ pub fn render_titlebar(
                                                     sid, peer_id, !peer_rw,
                                                 );
                                             }
+                                            ui.spacing_mut().item_spacing.x = 6.0;
+                                            let (kr, kresp) = ui.allocate_exact_size(
+                                                vec2(22.0, 22.0),
+                                                Sense::click(),
+                                            );
+                                            let kresp = kresp
+                                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                                .on_hover_text("Kick");
+                                            let kbg = if kresp.hovered() {
+                                                Color32::from_rgb(0x45, 0x1A, 0x1F)
+                                            } else {
+                                                Color32::from_rgb(0x2E, 0x32, 0x3F)
+                                            };
+                                            let kfg = if kresp.hovered() {
+                                                Color32::from_rgb(0xFC, 0xA5, 0xA5)
+                                            } else {
+                                                Color32::from_rgb(0x9A, 0xA0, 0xB2)
+                                            };
+                                            ui.painter().rect_filled(
+                                                kr,
+                                                CornerRadius::same(5),
+                                                kbg,
+                                            );
+                                            icons::paint(
+                                                ui.painter(),
+                                                kr.center(),
+                                                regular::X,
+                                                11.0,
+                                                kfg,
+                                                IconStyle::Regular,
+                                            );
+                                            if kresp.clicked() {
+                                                action = TitlebarAction::KickPeer(sid, peer_id);
+                                            }
                                         }
                                     },
                                 );
                             });
+                        }
+                    }
+                    if popup_is_sharing {
+                        ui.add_space(10.0);
+                        let sdiv_y = ui.cursor().top();
+                        let sdiv_rect = Rect::from_min_max(
+                            pos2(ui.max_rect().left(), sdiv_y),
+                            pos2(ui.max_rect().right(), sdiv_y + 1.0),
+                        );
+                        ui.painter().rect_filled(
+                            sdiv_rect,
+                            CornerRadius::ZERO,
+                            Color32::from_rgb(0x32, 0x36, 0x43),
+                        );
+                        ui.add_space(10.0);
+                        let (stop_r, stop_resp) =
+                            ui.allocate_exact_size(vec2(popup_w - 28.0, 28.0), Sense::click());
+                        let stop_resp =
+                            stop_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                        let stop_bg = if stop_resp.hovered() {
+                            Color32::from_rgb(0x45, 0x1A, 0x1F)
+                        } else {
+                            Color32::from_rgb(0x2E, 0x32, 0x3F)
+                        };
+                        let stop_stroke = if stop_resp.hovered() {
+                            Color32::from_rgb(0x99, 0x1B, 0x1B)
+                        } else {
+                            Color32::from_rgb(0x3E, 0x43, 0x52)
+                        };
+                        let stop_fg = if stop_resp.hovered() {
+                            Color32::from_rgb(0xFC, 0xA5, 0xA5)
+                        } else {
+                            Color32::from_rgb(0xD1, 0xD5, 0xDB)
+                        };
+                        ui.painter()
+                            .rect_filled(stop_r, CornerRadius::same(6), stop_bg);
+                        ui.painter().rect_stroke(
+                            stop_r,
+                            CornerRadius::same(6),
+                            egui::Stroke::new(1.0, stop_stroke),
+                            egui::StrokeKind::Inside,
+                        );
+                        ui.painter().text(
+                            stop_r.center(),
+                            Align2::CENTER_CENTER,
+                            "Stop sharing",
+                            theme::medium(12.5),
+                            stop_fg,
+                        );
+                        if stop_resp.clicked() {
+                            action = TitlebarAction::StopSharing(sid);
                         }
                     }
                     ui.add_space(6.0);

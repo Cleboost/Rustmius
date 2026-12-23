@@ -574,7 +574,7 @@ impl RustmiusApp {
             return;
         };
         if let Some(host) = &tab.share_host {
-            ctx.copy_text(host.share_url.clone());
+            ctx.copy_text(host.share_url());
             return;
         }
         if tab.share_starting {
@@ -632,12 +632,12 @@ impl RustmiusApp {
                     if !tab.raw_history.is_empty() {
                         host.broadcast_output(&tab.raw_history);
                     }
-                    ctx.copy_text(host.share_url.clone());
+                    let url = host.share_url();
+                    ctx.copy_text(url.clone());
                     let copied_key = egui::Id::unique("titlebar_share_copied_until");
                     let now = ctx.input(|i| i.time);
                     ctx.data_mut(|d| d.insert_temp(copied_key, now + 1.5));
-                    tab.logs
-                        .push(format!("Sharing enabled: {}", host.share_url));
+                    tab.logs.push(format!("Sharing enabled: {url}"));
                     tab.share_host = Some(host);
                 }
                 Err(e) => {
@@ -1121,8 +1121,10 @@ impl eframe::App for RustmiusApp {
         // ---- Title bar
         for t in &self.tabs {
             let can_share_key = egui::Id::unique(("titlebar_can_share_tab", t.id));
+            let is_sharing_key = egui::Id::unique(("titlebar_is_sharing_tab", t.id));
             ctx.data_mut(|d| {
                 d.insert_temp(can_share_key, !t.is_guest);
+                d.insert_temp(is_sharing_key, t.share_host.is_some());
             });
             let peers_key = egui::Id::unique(("titlebar_share_peers", t.id));
             let guest_host_key = egui::Id::unique(("titlebar_guest_host", t.id));
@@ -1285,6 +1287,22 @@ impl eframe::App for RustmiusApp {
                     && let Some(host) = &tab.share_host
                 {
                     host.set_peer_mode(peer_id, mode);
+                }
+            }
+            TitlebarAction::KickPeer(id, peer_id) => {
+                if let Some(tab) = self.tabs.iter().find(|t| t.id == id)
+                    && let Some(host) = &tab.share_host
+                {
+                    host.kick_peer(peer_id);
+                }
+            }
+            TitlebarAction::StopSharing(id) => {
+                if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
+                    if let Some(host) = tab.share_host.take() {
+                        host.stop();
+                    }
+                    tab.share_starting = false;
+                    tab.logs.push("Sharing stopped.".to_string());
                 }
             }
             TitlebarAction::None => {}

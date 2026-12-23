@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use uuid::Uuid;
 
 pub const MULTIPLAYER_ALPN: &[u8] = b"rustmius/multiplayer/1";
@@ -340,9 +340,44 @@ struct RingBroadcast {
     output_tx: broadcast::Sender<Vec<u8>>,
 }
 
+type KickMap = Arc<Mutex<HashMap<Uuid, oneshot::Sender<()>>>>;
+
+fn apply_default_mode(
+    ticket: &mut ShareTicket,
+    default_mode: &Mutex<ShareMode>,
+    share_url: &mut String,
+    mode: ShareMode,
+) {
+    ticket.mode = mode;
+    *default_mode.lock().unwrap_or_else(|e| e.into_inner()) = mode;
+    if let Ok(url) = ticket.to_share_url() {
+        *share_url = url;
+    }
+}
+
+fn trigger_kick(kick_txs: &KickMap, peer_id: Uuid) -> bool {
+    let tx = kick_txs
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&peer_id);
+    match tx {
+        Some(tx) => tx.send(()).is_ok(),
+        None => false,
+    }
+}
+
+async fn wait_kicked(rx: &mut watch::Receiver<bool>) {
+    while !*rx.borrow_and_update() {
+        if rx.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
 /// Handle held by the host session tab while P2P sharing is active.
 pub struct ShareHost {
     pub share_url: String,
+    ticket: ShareTicket,
     pub mode: ShareMode,
     default_mode: Arc<Mutex<ShareMode>>,
     ring: Arc<Mutex<RingBroadcast>>,
@@ -350,6 +385,7 @@ pub struct ShareHost {
     peer_count: Arc<AtomicUsize>,
     peers: Arc<Mutex<Vec<PeerInfo>>>,
     peer_mode_txs: Arc<Mutex<HashMap<Uuid, mpsc::UnboundedSender<ShareMode>>>>,
+    kick_txs: KickMap,
     room_tx: broadcast::Sender<WireMsg>,
     host_nickname: String,
     host_github: Option<String>,
@@ -364,33 +400,26 @@ impl ShareHost {
         self.peer_count.load(Ordering::Relaxed)
     }
 
+    pub fn share_url(&self) -> String {
+        let mut ticket = self.ticket.clone();
+        ticket.mode = self.default_mode();
+        ticket
+            .to_share_url()
+            .unwrap_or_else(|_| self.share_url.clone())
+    }
+
     pub fn default_mode(&self) -> ShareMode {
         *self.default_mode.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn set_default_mode(&mut self, mode: ShareMode) {
         self.mode = mode;
-        *self.default_mode.lock().unwrap_or_else(|e| e.into_inner()) = mode;
-        let peer_ids: Vec<Uuid> = {
-            let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
-            for p in peers.iter_mut() {
-                p.mode = mode;
-            }
-            peers.iter().map(|p| p.id).collect()
-        };
-        {
-            let txs = self.peer_mode_txs.lock().unwrap_or_else(|e| e.into_inner());
-            for id in peer_ids {
-                if let Some(tx) = txs.get(&id) {
-                    let _ = tx.send(mode);
-                }
-            }
-        }
-        let _ = self.room_tx.send(build_room_state_msg(
-            &self.host_nickname,
-            &self.host_github,
-            &self.peers,
-        ));
+        apply_default_mode(
+            &mut self.ticket,
+            &self.default_mode,
+            &mut self.share_url,
+            mode,
+        );
     }
 
     pub fn set_peer_mode(&self, peer_id: Uuid, mode: ShareMode) {
@@ -418,6 +447,10 @@ impl ShareHost {
                 &self.peers,
             ));
         }
+    }
+
+    pub fn kick_peer(&self, peer_id: Uuid) {
+        trigger_kick(&self.kick_txs, peer_id);
     }
 
     pub fn peers(&self) -> Vec<PeerInfo> {
@@ -571,6 +604,7 @@ struct PeerGuard {
     peers: Arc<AtomicUsize>,
     peer_list: Arc<Mutex<Vec<PeerInfo>>>,
     peer_mode_txs: Arc<Mutex<HashMap<Uuid, mpsc::UnboundedSender<ShareMode>>>>,
+    kick_txs: KickMap,
     room_tx: broadcast::Sender<WireMsg>,
     host_nickname: String,
     host_github: Option<String>,
@@ -585,6 +619,10 @@ impl Drop for PeerGuard {
             .unwrap_or_else(|e| e.into_inner())
             .retain(|p| p.id != self.id);
         self.peer_mode_txs
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.id);
+        self.kick_txs
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&self.id);
@@ -667,6 +705,7 @@ pub async fn start_host(
     let peers = Arc::new(Mutex::new(Vec::<PeerInfo>::new()));
     let peer_mode_txs: Arc<Mutex<HashMap<Uuid, mpsc::UnboundedSender<ShareMode>>>> =
         Arc::new(Mutex::new(HashMap::new()));
+    let kick_txs: KickMap = Arc::new(Mutex::new(HashMap::new()));
     let pending_joins = Arc::new(Mutex::new(Vec::<PendingJoinKey>::new()));
     let default_mode = Arc::new(Mutex::new(mode));
 
@@ -675,11 +714,13 @@ pub async fn start_host(
     let accept_peers = peer_count.clone();
     let accept_peer_list = peers.clone();
     let accept_peer_mode_txs = peer_mode_txs.clone();
+    let accept_kick_txs = kick_txs.clone();
     let accept_pending_joins = pending_joins.clone();
     let accept_default_mode = default_mode.clone();
     let accept_host_nickname = host_nickname.clone();
     let accept_host_github = host_github.clone();
     let endpoint_for_host = endpoint.clone();
+    let ticket_for_host = ticket.clone();
 
     let handle = tokio::spawn(async move {
         while let Some(incoming) = endpoint.accept().await {
@@ -699,6 +740,7 @@ pub async fn start_host(
             let peers = accept_peers.clone();
             let peer_list = accept_peer_list.clone();
             let peer_mode_txs = accept_peer_mode_txs.clone();
+            let kick_txs = accept_kick_txs.clone();
             let pending_joins = accept_pending_joins.clone();
             let default_mode_ref = accept_default_mode.clone();
             let cmd_tx = ssh_cmd_tx.clone();
@@ -893,7 +935,12 @@ pub async fn start_host(
                 // Atomically re-check identity/collision and register the peer
                 // before sending Welcome so no TOCTOU race can admit duplicates.
                 let register_result: Result<
-                    (PeerInfo, ShareMode, mpsc::UnboundedReceiver<ShareMode>),
+                    (
+                        PeerInfo,
+                        ShareMode,
+                        mpsc::UnboundedReceiver<ShareMode>,
+                        oneshot::Receiver<()>,
+                    ),
                     (&'static str, ShareMode),
                 > = {
                     let default_guard = default_mode_ref.lock().unwrap_or_else(|e| e.into_inner());
@@ -920,12 +967,17 @@ pub async fn start_host(
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
                             .insert(info.id, mode_tx);
+                        let (kick_tx, kick_rx) = oneshot::channel();
+                        kick_txs
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .insert(info.id, kick_tx);
                         peers.fetch_add(1, Ordering::Relaxed);
                         list.push(info.clone());
-                        Ok((info, current_mode, mode_rx))
+                        Ok((info, current_mode, mode_rx, kick_rx))
                     }
                 };
-                let (peer_info, current_mode, mut mode_rx) = match register_result {
+                let (peer_info, current_mode, mut mode_rx, kick_rx) = match register_result {
                     Ok(res) => res,
                     Err((reason, current_mode)) => {
                         let _ = write_frame(
@@ -947,12 +999,21 @@ pub async fn start_host(
                     peers: peers.clone(),
                     peer_list: peer_list.clone(),
                     peer_mode_txs: peer_mode_txs.clone(),
+                    kick_txs: kick_txs.clone(),
                     room_tx: room_tx.clone(),
                     host_nickname: host_nickname.clone(),
                     host_github: host_github.clone(),
                     ctx: ctx.clone(),
                 };
                 pending_guard.remove_now();
+
+                let (kicked_tx, mut kicked_rx_recv) = watch::channel(false);
+                let mut kicked_rx_send = kicked_rx_recv.clone();
+                let kick_bridge = tokio::spawn(async move {
+                    if kick_rx.await.is_ok() {
+                        let _ = kicked_tx.send(true);
+                    }
+                });
 
                 if write_frame(
                     &mut send,
@@ -999,6 +1060,7 @@ pub async fn start_host(
                 let send_task = tokio::spawn(async move {
                     loop {
                         tokio::select! {
+                            _ = wait_kicked(&mut kicked_rx_send) => break,
                             chunk = rx.recv() => {
                                 match chunk {
                                     Ok(data) => {
@@ -1052,7 +1114,20 @@ pub async fn start_host(
                     let _ = write_frame(&mut send, &WireMsg::Close).await;
                 });
 
-                while let Ok(Some(msg)) = read_frame(&mut recv).await {
+                let mut kicked = false;
+                loop {
+                    let msg = tokio::select! {
+                        _ = wait_kicked(&mut kicked_rx_recv) => {
+                            kicked = true;
+                            break;
+                        }
+                        res = read_frame(&mut recv) => {
+                            match res {
+                                Ok(Some(msg)) => msg,
+                                Ok(None) | Err(_) => break,
+                            }
+                        }
+                    };
                     let is_rw = peer_list
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
@@ -1071,7 +1146,12 @@ pub async fn start_host(
                     }
                 }
 
-                send_task.abort();
+                if kicked {
+                    let _ = tokio::time::timeout(Duration::from_secs(2), send_task).await;
+                } else {
+                    send_task.abort();
+                }
+                kick_bridge.abort();
                 drop(_peer_guard);
             });
         }
@@ -1079,12 +1159,14 @@ pub async fn start_host(
 
     Ok(ShareHost {
         share_url,
+        ticket: ticket_for_host,
         mode,
         default_mode,
         ring,
         peer_count,
         peers,
         peer_mode_txs,
+        kick_txs,
         room_tx,
         host_nickname,
         host_github,
@@ -1675,5 +1757,97 @@ mod tests {
             "https://github.com/octocat.png?size=64"
         );
         assert_eq!(github_avatar_url("bad/user?x=1"), "");
+    }
+
+    #[test]
+    fn set_default_mode_updates_share_url_and_preserves_peer_modes() {
+        let secret_key = iroh::SecretKey::from_bytes(&[7u8; 32]);
+        let mut ticket = ShareTicket {
+            addr: EndpointAddr::from(secret_key.public()),
+            secret: "test-secret".into(),
+            title: "prod-shell".into(),
+            mode: ShareMode::Rw,
+        };
+        let mut share_url = ticket.to_share_url().unwrap();
+        let default_mode = Mutex::new(ShareMode::Rw);
+        let peer_ro_id = Uuid::new_v4();
+        let peer_rw_id = Uuid::new_v4();
+        let peers = vec![
+            PeerInfo {
+                id: peer_ro_id,
+                nickname: "Alice".into(),
+                github_username: None,
+                mode: ShareMode::Ro,
+            },
+            PeerInfo {
+                id: peer_rw_id,
+                nickname: "Bob".into(),
+                github_username: None,
+                mode: ShareMode::Rw,
+            },
+        ];
+
+        assert!(share_url.ends_with("&mode=rw"));
+        let decoded_rw = ShareTicket::decode(&parse_join_uri(&share_url).unwrap()).unwrap();
+        assert_eq!(decoded_rw.mode, ShareMode::Rw);
+
+        apply_default_mode(&mut ticket, &default_mode, &mut share_url, ShareMode::Ro);
+
+        assert_eq!(
+            *default_mode.lock().unwrap_or_else(|e| e.into_inner()),
+            ShareMode::Ro
+        );
+        assert!(share_url.ends_with("&mode=ro"));
+        let decoded_ro = ShareTicket::decode(&parse_join_uri(&share_url).unwrap()).unwrap();
+        assert_eq!(decoded_ro.mode, ShareMode::Ro);
+        assert_eq!(decoded_ro.secret, "test-secret");
+        assert_eq!(decoded_ro.title, "prod-shell");
+
+        // Existing peers keep their individual modes unchanged.
+        assert_eq!(
+            peers.iter().find(|p| p.id == peer_ro_id).unwrap().mode,
+            ShareMode::Ro
+        );
+        assert_eq!(
+            peers.iter().find(|p| p.id == peer_rw_id).unwrap().mode,
+            ShareMode::Rw
+        );
+    }
+
+    #[test]
+    fn kick_peer_triggers_only_targeted_peer() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let kick_txs: KickMap = Arc::new(Mutex::new(HashMap::new()));
+            let p1 = Uuid::new_v4();
+            let p2 = Uuid::new_v4();
+            let (tx1, mut rx1) = oneshot::channel();
+            let (tx2, mut rx2) = oneshot::channel();
+            {
+                let mut map = kick_txs.lock().unwrap();
+                map.insert(p1, tx1);
+                map.insert(p2, tx2);
+            }
+
+            assert!(trigger_kick(&kick_txs, p1));
+            assert!(rx1.try_recv().is_ok());
+            assert!(matches!(
+                rx2.try_recv(),
+                Err(oneshot::error::TryRecvError::Empty)
+            ));
+            assert!(!kick_txs.lock().unwrap().contains_key(&p1));
+            assert!(kick_txs.lock().unwrap().contains_key(&p2));
+
+            // Kicking an already-removed or unknown peer is a safe no-op.
+            assert!(!trigger_kick(&kick_txs, p1));
+            assert!(!trigger_kick(&kick_txs, Uuid::new_v4()));
+            assert!(matches!(
+                rx2.try_recv(),
+                Err(oneshot::error::TryRecvError::Empty)
+            ));
+        });
     }
 }
