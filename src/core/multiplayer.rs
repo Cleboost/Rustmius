@@ -157,14 +157,17 @@ pub fn parse_join_uri(uri: &str) -> Option<String> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeerInfo {
+    pub id: Uuid,
     pub nickname: String,
     pub github_username: Option<String>,
+    pub mode: ShareMode,
 }
 
 /// Handle held by the host session tab while P2P sharing is active.
 pub struct ShareHost {
     pub share_url: String,
     pub mode: ShareMode,
+    default_mode: Arc<Mutex<ShareMode>>,
     output_tx: broadcast::Sender<Vec<u8>>,
     ring: Arc<Mutex<Vec<u8>>>,
     peer_count: Arc<AtomicUsize>,
@@ -175,6 +178,26 @@ pub struct ShareHost {
 impl ShareHost {
     pub fn peer_count(&self) -> usize {
         self.peer_count.load(Ordering::Relaxed)
+    }
+
+    pub fn default_mode(&self) -> ShareMode {
+        *self.default_mode.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn set_default_mode(&mut self, mode: ShareMode) {
+        self.mode = mode;
+        *self.default_mode.lock().unwrap_or_else(|e| e.into_inner()) = mode;
+        let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+        for p in peers.iter_mut() {
+            p.mode = mode;
+        }
+    }
+
+    pub fn set_peer_mode(&self, peer_id: Uuid, mode: ShareMode) {
+        let mut peers = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(p) = peers.iter_mut().find(|p| p.id == peer_id) {
+            p.mode = mode;
+        }
     }
 
     pub fn peers(&self) -> Vec<PeerInfo> {
@@ -235,11 +258,13 @@ pub async fn start_host(
     let ring = Arc::new(Mutex::new(Vec::new()));
     let peer_count = Arc::new(AtomicUsize::new(0));
     let peers = Arc::new(Mutex::new(Vec::<PeerInfo>::new()));
+    let default_mode = Arc::new(Mutex::new(mode));
 
     let accept_output_tx = output_tx.clone();
     let accept_ring = ring.clone();
     let accept_peers = peer_count.clone();
     let accept_peer_list = peers.clone();
+    let accept_default_mode = default_mode.clone();
 
     let handle = tokio::spawn(async move {
         while let Some(incoming) = endpoint.accept().await {
@@ -256,6 +281,7 @@ pub async fn start_host(
             let ring = accept_ring.clone();
             let peers = accept_peers.clone();
             let peer_list = accept_peer_list.clone();
+            let default_mode_ref = accept_default_mode.clone();
             let cmd_tx = ssh_cmd_tx.clone();
             let join_tx = join_req_tx.clone();
 
@@ -348,9 +374,12 @@ pub async fn start_host(
                     return;
                 }
 
+                let current_mode = *default_mode_ref.lock().unwrap_or_else(|e| e.into_inner());
                 let peer_info = PeerInfo {
+                    id: Uuid::new_v4(),
                     nickname: display_name.clone(),
                     github_username: hello_github.clone(),
+                    mode: current_mode,
                 };
                 peers.fetch_add(1, Ordering::Relaxed);
                 peer_list
@@ -369,11 +398,17 @@ pub async fn start_host(
                 });
 
                 while let Ok(Some(msg)) = read_frame(&mut recv).await {
+                    let is_rw = peer_list
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .iter()
+                        .find(|p| p.id == peer_info.id)
+                        .is_some_and(|p| p.mode == ShareMode::Rw);
                     match msg {
-                        WireMsg::Data(bytes) if mode == ShareMode::Rw => {
+                        WireMsg::Data(bytes) if is_rw => {
                             let _ = cmd_tx.send(SshCommand::Data(bytes));
                         }
-                        WireMsg::Resize { cols, rows } if mode == ShareMode::Rw => {
+                        WireMsg::Resize { cols, rows } if is_rw => {
                             let _ = cmd_tx.send(SshCommand::Resize { cols, rows });
                         }
                         WireMsg::Close => break,
@@ -386,7 +421,7 @@ pub async fn start_host(
                 peer_list
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .retain(|p| p != &peer_info);
+                    .retain(|p| p.id != peer_info.id);
             });
         }
     });
@@ -394,6 +429,7 @@ pub async fn start_host(
     Ok(ShareHost {
         share_url,
         mode,
+        default_mode,
         output_tx,
         ring,
         peer_count,

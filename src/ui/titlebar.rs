@@ -35,6 +35,8 @@ pub enum TitlebarAction {
     CloseSession(Uuid),
     CopyShareLink(Uuid),
     SaveGithubUsername(String),
+    SetSessionShareMode(Uuid, bool),
+    SetPeerShareMode(Uuid, Uuid, bool),
 }
 
 pub struct SessionTabView<'a> {
@@ -584,6 +586,37 @@ pub fn render_titlebar(
                                 action = TitlebarAction::CopyShareLink(sid);
                                 ctx.data_mut(|d| d.insert_temp(copied_key, now + 1.5));
                             }
+
+                            ui.add_space(6.0);
+                            let mode_key = egui::Id::unique(("titlebar_share_mode_rw", sid));
+                            let is_rw = ctx.data(|d| d.get_temp::<bool>(mode_key)).unwrap_or(true);
+                            let (mr, mresp) = ui.allocate_exact_size(vec2(38.0, 26.0), Sense::click());
+                            let mresp = mresp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                            let mbg = if is_rw {
+                                Color32::from_rgb(0x78, 0x35, 0x0F)
+                            } else {
+                                Color32::from_rgb(0x14, 0x53, 0x2D)
+                            };
+                            let mfg = if is_rw {
+                                Color32::from_rgb(0xFC, 0xD3, 0x4D)
+                            } else {
+                                Color32::from_rgb(0x86, 0xEF, 0xAC)
+                            };
+                            ui.painter().rect_filled(mr, CornerRadius::same(6), mbg);
+                            ui.painter().text(
+                                mr.center(),
+                                Align2::CENTER_CENTER,
+                                if is_rw { "RW" } else { "RO" },
+                                theme::medium(11.5),
+                                mfg,
+                            );
+                            if mresp.clicked() {
+                                let next = !is_rw;
+                                ctx.data_mut(|d| {
+                                    d.insert_temp(mode_key, next);
+                                });
+                                action = TitlebarAction::SetSessionShareMode(sid, next);
+                            }
                         });
                     });
 
@@ -790,7 +823,7 @@ pub fn render_titlebar(
                     }
 
                     let peers_key = egui::Id::unique(("titlebar_share_peers", sid));
-                    let connected_peers: Vec<(String, Option<String>)> = ctx
+                    let connected_peers: Vec<(Uuid, String, Option<String>, bool)> = ctx
                         .data(|d| d.get_temp(peers_key))
                         .unwrap_or_default();
 
@@ -810,7 +843,7 @@ pub fn render_titlebar(
                             );
                         });
                     } else {
-                        for (peer_nick, peer_gh) in connected_peers {
+                        for (peer_id, peer_nick, peer_gh, peer_rw) in connected_peers {
                             ui.add_space(8.0);
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 10.0;
@@ -918,11 +951,33 @@ pub fn render_titlebar(
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        ui.label(
-                                            egui::RichText::new("Guest")
-                                                .font(theme::medium(11.0))
-                                                .color(Color32::from_rgb(0x6B, 0x72, 0x80)),
+                                        let (pr, presp) = ui
+                                            .allocate_exact_size(vec2(36.0, 22.0), Sense::click());
+                                        let presp =
+                                            presp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                                        let pbg = if peer_rw {
+                                            Color32::from_rgb(0x78, 0x35, 0x0F)
+                                        } else {
+                                            Color32::from_rgb(0x14, 0x53, 0x2D)
+                                        };
+                                        let pfg = if peer_rw {
+                                            Color32::from_rgb(0xFC, 0xD3, 0x4D)
+                                        } else {
+                                            Color32::from_rgb(0x86, 0xEF, 0xAC)
+                                        };
+                                        ui.painter().rect_filled(pr, CornerRadius::same(5), pbg);
+                                        ui.painter().text(
+                                            pr.center(),
+                                            Align2::CENTER_CENTER,
+                                            if peer_rw { "RW" } else { "RO" },
+                                            theme::medium(11.0),
+                                            pfg,
                                         );
+                                        if presp.clicked() {
+                                            action = TitlebarAction::SetPeerShareMode(
+                                                sid, peer_id, !peer_rw,
+                                            );
+                                        }
                                     },
                                 );
                             });

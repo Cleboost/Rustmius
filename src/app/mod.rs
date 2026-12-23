@@ -558,9 +558,16 @@ impl RustmiusApp {
             } else {
                 let title = tab.title.clone();
                 let cmd_tx = tab.ssh.cmd_tx.clone();
+                let mode_key = egui::Id::unique(("titlebar_share_mode_rw", id));
+                let is_rw = ctx.data(|d| d.get_temp::<bool>(mode_key)).unwrap_or(true);
+                let initial_mode = if is_rw {
+                    crate::core::multiplayer::ShareMode::Rw
+                } else {
+                    crate::core::multiplayer::ShareMode::Ro
+                };
                 match self.rt.block_on(crate::core::multiplayer::start_host(
                     title,
-                    crate::core::multiplayer::ShareMode::Rw,
+                    initial_mode,
                     cmd_tx,
                     self.join_req_tx.clone(),
                 )) {
@@ -918,19 +925,33 @@ impl eframe::App for RustmiusApp {
         // ---- Title bar
         for t in &self.tabs {
             let peers_key = egui::Id::unique(("titlebar_share_peers", t.id));
-            let peers: Vec<(String, Option<String>)> = t
+            let peers: Vec<(Uuid, String, Option<String>, bool)> = t
                 .share_host
                 .as_ref()
                 .map(|h| {
                     h.peers()
                         .into_iter()
-                        .map(|p| (p.nickname, p.github_username))
+                        .map(|p| {
+                            (
+                                p.id,
+                                p.nickname,
+                                p.github_username,
+                                p.mode == crate::core::multiplayer::ShareMode::Rw,
+                            )
+                        })
                         .collect()
                 })
                 .unwrap_or_default();
             ctx.data_mut(|d| {
                 d.insert_temp(peers_key, peers);
             });
+            if let Some(h) = &t.share_host {
+                let mode_key = egui::Id::unique(("titlebar_share_mode_rw", t.id));
+                let is_rw = h.default_mode() == crate::core::multiplayer::ShareMode::Rw;
+                ctx.data_mut(|d| {
+                    d.insert_temp(mode_key, is_rw);
+                });
+            }
         }
         let sessions: Vec<(Uuid, OsKind, String)> = self
             .tabs
@@ -993,6 +1014,30 @@ impl eframe::App for RustmiusApp {
                 self.app_settings.multiplayer_github = if gh.is_empty() { None } else { Some(gh) };
                 if let Err(e) = save_app_settings(&self.settings_path, &self.app_settings) {
                     self.report_write_error("Failed to save settings", e);
+                }
+            }
+            TitlebarAction::SetSessionShareMode(id, is_rw) => {
+                let mode = if is_rw {
+                    crate::core::multiplayer::ShareMode::Rw
+                } else {
+                    crate::core::multiplayer::ShareMode::Ro
+                };
+                if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id)
+                    && let Some(host) = &mut tab.share_host
+                {
+                    host.set_default_mode(mode);
+                }
+            }
+            TitlebarAction::SetPeerShareMode(id, peer_id, is_rw) => {
+                let mode = if is_rw {
+                    crate::core::multiplayer::ShareMode::Rw
+                } else {
+                    crate::core::multiplayer::ShareMode::Ro
+                };
+                if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id)
+                    && let Some(host) = &tab.share_host
+                {
+                    host.set_peer_mode(peer_id, mode);
                 }
             }
             TitlebarAction::None => {}
