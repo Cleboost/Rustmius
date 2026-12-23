@@ -31,6 +31,9 @@ import_btn: "Import"
 ctx_connect: "Connect"
 ctx_edit: "Edit"
 ctx_delete: "Delete"
+host_delete_title: "Delete host"
+host_delete_desc: "Are you sure you want to delete \"{name}\"? This action cannot be undone."
+host_delete_cancel: "Cancel"
 
 # Popovers
 view_grid: "Grid"
