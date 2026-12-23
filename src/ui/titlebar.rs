@@ -537,7 +537,10 @@ pub fn render_titlebar(
                 frame.show(ui, |ui| {
                     ui.set_width(popup_w - 28.0);
                     // Header row: icon + "Multiplayer" on left, "Copy link" button on right
-                    ui.horizontal(|ui| {
+                    ui.allocate_ui_with_layout(
+                        vec2(popup_w - 28.0, 26.0),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
                         let (icon_r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
                         icons::paint(
                             ui.painter(),
@@ -552,6 +555,10 @@ pub fn render_titlebar(
                                 .font(theme::medium(13.5))
                                 .color(theme::TOPBAR_MUTED),
                         );
+                        let (badge_r, badge_resp) =
+                            ui.allocate_exact_size(vec2(18.0, 16.0), Sense::hover());
+                        icons::paint_beta_badge(ui.painter(), badge_r.center());
+                        badge_resp.on_hover_text("Beta feature: may have bugs or change.");
 
                         if popup_can_share {
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
