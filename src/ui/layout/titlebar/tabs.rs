@@ -284,7 +284,11 @@ pub(super) fn render_tab_strip(
         Color32::from_rgb(0x67, 0x6A, 0x79)
     };
     if presp.hovered() {
-        painter.rect_filled(plus, CornerRadius::same(theme::RADIUS_SM), theme::TOPBAR_TAB_HOVER);
+        painter.rect_filled(
+            plus,
+            CornerRadius::same(theme::RADIUS_SM),
+            theme::TOPBAR_TAB_HOVER,
+        );
     }
     icons::paint(
         painter,

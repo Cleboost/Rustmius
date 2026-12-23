@@ -169,11 +169,10 @@ pub(super) fn render_share_popover(
                                     ui.add_space(6.0);
                                     let mode_key =
                                         egui::Id::unique(("titlebar_share_mode_rw", sid));
-                                    let is_rw = ctx
-                                        .data(|d| d.get_temp::<bool>(mode_key))
-                                        .unwrap_or(false);
-                                    let (mr, mresp) = ui
-                                        .allocate_exact_size(vec2(52.0, 26.0), Sense::click());
+                                    let is_rw =
+                                        ctx.data(|d| d.get_temp::<bool>(mode_key)).unwrap_or(false);
+                                    let (mr, mresp) =
+                                        ui.allocate_exact_size(vec2(52.0, 26.0), Sense::click());
                                     let mresp = mresp.on_hover_cursor(CursorIcon::PointingHand);
                                     let (mbg, mfg, mglyph, mtxt) = mode_badge_style(is_rw);
                                     paint_icon_pill(
@@ -196,8 +195,8 @@ pub(super) fn render_share_popover(
                                     let is_rw = ctx
                                         .data(|d| d.get_temp::<bool>(my_mode_key))
                                         .unwrap_or(false);
-                                    let (mr, _) = ui
-                                        .allocate_exact_size(vec2(52.0, 26.0), Sense::hover());
+                                    let (mr, _) =
+                                        ui.allocate_exact_size(vec2(52.0, 26.0), Sense::hover());
                                     let (mbg, mfg, mglyph, mtxt) = mode_badge_style(is_rw);
                                     paint_icon_pill(
                                         ui.painter(),
@@ -246,12 +245,7 @@ pub(super) fn render_share_popover(
                         });
                         ui.add_space(6.0);
                     } else if let Some((host_nick, host_gh)) = guest_host {
-                        participant_row(
-                            ui,
-                            &host_nick,
-                            host_gh.as_deref(),
-                            &t!("mp_host_role"),
-                        );
+                        participant_row(ui, &host_nick, host_gh.as_deref(), &t!("mp_host_role"));
                     } else if !display_name.is_empty() {
                         let role = if popup_can_share {
                             t!("mp_host_role")
@@ -355,19 +349,9 @@ pub(super) fn render_share_popover(
                                         },
                                     );
                                     let (pbg, pfg, pglyph, ptxt) = mode_badge_style(peer_rw);
-                                    paint_icon_pill(
-                                        ui.painter(),
-                                        pr,
-                                        pglyph,
-                                        ptxt,
-                                        pbg,
-                                        pfg,
-                                        5,
-                                    );
+                                    paint_icon_pill(ui.painter(), pr, pglyph, ptxt, pbg, pfg, 5);
                                     if popup_can_share {
-                                        if presp
-                                            .on_hover_cursor(CursorIcon::PointingHand)
-                                            .clicked()
+                                        if presp.on_hover_cursor(CursorIcon::PointingHand).clicked()
                                         {
                                             *action = TitlebarAction::SetPeerShareMode(
                                                 sid, peer_id, !peer_rw,
@@ -409,8 +393,11 @@ pub(super) fn render_share_popover(
                             pos2(ui.max_rect().left(), sdiv_y),
                             pos2(ui.max_rect().right(), sdiv_y + 1.0),
                         );
-                        ui.painter()
-                            .rect_filled(sdiv_rect, CornerRadius::ZERO, theme::DARK_DIVIDER);
+                        ui.painter().rect_filled(
+                            sdiv_rect,
+                            CornerRadius::ZERO,
+                            theme::DARK_DIVIDER,
+                        );
                         ui.add_space(10.0);
                         if button(
                             ui,

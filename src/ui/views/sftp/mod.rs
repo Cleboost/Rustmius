@@ -13,9 +13,9 @@ pub use state::{
 
 use crate::i18n::Language;
 use crate::storage::Host;
-use crate::ui::views::connecting::{ConnectingAction, render_connecting_screen};
 use crate::ui::media::icons::{self, IconStyle, fill, regular};
 use crate::ui::theme;
+use crate::ui::views::connecting::{ConnectingAction, render_connecting_screen};
 use dialogs::render_action_dialog;
 use egui::{Align2, Color32, CornerRadius, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
 use menus::{render_actions_menu, render_context_menu};

@@ -8,9 +8,11 @@ pub use serial_drawer::{SerialModalAction, SerialModalState, render_serial_panel
 
 use crate::i18n::Language;
 use crate::storage::{Host, Vault};
+use crate::ui::components::popover::{
+    MenuEntry, MenuIcon, render_context_menu, render_popover_menu,
+};
 use crate::ui::media::icons::{self, IconStyle, fill, regular};
 use crate::ui::media::os_icons::paint_os_tile;
-use crate::ui::components::popover::{MenuEntry, MenuIcon, render_context_menu, render_popover_menu};
 use rust_i18n::t;
 
 #[derive(Clone, Copy, Default)]
@@ -721,7 +723,12 @@ fn render_cards(
                         ui.scope_id().with(("ghost_card", &host.label, idx)),
                         Sense::hover(),
                     );
-                    crate::ui::components::card::paint_card_frame(painter, rect, resp.hovered(), false);
+                    crate::ui::components::card::paint_card_frame(
+                        painter,
+                        rect,
+                        resp.hovered(),
+                        false,
+                    );
 
                     let tile = Rect::from_min_size(
                         pos2(rect.left() + 12.0, rect.center().y - 20.0),

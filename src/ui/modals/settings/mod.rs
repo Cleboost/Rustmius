@@ -3,9 +3,9 @@
 use crate::i18n::Language;
 use crate::storage::gist_sync::SyncConfig;
 use crate::storage::store::AppSettings;
+use crate::ui::components::popover::{MenuEntry, MenuIcon, render_popover_menu};
 use crate::ui::media::avatar;
 use crate::ui::media::icons::{self, IconStyle, bold, fill, regular};
-use crate::ui::components::popover::{MenuEntry, MenuIcon, render_popover_menu};
 use crate::ui::theme;
 use egui::{
     Align2, Color32, CornerRadius, Margin, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2,

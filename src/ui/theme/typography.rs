@@ -90,7 +90,9 @@ pub fn install_fonts(ctx: &egui::Context) {
     let noto_emoji_vec = "noto-emoji-vector";
     add(
         noto_emoji_vec,
-        FontData::from_static(include_bytes!("../../../assets/fonts/NotoEmoji-Regular.ttf")),
+        FontData::from_static(include_bytes!(
+            "../../../assets/fonts/NotoEmoji-Regular.ttf"
+        )),
     );
     mono.push(noto_emoji_vec.to_owned());
     for fallback in ["NotoEmoji-Regular", "emoji-icon-font"] {

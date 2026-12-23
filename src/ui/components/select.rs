@@ -4,6 +4,7 @@ use crate::ui::media::icons::{self, IconStyle, bold};
 use crate::ui::theme;
 use egui::{Align2, CornerRadius, CursorIcon, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
 
+#[allow(dead_code)]
 pub fn select_trigger(ui: &mut Ui, size: Vec2, label: &str, open: &mut bool) -> Rect {
     let (sel_rect, sel_resp) = ui.allocate_exact_size(size, Sense::click());
     let sel_resp = sel_resp.on_hover_cursor(CursorIcon::PointingHand);

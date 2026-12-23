@@ -5,8 +5,8 @@ use super::state::{
     unique_duplicate_name,
 };
 use crate::i18n::Language;
-use crate::ui::media::icons::{self, IconStyle, regular};
 use crate::ui::components::toggle::toggle_switch;
+use crate::ui::media::icons::{self, IconStyle, regular};
 use crate::ui::theme;
 use egui::{Align2, Color32, CornerRadius, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
 use rust_i18n::t;

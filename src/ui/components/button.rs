@@ -2,7 +2,9 @@
 
 use crate::ui::media::icons::{self, IconStyle};
 use crate::ui::theme;
-use egui::{Color32, CornerRadius, CursorIcon, Painter, Rect, Response, RichText, Sense, Stroke, Ui, Vec2};
+use egui::{
+    Color32, CornerRadius, CursorIcon, Painter, Rect, Response, RichText, Sense, Stroke, Ui, Vec2,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonVariant {
@@ -11,6 +13,7 @@ pub enum ButtonVariant {
     Danger,
     DangerSubtle,
     Ghost,
+    #[allow(dead_code)]
     Link,
     DarkSecondary,
     DarkDanger,

@@ -228,6 +228,7 @@ impl<'a> TextField<'a> {
 }
 
 /// Borderless single-line text input centered vertically inside `rect`.
+#[allow(dead_code)]
 pub fn single_line_raw_input(
     ui: &mut Ui,
     rect: Rect,

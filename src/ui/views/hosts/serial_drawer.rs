@@ -210,11 +210,7 @@ pub fn render_serial_panel(ui: &mut Ui, state: &mut SerialModalState) -> SerialM
                                         SerialDataBits::Seven,
                                         SerialDataBits::Eight,
                                     ] {
-                                        ui.selectable_value(
-                                            &mut state.data_bits,
-                                            db,
-                                            db.as_str(),
-                                        );
+                                        ui.selectable_value(&mut state.data_bits, db, db.as_str());
                                     }
                                 });
                         });
@@ -223,11 +219,9 @@ pub fn render_serial_panel(ui: &mut Ui, state: &mut SerialModalState) -> SerialM
                                 .width(96.0)
                                 .selected_text(state.parity.as_str())
                                 .show_ui(ui, |ui| {
-                                    for p in [
-                                        SerialParity::None,
-                                        SerialParity::Odd,
-                                        SerialParity::Even,
-                                    ] {
+                                    for p in
+                                        [SerialParity::None, SerialParity::Odd, SerialParity::Even]
+                                    {
                                         ui.selectable_value(&mut state.parity, p, p.as_str());
                                     }
                                 });
@@ -238,11 +232,7 @@ pub fn render_serial_panel(ui: &mut Ui, state: &mut SerialModalState) -> SerialM
                                 .selected_text(state.stop_bits.as_str())
                                 .show_ui(ui, |ui| {
                                     for sb in [SerialStopBits::One, SerialStopBits::Two] {
-                                        ui.selectable_value(
-                                            &mut state.stop_bits,
-                                            sb,
-                                            sb.as_str(),
-                                        );
+                                        ui.selectable_value(&mut state.stop_bits, sb, sb.as_str());
                                     }
                                 });
                         });

@@ -51,6 +51,7 @@ pub fn section_card(ui: &mut Ui, title: Option<&str>, add_contents: impl FnOnce(
 }
 
 /// Clickable onboarding/mode choice card with leading colored icon tile.
+#[allow(dead_code)]
 pub fn choice_card(ui: &mut Ui, accent: Color32, glyph: &str, title: &str, subtitle: &str) -> bool {
     let w = ui.available_width();
     let h = 68.0;
@@ -277,8 +278,11 @@ pub fn render_card_actions(
 
     if show_actions || any_hovered {
         if edit_resp.hovered() {
-            ui.painter()
-                .rect_filled(edit_rect, CornerRadius::same(theme::RADIUS_SM), theme::shade(16));
+            ui.painter().rect_filled(
+                edit_rect,
+                CornerRadius::same(theme::RADIUS_SM),
+                theme::shade(16),
+            );
         }
         icons::paint(
             ui.painter(),

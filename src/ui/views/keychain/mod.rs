@@ -174,10 +174,14 @@ pub fn render_keychain_view(
                 .show_separator_line(false)
                 .frame(egui::Frame::NONE)
                 .show(ui, |ui| {
-                    let closed =
-                        crate::ui::components::side_panel::render_side_panel(ui, title, subtitle, |ui| {
+                    let closed = crate::ui::components::side_panel::render_side_panel(
+                        ui,
+                        title,
+                        subtitle,
+                        |ui| {
                             render_right_panel(ui, keys, state, &mut action);
-                        });
+                        },
+                    );
                     if closed {
                         if let KeychainPanelMode::EditKey(ref mut form) = state.panel_mode
                             && form.dirty
@@ -717,11 +721,7 @@ fn render_right_panel(
 
             if let Some(err) = &form.error {
                 ui.add_space(8.0);
-                ui.label(
-                    RichText::new(err)
-                        .size(11.5)
-                        .color(theme::DANGER),
-                );
+                ui.label(RichText::new(err).size(11.5).color(theme::DANGER));
             }
 
             ui.add_space(18.0);
@@ -896,11 +896,7 @@ fn render_right_panel(
 
                 if let Some(err) = &form.error {
                     ui.add_space(6.0);
-                    ui.label(
-                        RichText::new(err)
-                            .size(11.5)
-                            .color(theme::DANGER),
-                    );
+                    ui.label(RichText::new(err).size(11.5).color(theme::DANGER));
                 }
 
                 ui.add_space(10.0);

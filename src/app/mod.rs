@@ -15,20 +15,20 @@ use crate::storage::store::{
 };
 use crate::storage::{Host, HostSource, OsKind, Vault};
 use crate::ui::layout::background::paint_backdrop;
+use crate::ui::layout::sidebar::{NavSection, render_sidebar};
+use crate::ui::layout::titlebar::{
+    ActiveTab, GistSyncState, SessionTabView, TitlebarAction, render_titlebar,
+};
+use crate::ui::modals::settings::{SettingsModalState, render_settings_modal};
+use crate::ui::theme;
 use crate::ui::views::connecting::{ConnectingAction, render_connecting_screen};
 use crate::ui::views::hosts::{
     HostGridAction, HostSortMode, HostViewMode, render_host_grid, sort_hosts,
 };
 use crate::ui::views::hosts::{HostModalAction, HostModalState, render_host_panel};
 use crate::ui::views::hosts::{SerialModalAction, SerialModalState, render_serial_panel};
-use crate::ui::modals::settings::{SettingsModalState, render_settings_modal};
 use crate::ui::views::sftp::{PaneViewInfo, SftpViewAction, render_sftp_view};
-use crate::ui::layout::sidebar::{NavSection, render_sidebar};
 use crate::ui::views::terminal::{estimate_terminal_grid, render_terminal};
-use crate::ui::theme;
-use crate::ui::layout::titlebar::{
-    ActiveTab, GistSyncState, SessionTabView, TitlebarAction, render_titlebar,
-};
 use anyhow::Context;
 use chrono::Utc;
 use egui::{Align2, CursorIcon, ResizeDirection, ViewportCommand};

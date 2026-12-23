@@ -75,8 +75,7 @@ pub fn render_unlock_screen(
 
         ui.add_space(16.0);
         let field_w = ui.available_width();
-        let enter_pressed =
-            pw_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let enter_pressed = pw_resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if button(
             ui,
             &t!("unlock_btn"),

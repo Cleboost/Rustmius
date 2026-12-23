@@ -3,6 +3,7 @@
 use crate::ui::theme;
 use egui::{Color32, CornerRadius, CursorIcon, RichText, Ui, vec2};
 
+#[allow(dead_code)]
 pub fn segmented_control<T: Copy + PartialEq>(
     ui: &mut Ui,
     value: &mut T,

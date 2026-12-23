@@ -88,9 +88,13 @@ pub fn render_host_key_modal(
                 );
                 ui.add_space(8.0);
                 ui.label(
-                    RichText::new(format!("{} ({})", &*t!("kh_new_key_label"), prompt.algorithm))
-                        .font(theme::medium(11.5))
-                        .color(theme::DANGER_TEXT),
+                    RichText::new(format!(
+                        "{} ({})",
+                        &*t!("kh_new_key_label"),
+                        prompt.algorithm
+                    ))
+                    .font(theme::medium(11.5))
+                    .color(theme::DANGER_TEXT),
                 );
                 ui.label(
                     RichText::new(&prompt.fingerprint_sha256)

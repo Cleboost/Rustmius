@@ -28,6 +28,7 @@ pub const DARK_DANGER_BG: Color32 = Color32::from_rgb(0x45, 0x1A, 0x1F);
 pub const DARK_DANGER_BORDER: Color32 = Color32::from_rgb(0x99, 0x1B, 0x1B);
 pub const DARK_DANGER_FG: Color32 = Color32::from_rgb(0xFC, 0xA5, 0xA5);
 pub const DARK_SUCCESS: Color32 = Color32::from_rgb(0x16, 0xA3, 0x4A);
+#[allow(dead_code)]
 pub const DARK_SUCCESS_HOVER: Color32 = Color32::from_rgb(0x15, 0x80, 0x3D);
 pub const DARK_RW_BG: Color32 = Color32::from_rgb(0x78, 0x35, 0x0F);
 pub const DARK_RW_FG: Color32 = Color32::from_rgb(0xFC, 0xD3, 0x4D);
@@ -70,6 +71,7 @@ pub const ACCENT_GREEN: Color32 = Color32::from_rgb(0x00, 0xC4, 0x8C);
 pub const ACCENT_ORANGE: Color32 = Color32::from_rgb(0xF2, 0x99, 0x4A);
 
 pub const DANGER: Color32 = Color32::from_rgb(0xEF, 0x44, 0x44);
+#[allow(dead_code)]
 pub const DANGER_HOVER: Color32 = Color32::from_rgb(0xDC, 0x26, 0x26);
 pub const DANGER_BG: Color32 = Color32::from_rgb(0xFC, 0xE8, 0xE8);
 pub const DANGER_BORDER: Color32 = Color32::from_rgb(0xF5, 0xA3, 0xA3);
@@ -79,6 +81,7 @@ pub const DANGER_TEXT_MUTED: Color32 = Color32::from_rgb(0x7F, 0x1D, 0x1D);
 // --------------------------------------------------------------- badges ---
 pub const KEY_BADGE_BG: Color32 = Color32::from_rgb(0x0D, 0x47, 0x7A);
 pub const HOST_BADGE_BG: Color32 = Color32::from_rgb(0x0E, 0x4A, 0x72);
+#[allow(dead_code)]
 pub const LOCAL_BADGE_BG: Color32 = Color32::from_rgb(0x16, 0x4E, 0x7A);
 pub const BETA_BADGE_BG: Color32 = Color32::from_rgb(0xF9, 0x73, 0x16);
 

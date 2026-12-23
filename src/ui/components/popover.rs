@@ -2,9 +2,12 @@
 
 use crate::ui::media::icons::{self, IconStyle, regular};
 use crate::ui::theme;
-use egui::{Align2, Color32, CornerRadius, CursorIcon, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use egui::{
+    Align2, Color32, CornerRadius, CursorIcon, Rect, Sense, Stroke, StrokeKind, pos2, vec2,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(dead_code)]
 pub enum PopoverAlign {
     Left,
     #[default]
@@ -46,6 +49,7 @@ impl<'a> MenuEntry<'a> {
         }
     }
 
+    #[allow(dead_code)]
     pub fn item_enabled(
         id: usize,
         icon: MenuIcon,
@@ -71,6 +75,7 @@ impl<'a> MenuEntry<'a> {
         }
     }
 
+    #[allow(dead_code)]
     pub fn danger_enabled(id: usize, icon: MenuIcon, label: &'a str, enabled: bool) -> Self {
         Self::DangerItem {
             id,
@@ -90,7 +95,15 @@ pub fn render_popover_menu(
     open: &mut bool,
     entries: &[MenuEntry<'_>],
 ) -> Option<usize> {
-    render_popover_menu_aligned(ctx, salt, anchor, width, PopoverAlign::Center, open, entries)
+    render_popover_menu_aligned(
+        ctx,
+        salt,
+        anchor,
+        width,
+        PopoverAlign::Center,
+        open,
+        entries,
+    )
 }
 
 /// Renders an animated Termius-style popover menu below `anchor` with configurable alignment.
@@ -119,7 +132,10 @@ pub fn render_popover_menu_aligned(
     let clamped_x = ideal_x.clamp(screen.left() + 8.0, (screen.right() - width - 8.0).max(8.0));
     let height = menu_height(entries);
     let ideal_y = anchor.bottom() + 8.0;
-    let clamped_y = ideal_y.clamp(screen.top() + 8.0, (screen.bottom() - height - 8.0).max(8.0));
+    let clamped_y = ideal_y.clamp(
+        screen.top() + 8.0,
+        (screen.bottom() - height - 8.0).max(8.0),
+    );
     let menu_pos = pos2(clamped_x, clamped_y + y_offset);
 
     render_menu_at(
@@ -154,9 +170,10 @@ pub fn render_context_menu(
     let clamped_x = pos
         .x
         .clamp(screen.left() + 8.0, (screen.right() - width - 8.0).max(8.0));
-    let clamped_y = pos
-        .y
-        .clamp(screen.top() + 8.0, (screen.bottom() - height - 8.0).max(8.0));
+    let clamped_y = pos.y.clamp(
+        screen.top() + 8.0,
+        (screen.bottom() - height - 8.0).max(8.0),
+    );
     let menu_pos = pos2(clamped_x, clamped_y + y_offset);
 
     render_menu_at(ctx, salt, menu_pos, None, width, anim_t, open, entries)
