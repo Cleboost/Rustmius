@@ -202,9 +202,17 @@ fn url_encode_component(input: &str) -> String {
 /// Extracts the `ticket` parameter from a `rustmius://join#ticket=...` or
 /// `https://rustmius.cleboost.com/share/#ticket=...` URL.
 pub fn parse_join_uri(uri: &str) -> Option<String> {
-    let fragment = uri.split_once('#')?.1;
+    let trimmed = uri.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if !lower.starts_with("rustmius://") && !lower.starts_with("https://rustmius.cleboost.com/share/")
+    {
+        return None;
+    }
+    let fragment = trimmed.split_once('#')?.1;
     for pair in fragment.split('&') {
-        let (k, v) = pair.split_once('=')?;
+        let Some((k, v)) = pair.split_once('=') else {
+            continue;
+        };
         if (k == "ticket" || k == "t") && !v.is_empty() {
             return Some(v.to_owned());
         }
@@ -917,6 +925,34 @@ mod tests {
         assert_eq!(
             parse_join_uri("https://rustmius.cleboost.com/share/#t=ABC123&mode=ro"),
             Some("ABC123".to_string())
+        );
+        assert_eq!(
+            parse_join_uri("https://rustmius.cleboost.com/share/#ticket=TICKET_1"),
+            Some("TICKET_1".to_string())
+        );
+        assert_eq!(
+            parse_join_uri("rustmius://join#flag&ticket=AFTER_FLAG&mode=ro"),
+            Some("AFTER_FLAG".to_string())
+        );
+        assert_eq!(
+            parse_join_uri("RUSTMIUS://JOIN#ticket=MixedCase123"),
+            Some("MixedCase123".to_string())
+        );
+        assert_eq!(
+            parse_join_uri("HTTPS://RUSTMIUS.CLEBOOST.COM/SHARE/#ticket=WebCase"),
+            Some("WebCase".to_string())
+        );
+        assert_eq!(
+            parse_join_uri("https://evil.example/share/#ticket=XYZ"),
+            None
+        );
+        assert_eq!(
+            parse_join_uri("http://rustmius.cleboost.com/share/#ticket=XYZ"),
+            None
+        );
+        assert_eq!(
+            parse_join_uri("https://rustmius.cleboost.com/share.evil/#ticket=XYZ"),
+            None
         );
         assert_eq!(parse_join_uri("https://rustmius.cleboost.com/share/"), None);
         assert_eq!(parse_join_uri("rustmius://join#title=only"), None);

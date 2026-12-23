@@ -147,7 +147,7 @@ pub struct RustmiusApp {
     pending_credentials: std::collections::VecDeque<PendingCredential>,
     sftp: SftpTabState,
     ipc_rx: std::sync::mpsc::Receiver<String>,
-    pending_multiplayer: Option<PendingMultiplayerAction>,
+    pending_multiplayer: std::collections::VecDeque<PendingMultiplayerAction>,
     nickname_input: String,
     join_req_tx: tokio::sync::mpsc::UnboundedSender<crate::core::multiplayer::JoinRequest>,
     join_req_rx: tokio::sync::mpsc::UnboundedReceiver<crate::core::multiplayer::JoinRequest>,
@@ -245,7 +245,7 @@ impl RustmiusApp {
                 });
                 ipc_rx
             },
-            pending_multiplayer: None,
+            pending_multiplayer: std::collections::VecDeque::new(),
             nickname_input: String::new(),
             join_req_tx,
             join_req_rx,
@@ -268,7 +268,8 @@ impl RustmiusApp {
                 if app.app_settings.multiplayer_nickname.is_some() {
                     app.open_shared_tab(&cc.egui_ctx, ticket);
                 } else {
-                    app.pending_multiplayer = Some(PendingMultiplayerAction::JoinTicket(ticket));
+                    app.pending_multiplayer
+                        .push_back(PendingMultiplayerAction::JoinTicket(ticket));
                 }
             }
         }
@@ -598,7 +599,7 @@ impl RustmiusApp {
     }
 
     fn render_nickname_modal(&mut self, ctx: &egui::Context) {
-        if self.pending_multiplayer.is_none() {
+        if self.pending_multiplayer.is_empty() {
             return;
         }
         let mut submit = false;
@@ -635,7 +636,7 @@ impl RustmiusApp {
             });
 
         if cancel {
-            self.pending_multiplayer = None;
+            self.pending_multiplayer.clear();
             return;
         }
         if submit {
@@ -647,7 +648,7 @@ impl RustmiusApp {
             if let Err(e) = save_app_settings(&self.settings_path, &self.app_settings) {
                 self.report_write_error("Failed to save settings", e);
             }
-            if let Some(pending) = self.pending_multiplayer.take() {
+            while let Some(pending) = self.pending_multiplayer.pop_front() {
                 match pending {
                     PendingMultiplayerAction::HostCopyLink(id) => self.copy_share_link(ctx, id),
                     PendingMultiplayerAction::JoinTicket(ticket) => {
@@ -675,7 +676,42 @@ impl RustmiusApp {
         ) {
             Ok(tuple) => tuple,
             Err(e) => {
-                tracing::error!("failed to open shared tab: {e:#}");
+                let err_msg = format!("{e:#}");
+                tracing::error!("failed to open shared tab: {err_msg}");
+                let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+                drop(cmd_rx);
+                let (evt_tx, evt_rx) = mpsc::channel(1);
+                drop(evt_tx);
+                let abort_handle = self.rt.spawn(async {}).abort_handle();
+                let ssh = SshSession {
+                    cmd_tx,
+                    evt_rx,
+                    abort_handle,
+                };
+                let mut terminal = TerminalState::new(100, 30);
+                terminal.feed_bytes(
+                    format!("\r\n\x1b[31m[Failed to join shared session] {err_msg}\x1b[0m\r\n")
+                        .as_bytes(),
+                );
+                self.tabs.push(TerminalTab {
+                    id,
+                    host_id: id,
+                    os: OsKind::Unknown,
+                    source: HostSource::Manual,
+                    title: "Shared session".to_string(),
+                    hostname: "shared".to_string(),
+                    port: 0,
+                    state: TabConnectionState::Disconnected,
+                    show_logs: false,
+                    logs: vec![format!("Failed to open shared tab: {err_msg}")],
+                    terminal,
+                    transport: SessionTransport::Ssh(ssh),
+                    share_host: None,
+                    raw_history: Vec::new(),
+                    is_guest: true,
+                    guest_room_state: None,
+                });
+                self.active = ActiveTab::Session(id);
                 return;
             }
         };
@@ -1017,7 +1053,8 @@ impl eframe::App for RustmiusApp {
                 if self.app_settings.multiplayer_nickname.is_some() {
                     self.open_shared_tab(ctx, ticket);
                 } else {
-                    self.pending_multiplayer = Some(PendingMultiplayerAction::JoinTicket(ticket));
+                    self.pending_multiplayer
+                        .push_back(PendingMultiplayerAction::JoinTicket(ticket));
                 }
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             }
@@ -1140,7 +1177,8 @@ impl eframe::App for RustmiusApp {
                 if self.app_settings.multiplayer_nickname.is_some() {
                     self.copy_share_link(ctx, id);
                 } else {
-                    self.pending_multiplayer = Some(PendingMultiplayerAction::HostCopyLink(id));
+                    self.pending_multiplayer
+                        .push_back(PendingMultiplayerAction::HostCopyLink(id));
                 }
             }
             TitlebarAction::SaveGithubUsername(gh) => {
