@@ -18,6 +18,13 @@ fn main() -> eframe::Result<()> {
         )
         .init();
 
+    // If another Rustmius instance is already running, forward any deep-link URI to it.
+    for arg in std::env::args().skip(1) {
+        if core::multiplayer::parse_join_uri(&arg).is_some() && core::ipc::try_forward_uri(&arg) {
+            return Ok(());
+        }
+    }
+
     let make_options = |renderer| eframe::NativeOptions {
         renderer,
         viewport: egui::ViewportBuilder::default()

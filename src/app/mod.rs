@@ -79,6 +79,14 @@ struct TerminalTab {
     logs: Vec<String>,
     terminal: TerminalState,
     ssh: SshSession,
+    share_host: Option<crate::core::multiplayer::ShareHost>,
+    raw_history: Vec<u8>,
+    is_guest: bool,
+}
+
+enum PendingMultiplayerAction {
+    HostCopyLink(Uuid),
+    JoinTicket(String),
 }
 
 pub struct RustmiusApp {
@@ -118,6 +126,12 @@ pub struct RustmiusApp {
     os_known_hosts_cache: Option<Vec<KnownHostEntry>>,
     pending_credentials: std::collections::VecDeque<PendingCredential>,
     sftp: SftpTabState,
+    ipc_rx: std::sync::mpsc::Receiver<String>,
+    pending_multiplayer: Option<PendingMultiplayerAction>,
+    nickname_input: String,
+    join_req_tx: tokio::sync::mpsc::UnboundedSender<crate::core::multiplayer::JoinRequest>,
+    join_req_rx: tokio::sync::mpsc::UnboundedReceiver<crate::core::multiplayer::JoinRequest>,
+    pending_join_requests: std::collections::VecDeque<crate::core::multiplayer::JoinRequest>,
 }
 
 fn resolve_startup_paths() -> anyhow::Result<(PathBuf, PathBuf, PathBuf)> {
@@ -163,6 +177,7 @@ impl RustmiusApp {
         let (push_tx, push_rx) = mpsc::unbounded_channel::<PushRequest>();
         Self::spawn_push_worker(&rt, push_rx, sync_tx.clone());
 
+        let (join_req_tx, join_req_rx) = tokio::sync::mpsc::unbounded_channel();
         let mut app = Self {
             rt,
             vault_path,
@@ -200,9 +215,37 @@ impl RustmiusApp {
             os_known_hosts_cache: None,
             pending_credentials: std::collections::VecDeque::new(),
             sftp: SftpTabState::new(),
+            ipc_rx: {
+                let (ipc_tx, ipc_rx) = std::sync::mpsc::channel();
+                crate::core::ipc::start_listener(ipc_tx);
+                ipc_rx
+            },
+            pending_multiplayer: None,
+            nickname_input: String::new(),
+            join_req_tx,
+            join_req_rx,
+            pending_join_requests: std::collections::VecDeque::new(),
         };
         if initial_pull {
             app.spawn_pull(cc.egui_ctx.clone());
+        }
+        if let Some(gh) = &app.app_settings.multiplayer_github {
+            cc.egui_ctx.data_mut(|d| {
+                d.insert_temp(
+                    egui::Id::unique("titlebar_share_github_saved_name"),
+                    gh.clone(),
+                );
+                d.insert_temp(egui::Id::unique("titlebar_share_github_input"), gh.clone());
+            });
+        }
+        for arg in std::env::args().skip(1) {
+            if let Some(ticket) = crate::core::multiplayer::parse_join_uri(&arg) {
+                if app.app_settings.multiplayer_nickname.is_some() {
+                    app.open_shared_tab(&cc.egui_ctx, ticket);
+                } else {
+                    app.pending_multiplayer = Some(PendingMultiplayerAction::JoinTicket(ticket));
+                }
+            }
         }
         #[cfg(feature = "bench")]
         if let Ok(count_str) = std::env::var("RUSTMIUS_BENCH_TABS")
@@ -266,6 +309,385 @@ impl RustmiusApp {
             logs: vec![initial_log],
             terminal: TerminalState::new(cols, rows),
             ssh,
+            share_host: None,
+            raw_history: Vec::new(),
+            is_guest: false,
+        });
+        self.active = ActiveTab::Session(id);
+    }
+
+    fn render_join_request_modal(&mut self, ctx: &egui::Context) {
+        let Some(front) = self.pending_join_requests.front() else {
+            return;
+        };
+        let nickname = front.nickname.clone();
+        let github_username = front.github_username.clone();
+        let session_title = front.session_title.clone();
+        let mut decision: Option<bool> = None;
+
+        // Dim backdrop
+        let screen = ctx.content_rect();
+        egui::Area::new(egui::Id::unique("join_request_backdrop"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let (_, _) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
+                ui.painter().rect_filled(
+                    screen,
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_black_alpha(140),
+                );
+            });
+
+        egui::Area::new(egui::Id::unique("join_request_modal"))
+            .order(egui::Order::Tooltip)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                let frame = egui::Frame::NONE
+                    .fill(egui::Color32::from_rgb(0x23, 0x26, 0x31))
+                    .stroke(egui::Stroke::new(
+                        1.0,
+                        egui::Color32::from_rgb(0x36, 0x3A, 0x48),
+                    ))
+                    .corner_radius(egui::CornerRadius::same(12))
+                    .inner_margin(egui::Margin::same(18));
+                frame.show(ui, |ui| {
+                    ui.set_width(340.0);
+
+                    // Header
+                    ui.horizontal(|ui| {
+                        let (icon_r, _) =
+                            ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                        crate::ui::icons::paint(
+                            ui.painter(),
+                            icon_r.center(),
+                            crate::ui::icons::regular::SHARE_FAT,
+                            14.0,
+                            theme::TOPBAR_MUTED,
+                            crate::ui::icons::IconStyle::Regular,
+                        );
+                        ui.label(
+                            egui::RichText::new("Join request")
+                                .font(theme::medium(14.0))
+                                .color(theme::TOPBAR_TEXT),
+                        );
+                    });
+
+                    ui.add_space(12.0);
+                    let div_y = ui.cursor().top();
+                    let div_rect = egui::Rect::from_min_max(
+                        egui::pos2(ui.max_rect().left(), div_y),
+                        egui::pos2(ui.max_rect().right(), div_y + 1.0),
+                    );
+                    ui.painter().rect_filled(
+                        div_rect,
+                        egui::CornerRadius::ZERO,
+                        egui::Color32::from_rgb(0x32, 0x36, 0x43),
+                    );
+                    ui.add_space(14.0);
+
+                    // Participant row: avatar + nickname + session title
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 12.0;
+                        let (av_r, _) =
+                            ui.allocate_exact_size(egui::vec2(42.0, 42.0), egui::Sense::hover());
+                        let draw_initial = |ui: &egui::Ui| {
+                            ui.painter().rect_filled(
+                                av_r,
+                                egui::CornerRadius::same(10),
+                                egui::Color32::from_rgb(0x2E, 0x3A, 0x52),
+                            );
+                            let initial = nickname
+                                .chars()
+                                .next()
+                                .map(|c| c.to_ascii_uppercase().to_string())
+                                .unwrap_or_else(|| "?".to_string());
+                            ui.painter().text(
+                                av_r.center(),
+                                egui::Align2::CENTER_CENTER,
+                                initial,
+                                theme::medium(18.0),
+                                egui::Color32::WHITE,
+                            );
+                        };
+                        if let Some(gh) = &github_username {
+                            let avatar_key = egui::Id::unique(("gh_avatar_tex", gh.clone()));
+                            let state: Option<Result<egui::TextureHandle, ()>> =
+                                ctx.data(|d| d.get_temp(avatar_key));
+                            match state {
+                                Some(Ok(tex)) => {
+                                    egui::Image::new(&tex)
+                                        .fit_to_exact_size(egui::vec2(42.0, 42.0))
+                                        .corner_radius(egui::CornerRadius::same(10))
+                                        .paint_at(ui, av_r);
+                                }
+                                None => {
+                                    ctx.data_mut(|d| {
+                                        d.insert_temp::<Result<egui::TextureHandle, ()>>(
+                                            avatar_key,
+                                            Err(()),
+                                        );
+                                    });
+                                    let ctx_bg = ctx.clone();
+                                    let gh_bg = gh.clone();
+                                    std::thread::spawn(move || {
+                                        let url =
+                                            crate::core::multiplayer::github_avatar_url(&gh_bg);
+                                        let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                                            .enable_all()
+                                            .build()
+                                        else {
+                                            return;
+                                        };
+                                        let bytes = rt.block_on(async {
+                                            reqwest::get(&url).await.ok()?.bytes().await.ok()
+                                        });
+                                        let Some(bytes) = bytes else { return };
+                                        let Ok(img) = image::load_from_memory(&bytes) else {
+                                            return;
+                                        };
+                                        let rgba = img.to_rgba8();
+                                        let size = [rgba.width() as usize, rgba.height() as usize];
+                                        let color_img = egui::ColorImage::from_rgba_unmultiplied(
+                                            size,
+                                            rgba.as_raw(),
+                                        );
+                                        let tex = ctx_bg.load_texture(
+                                            format!("gh_avatar_{gh_bg}"),
+                                            color_img,
+                                            egui::TextureOptions::LINEAR,
+                                        );
+                                        ctx_bg.data_mut(|d| {
+                                            d.insert_temp::<Result<egui::TextureHandle, ()>>(
+                                                avatar_key,
+                                                Ok(tex),
+                                            );
+                                        });
+                                        ctx_bg.request_repaint();
+                                    });
+                                    draw_initial(ui);
+                                }
+                                Some(Err(())) => draw_initial(ui),
+                            }
+                        } else {
+                            draw_initial(ui);
+                        }
+
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.label(
+                                egui::RichText::new(&nickname)
+                                    .font(theme::medium(15.0))
+                                    .color(theme::TOPBAR_TEXT),
+                            );
+                            ui.label(
+                                egui::RichText::new(&session_title)
+                                    .font(theme::medium(12.0))
+                                    .color(theme::TOPBAR_MUTED),
+                            );
+                        });
+                    });
+
+                    ui.add_space(18.0);
+
+                    // Action buttons
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+
+                        let (ar, aresp) =
+                            ui.allocate_exact_size(egui::vec2(88.0, 32.0), egui::Sense::click());
+                        let aresp = aresp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                        let abg = if aresp.hovered() {
+                            egui::Color32::from_rgb(0x15, 0x80, 0x3D)
+                        } else {
+                            egui::Color32::from_rgb(0x16, 0xA3, 0x4A)
+                        };
+                        ui.painter()
+                            .rect_filled(ar, egui::CornerRadius::same(7), abg);
+                        ui.painter().text(
+                            ar.center(),
+                            egui::Align2::CENTER_CENTER,
+                            "Accept",
+                            theme::medium(13.0),
+                            egui::Color32::WHITE,
+                        );
+                        if aresp.clicked() {
+                            decision = Some(true);
+                        }
+
+                        let (rr, rresp) =
+                            ui.allocate_exact_size(egui::vec2(88.0, 32.0), egui::Sense::click());
+                        let rresp = rresp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                        let rbg = if rresp.hovered() {
+                            egui::Color32::from_rgb(0x3A, 0x3F, 0x4E)
+                        } else {
+                            egui::Color32::from_rgb(0x2E, 0x32, 0x3F)
+                        };
+                        ui.painter()
+                            .rect_filled(rr, egui::CornerRadius::same(7), rbg);
+                        ui.painter().rect_stroke(
+                            rr,
+                            egui::CornerRadius::same(7),
+                            egui::Stroke::new(1.0, egui::Color32::from_rgb(0x45, 0x4A, 0x5C)),
+                            egui::StrokeKind::Inside,
+                        );
+                        ui.painter().text(
+                            rr.center(),
+                            egui::Align2::CENTER_CENTER,
+                            "Reject",
+                            theme::medium(13.0),
+                            theme::TOPBAR_TEXT,
+                        );
+                        if rresp.clicked() {
+                            decision = Some(false);
+                        }
+                    });
+                });
+            });
+
+        if let Some(accepted) = decision
+            && let Some(req) = self.pending_join_requests.pop_front()
+        {
+            let _ = req.reply.send(accepted);
+        }
+    }
+
+    fn copy_share_link(&mut self, ctx: &egui::Context, id: Uuid) {
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
+            if let Some(host) = &tab.share_host {
+                ctx.copy_text(host.share_url.clone());
+            } else {
+                let title = tab.title.clone();
+                let cmd_tx = tab.ssh.cmd_tx.clone();
+                let mode_key = egui::Id::unique(("titlebar_share_mode_rw", id));
+                let is_rw = ctx.data(|d| d.get_temp::<bool>(mode_key)).unwrap_or(true);
+                let initial_mode = if is_rw {
+                    crate::core::multiplayer::ShareMode::Rw
+                } else {
+                    crate::core::multiplayer::ShareMode::Ro
+                };
+                match self.rt.block_on(crate::core::multiplayer::start_host(
+                    title,
+                    initial_mode,
+                    cmd_tx,
+                    self.join_req_tx.clone(),
+                )) {
+                    Ok(host) => {
+                        if !tab.raw_history.is_empty() {
+                            host.broadcast_output(&tab.raw_history);
+                        }
+                        ctx.copy_text(host.share_url.clone());
+                        tab.logs
+                            .push(format!("Sharing enabled: {}", host.share_url));
+                        tab.share_host = Some(host);
+                    }
+                    Err(e) => {
+                        tab.logs.push(format!("Failed to start sharing: {e:#}"));
+                    }
+                }
+            }
+        }
+    }
+
+    fn render_nickname_modal(&mut self, ctx: &egui::Context) {
+        if self.pending_multiplayer.is_none() {
+            return;
+        }
+        let mut submit = false;
+        let mut cancel = false;
+        egui::Window::new("Multiplayer nickname")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_width(320.0);
+                ui.label("Choose a nickname for shared terminal sessions. You can change it later in Settings → Multiplayer.");
+                ui.add_space(10.0);
+                let resp = ui.add_sized(
+                    egui::vec2(300.0, 32.0),
+                    egui::TextEdit::singleline(&mut self.nickname_input)
+                        .hint_text("e.g. Cleboost"),
+                );
+                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    submit = true;
+                }
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    let can_submit = !self.nickname_input.trim().is_empty();
+                    if ui
+                        .add_enabled(can_submit, egui::Button::new("Continue"))
+                        .clicked()
+                    {
+                        submit = true;
+                    }
+                    if ui.button("Cancel").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+
+        if cancel {
+            self.pending_multiplayer = None;
+            return;
+        }
+        if submit {
+            let trimmed = self.nickname_input.trim();
+            if trimmed.is_empty() {
+                return;
+            }
+            self.app_settings.multiplayer_nickname = Some(trimmed.to_owned());
+            if let Err(e) = save_app_settings(&self.settings_path, &self.app_settings) {
+                self.report_write_error("Failed to save settings", e);
+            }
+            if let Some(pending) = self.pending_multiplayer.take() {
+                match pending {
+                    PendingMultiplayerAction::HostCopyLink(id) => self.copy_share_link(ctx, id),
+                    PendingMultiplayerAction::JoinTicket(ticket) => {
+                        self.open_shared_tab(ctx, ticket);
+                    }
+                }
+            }
+        }
+    }
+
+    fn open_shared_tab(&mut self, ctx: &egui::Context, ticket: String) {
+        let id = Uuid::new_v4();
+        let nickname = self
+            .app_settings
+            .multiplayer_nickname
+            .clone()
+            .unwrap_or_else(|| "Guest".to_string());
+        let github_username = self.app_settings.multiplayer_github.clone();
+        let (title, ssh) = match crate::core::multiplayer::spawn_guest_session(
+            self.rt.handle(),
+            ctx.clone(),
+            ticket,
+            nickname,
+            github_username,
+        ) {
+            Ok(pair) => pair,
+            Err(e) => {
+                tracing::error!("failed to open shared tab: {e:#}");
+                return;
+            }
+        };
+        let initial_log = format!("Joining shared terminal \"{title}\" via iroh...");
+        self.tabs.push(TerminalTab {
+            id,
+            host_id: id,
+            os: OsKind::Unknown,
+            source: HostSource::Manual,
+            title,
+            hostname: "shared".to_string(),
+            port: 0,
+            state: TabConnectionState::Connecting,
+            show_logs: false,
+            logs: vec![initial_log],
+            terminal: TerminalState::new(100, 30),
+            ssh,
+            share_host: None,
+            raw_history: Vec::new(),
+            is_guest: true,
         });
         self.active = ActiveTab::Session(id);
     }
@@ -305,6 +727,14 @@ impl RustmiusApp {
                         os_updates.push((tab.host_id, os));
                     }
                     SshEvent::Output(bytes) => {
+                        tab.raw_history.extend_from_slice(&bytes);
+                        if tab.raw_history.len() > 64 * 1024 {
+                            let excess = tab.raw_history.len() - 64 * 1024;
+                            tab.raw_history.drain(..excess);
+                        }
+                        if let Some(host) = &tab.share_host {
+                            host.broadcast_output(&bytes);
+                        }
                         tab.state.on_connected();
                         tab.terminal.feed_bytes(&bytes);
                         for term_evt in tab.terminal.drain_events() {
@@ -492,9 +922,53 @@ impl eframe::App for RustmiusApp {
         self.drain_ssh_events(ctx);
         self.drain_sftp_events(ctx);
         self.drain_sync_events(ctx);
+        while let Ok(uri) = self.ipc_rx.try_recv() {
+            if let Some(ticket) = crate::core::multiplayer::parse_join_uri(&uri) {
+                if self.app_settings.multiplayer_nickname.is_some() {
+                    self.open_shared_tab(ctx, ticket);
+                } else {
+                    self.pending_multiplayer = Some(PendingMultiplayerAction::JoinTicket(ticket));
+                }
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+        }
         paint_backdrop(ctx, ctx.content_rect());
 
         // ---- Title bar
+        for t in &self.tabs {
+            let can_share_key = egui::Id::unique(("titlebar_can_share_tab", t.id));
+            ctx.data_mut(|d| {
+                d.insert_temp(can_share_key, !t.is_guest);
+            });
+            let peers_key = egui::Id::unique(("titlebar_share_peers", t.id));
+            let peers: Vec<(Uuid, String, Option<String>, bool)> = t
+                .share_host
+                .as_ref()
+                .map(|h| {
+                    h.peers()
+                        .into_iter()
+                        .map(|p| {
+                            (
+                                p.id,
+                                p.nickname,
+                                p.github_username,
+                                p.mode == crate::core::multiplayer::ShareMode::Rw,
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            ctx.data_mut(|d| {
+                d.insert_temp(peers_key, peers);
+            });
+            if let Some(h) = &t.share_host {
+                let mode_key = egui::Id::unique(("titlebar_share_mode_rw", t.id));
+                let is_rw = h.default_mode() == crate::core::multiplayer::ShareMode::Rw;
+                ctx.data_mut(|d| {
+                    d.insert_temp(mode_key, is_rw);
+                });
+            }
+        }
         let sessions: Vec<(Uuid, OsKind, String)> = self
             .tabs
             .iter()
@@ -545,6 +1019,43 @@ impl eframe::App for RustmiusApp {
             TitlebarAction::Select(ActiveTab::Settings) => self.settings_modal.open = true,
             TitlebarAction::Select(tab) => self.active = tab,
             TitlebarAction::CloseSession(id) => self.close_session(id),
+            TitlebarAction::CopyShareLink(id) => {
+                if self.app_settings.multiplayer_nickname.is_some() {
+                    self.copy_share_link(ctx, id);
+                } else {
+                    self.pending_multiplayer = Some(PendingMultiplayerAction::HostCopyLink(id));
+                }
+            }
+            TitlebarAction::SaveGithubUsername(gh) => {
+                self.app_settings.multiplayer_github = if gh.is_empty() { None } else { Some(gh) };
+                if let Err(e) = save_app_settings(&self.settings_path, &self.app_settings) {
+                    self.report_write_error("Failed to save settings", e);
+                }
+            }
+            TitlebarAction::SetSessionShareMode(id, is_rw) => {
+                let mode = if is_rw {
+                    crate::core::multiplayer::ShareMode::Rw
+                } else {
+                    crate::core::multiplayer::ShareMode::Ro
+                };
+                if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id)
+                    && let Some(host) = &mut tab.share_host
+                {
+                    host.set_default_mode(mode);
+                }
+            }
+            TitlebarAction::SetPeerShareMode(id, peer_id, is_rw) => {
+                let mode = if is_rw {
+                    crate::core::multiplayer::ShareMode::Rw
+                } else {
+                    crate::core::multiplayer::ShareMode::Ro
+                };
+                if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id)
+                    && let Some(host) = &tab.share_host
+                {
+                    host.set_peer_mode(peer_id, mode);
+                }
+            }
             TitlebarAction::None => {}
         }
 
@@ -850,6 +1361,12 @@ impl eframe::App for RustmiusApp {
         }
         self.render_host_key_modal(ctx);
         self.render_credential_modal(ctx);
+        self.render_nickname_modal(ctx);
+        while let Ok(req) = self.join_req_rx.try_recv() {
+            self.pending_join_requests.push_back(req);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+        self.render_join_request_modal(ctx);
         self.handle_sync_action(sync_action, ctx);
         handle_window_resize(ctx);
     }

@@ -71,7 +71,7 @@ const REPAINT_COALESCE_INTERVAL: std::time::Duration = std::time::Duration::from
 pub struct SshSession {
     pub cmd_tx: mpsc::UnboundedSender<SshCommand>,
     pub evt_rx: mpsc::Receiver<SshEvent>,
-    abort_handle: tokio::task::AbortHandle,
+    pub(crate) abort_handle: tokio::task::AbortHandle,
 }
 
 impl SshSession {

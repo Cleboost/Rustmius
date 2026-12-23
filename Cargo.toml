@@ -34,6 +34,8 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 russh-sftp = "4.0.0"
 rust-i18n = "4.2.4"
+iroh = "1.7"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 eframe = { version = "0.38", default-features = false, features = ["wgpu"] }
