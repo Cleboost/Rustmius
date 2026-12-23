@@ -239,7 +239,10 @@ impl RustmiusApp {
             sftp: SftpTabState::new(),
             ipc_rx: {
                 let (ipc_tx, ipc_rx) = std::sync::mpsc::channel();
-                crate::core::ipc::start_listener(ipc_tx);
+                let ctx_ipc = cc.egui_ctx.clone();
+                crate::core::ipc::start_listener(ipc_tx, move || {
+                    ctx_ipc.request_repaint();
+                });
                 ipc_rx
             },
             pending_multiplayer: None,
@@ -575,6 +578,7 @@ impl RustmiusApp {
                     host_github,
                     cmd_tx,
                     self.join_req_tx.clone(),
+                    ctx.clone(),
                 )) {
                     Ok(host) => {
                         if !tab.raw_history.is_empty() {

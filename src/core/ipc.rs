@@ -23,7 +23,7 @@ mod imp {
         stream.write_all(line.as_bytes()).is_ok()
     }
 
-    pub fn start_listener(tx: Sender<String>) {
+    pub fn start_listener(tx: Sender<String>, on_uri: impl Fn() + Send + 'static) {
         let path = socket_path();
         let _ = std::fs::remove_file(&path);
         let listener = match UnixListener::bind(&path) {
@@ -41,8 +41,11 @@ mod imp {
                 let reader = BufReader::new(stream);
                 for line in reader.lines().map_while(Result::ok) {
                     let trimmed = line.trim();
-                    if !trimmed.is_empty() && tx.send(trimmed.to_owned()).is_err() {
-                        return;
+                    if !trimmed.is_empty() {
+                        if tx.send(trimmed.to_owned()).is_err() {
+                            return;
+                        }
+                        on_uri();
                     }
                 }
             }
@@ -58,7 +61,7 @@ mod imp {
         false
     }
 
-    pub fn start_listener(_tx: Sender<String>) {}
+    pub fn start_listener(_tx: Sender<String>, _on_uri: impl Fn() + Send + 'static) {}
 }
 
 pub use imp::{start_listener, try_forward_uri};

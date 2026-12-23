@@ -286,6 +286,7 @@ pub async fn start_host(
     host_github: Option<String>,
     ssh_cmd_tx: mpsc::UnboundedSender<SshCommand>,
     join_req_tx: mpsc::UnboundedSender<JoinRequest>,
+    ctx: egui::Context,
 ) -> Result<ShareHost> {
     let endpoint = Endpoint::builder(presets::N0)
         .alpns(vec![MULTIPLAYER_ALPN.to_vec()])
@@ -339,6 +340,7 @@ pub async fn start_host(
             let default_mode_ref = accept_default_mode.clone();
             let cmd_tx = ssh_cmd_tx.clone();
             let join_tx = join_req_tx.clone();
+            let ctx = ctx.clone();
 
             tokio::spawn(async move {
                 let (mut send, mut recv) = match conn.accept_bi().await {
@@ -413,6 +415,7 @@ pub async fn start_host(
                 {
                     return;
                 }
+                ctx.request_repaint();
                 let accepted = reply_rx.await.unwrap_or(false);
                 if !accepted {
                     let _ = write_frame(
@@ -472,6 +475,7 @@ pub async fn start_host(
                     &host_github,
                     &peer_list,
                 ));
+                ctx.request_repaint();
 
                 let send_task = tokio::spawn(async move {
                     loop {
@@ -533,6 +537,7 @@ pub async fn start_host(
                     &host_github,
                     &peer_list,
                 ));
+                ctx.request_repaint();
             });
         }
     });
