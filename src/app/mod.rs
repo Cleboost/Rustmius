@@ -137,6 +137,7 @@ pub struct RustmiusApp {
     tabs: Vec<TerminalTab>,
     modal: Option<HostModalState>,
     panel_open: bool,
+    pending_delete_host_id: Option<Uuid>,
     serial_modal: Option<SerialModalState>,
     view_mode: HostViewMode,
     view_menu_open: bool,
@@ -238,6 +239,7 @@ impl RustmiusApp {
             tabs: Vec::new(),
             modal: None,
             panel_open: false,
+            pending_delete_host_id: None,
             serial_modal: None,
             view_mode: HostViewMode::Grid,
             view_menu_open: false,
@@ -672,6 +674,75 @@ impl RustmiusApp {
                         .push(t!("mp_sharing_failed", err = format!("{e:#}")).into_owned());
                 }
             }
+        }
+    }
+
+    fn render_delete_host_modal(&mut self, ctx: &egui::Context) {
+        let Some(delete_id) = self.pending_delete_host_id else {
+            return;
+        };
+        let host_name = self
+            .vault
+            .hosts
+            .iter()
+            .find(|h| h.id == delete_id)
+            .map(|h| h.label.clone())
+            .unwrap_or_default();
+
+        egui::Area::new(egui::Id::unique("host_delete_backdrop"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(egui::pos2(0.0, 0.0))
+            .show(ctx, |ui| {
+                let screen = ctx.content_rect();
+                ui.painter()
+                    .rect_filled(screen, 0.0, egui::Color32::from_black_alpha(110));
+            });
+
+        let mut close_modal = false;
+        let mut confirm_delete = false;
+        egui::Window::new(&*t!("host_delete_title"))
+            .collapsible(false)
+            .resizable(false)
+            .order(egui::Order::Tooltip)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .fixed_size(egui::vec2(320.0, 0.0))
+            .show(ctx, |ui| {
+                ui.add_space(4.0);
+                let msg = t!("host_delete_desc").replace("{name}", &host_name);
+                ui.label(
+                    egui::RichText::new(msg)
+                        .size(13.0)
+                        .color(theme::TEXT_SIDEBAR),
+                );
+                ui.add_space(14.0);
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let delete_btn = egui::Button::new(
+                            egui::RichText::new(&*t!("ctx_delete"))
+                                .color(egui::Color32::WHITE)
+                                .strong(),
+                        )
+                        .fill(egui::Color32::from_rgb(0xC6, 0x28, 0x28))
+                        .corner_radius(egui::CornerRadius::same(6));
+                        if ui.add(delete_btn).clicked() {
+                            confirm_delete = true;
+                            close_modal = true;
+                        }
+                        if ui.button(&*t!("host_delete_cancel")).clicked() {
+                            close_modal = true;
+                        }
+                    });
+                });
+            });
+
+        if confirm_delete {
+            self.vault.hosts.retain(|h| h.id != delete_id);
+            self.vault.deleted_hosts.insert(delete_id, Utc::now());
+            self.persist_vault(Some(ctx));
+            self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
+        }
+        if close_modal || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.pending_delete_host_id = None;
         }
     }
 
@@ -1127,10 +1198,7 @@ impl RustmiusApp {
                 self.panel_open = true;
             }
             HostGridAction::DeleteHost(id) => {
-                self.vault.hosts.retain(|h| h.id != id);
-                self.vault.deleted_hosts.insert(id, Utc::now());
-                self.persist_vault(Some(ctx));
-                self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
+                self.pending_delete_host_id = Some(id);
             }
             HostGridAction::ReorderHost { host_id, new_index } => {
                 sort_hosts(&mut self.vault.hosts, self.sort_mode);
@@ -1835,6 +1903,7 @@ impl eframe::App for RustmiusApp {
         self.render_host_key_modal(ctx);
         self.render_credential_modal(ctx);
         self.render_nickname_modal(ctx);
+        self.render_delete_host_modal(ctx);
         while let Ok(req) = self.join_req_rx.try_recv() {
             self.pending_join_requests.push_back(req);
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);

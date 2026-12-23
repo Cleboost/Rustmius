@@ -31,6 +31,9 @@ import_btn: "Importer"
 ctx_connect: "Connecter"
 ctx_edit: "Modifier"
 ctx_delete: "Supprimer"
+host_delete_title: "Supprimer l'hôte"
+host_delete_desc: "Voulez-vous vraiment supprimer « {name} » ? Cette action est irréversible."
+host_delete_cancel: "Annuler"
 
 # Popovers
 view_grid: "Grille"
