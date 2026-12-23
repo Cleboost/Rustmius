@@ -6,7 +6,7 @@ use crate::core::sftp::{
 };
 use crate::core::ssh::SshEvent;
 use crate::storage::{Host, HostSource, OsKind};
-use crate::ui::sftp::{
+use crate::ui::views::sftp::{
     PaneSide, PaneStatus, PanelState, ReuploadChoice, SftpDialog, SftpUiState, SftpViewAction,
     join_path, parent_path,
 };
@@ -206,7 +206,7 @@ impl RustmiusApp {
         let mut refresh_other_local = false;
         let mut relays: Vec<(PathBuf, String, bool)> = Vec::new();
         let mut open_files: Vec<PathBuf> = Vec::new();
-        let mut transfer_updates: Vec<crate::ui::sftp::SftpTransfer> = Vec::new();
+        let mut transfer_updates: Vec<crate::ui::views::sftp::SftpTransfer> = Vec::new();
         let mut transfer_done: Vec<u64> = Vec::new();
 
         {
@@ -249,6 +249,7 @@ impl RustmiusApp {
                                     tab_id,
                                     prompt,
                                     input: String::new(),
+                                    show_secret: false,
                                     reply,
                                 });
                             }
@@ -294,7 +295,7 @@ impl RustmiusApp {
                             total,
                             is_upload,
                         } => {
-                            transfer_updates.push(crate::ui::sftp::SftpTransfer {
+                            transfer_updates.push(crate::ui::views::sftp::SftpTransfer {
                                 id,
                                 file_name,
                                 transferred,

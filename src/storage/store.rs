@@ -43,7 +43,7 @@ pub struct AppSettings {
     pub copy_on_select: bool,
     pub bright_bold: bool,
     pub auto_unlock_password: Option<String>,
-    pub host_sort_mode: crate::ui::host_grid::HostSortMode,
+    pub host_sort_mode: crate::ui::views::hosts::HostSortMode,
     #[serde(default)]
     pub multiplayer_nickname: Option<String>,
     #[serde(default)]
@@ -58,7 +58,7 @@ impl Default for AppSettings {
             copy_on_select: false,
             bright_bold: false,
             auto_unlock_password: None,
-            host_sort_mode: crate::ui::host_grid::HostSortMode::Custom,
+            host_sort_mode: crate::ui::views::hosts::HostSortMode::Custom,
             multiplayer_nickname: None,
             multiplayer_github: None,
         }
@@ -557,7 +557,7 @@ mod tests {
         assert!(loaded.copy_on_select);
         assert_eq!(
             loaded.host_sort_mode,
-            crate::ui::host_grid::HostSortMode::Custom
+            crate::ui::views::hosts::HostSortMode::Custom
         );
 
         let _ = fs::remove_dir_all(&dir);

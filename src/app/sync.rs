@@ -7,7 +7,7 @@ use crate::storage::gist_sync::{
 };
 use crate::storage::ssh_config::find_unimported_ssh_hosts;
 use crate::storage::store::{save_app_settings, save_plain_vault, validate_master_password};
-use crate::ui::settings_modal::{SyncOnboardingStep, SyncUiAction};
+use crate::ui::modals::settings::{SyncOnboardingStep, SyncUiAction};
 use chrono::Utc;
 use rust_i18n::t;
 use tokio::runtime::Runtime;

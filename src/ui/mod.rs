@@ -1,19 +1,9 @@
-pub mod avatar;
-pub mod background;
-pub mod connecting;
-pub mod host_grid;
-pub mod host_modal;
-pub mod icons;
-pub mod item_card;
-pub mod keychain;
-pub mod os_icons;
-pub mod popover_menu;
-pub mod serial_modal;
-pub mod settings_modal;
-pub mod sftp;
-pub mod side_panel;
-pub mod sidebar;
-pub mod split_button;
-pub mod terminal_view;
+//! Layered UI architecture for Rustmius:
+//! `theme` & `media` -> `components` -> `layout`, `views`, `modals`.
+
+pub mod components;
+pub mod layout;
+pub mod media;
+pub mod modals;
 pub mod theme;
-pub mod titlebar;
+pub mod views;
