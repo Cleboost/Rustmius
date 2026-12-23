@@ -119,6 +119,7 @@ pub struct RustmiusApp {
     os_known_hosts_cache: Option<Vec<KnownHostEntry>>,
     pending_credentials: std::collections::VecDeque<PendingCredential>,
     sftp: SftpTabState,
+    ipc_rx: std::sync::mpsc::Receiver<String>,
 }
 
 fn resolve_startup_paths() -> anyhow::Result<(PathBuf, PathBuf, PathBuf)> {
@@ -201,6 +202,11 @@ impl RustmiusApp {
             os_known_hosts_cache: None,
             pending_credentials: std::collections::VecDeque::new(),
             sftp: SftpTabState::new(),
+            ipc_rx: {
+                let (ipc_tx, ipc_rx) = std::sync::mpsc::channel();
+                crate::core::ipc::start_listener(ipc_tx);
+                ipc_rx
+            },
         };
         if initial_pull {
             app.spawn_pull(cc.egui_ctx.clone());
@@ -534,6 +540,12 @@ impl eframe::App for RustmiusApp {
         self.drain_ssh_events(ctx);
         self.drain_sftp_events(ctx);
         self.drain_sync_events(ctx);
+        while let Ok(uri) = self.ipc_rx.try_recv() {
+            if let Some(ticket) = crate::core::multiplayer::parse_join_uri(&uri) {
+                self.open_shared_tab(ctx, ticket);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+        }
         paint_backdrop(ctx, ctx.content_rect());
 
         // ---- Title bar
