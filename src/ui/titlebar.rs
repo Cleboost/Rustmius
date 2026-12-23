@@ -278,40 +278,13 @@ pub fn render_titlebar(
         } else {
             theme::TOPBAR_TAB_INACTIVE
         };
-        if hit_r.width() > 0.0 {
-            tab_painter.rect_filled(r, CornerRadius::same(6), bg);
-            let fg = if is_active {
-                theme::TOPBAR_TEXT
-            } else {
-                theme::TOPBAR_MUTED
-            };
-            match os {
-                Some(kind) if kind != OsKind::Unknown => {
-                    paint_os_mini_badge(&tab_painter, pos2(x + 16.0, cy), kind);
-                }
-                _ => {
-                    icons::paint(
-                        &tab_painter,
-                        pos2(x + 16.0, cy),
-                        glyph,
-                        14.0,
-                        if is_active {
-                            Color32::WHITE
-                        } else {
-                            Color32::from_rgb(0xDD, 0xE0, 0xE7)
-                        },
-                        IconStyle::Fill,
-                    );
-                }
-            }
-            tab_painter.text(pos2(x + 32.0, cy), Align2::LEFT_CENTER, title, font, fg);
-        }
 
         let mut close_clicked = false;
+        let mut cresp_hovered = false;
+        let cr = Rect::from_center_size(pos2(x + 16.0, cy), vec2(20.0, 20.0));
         if closable && hit_r.width() > 0.0 {
-            let cr = Rect::from_center_size(pos2(r.right() - 16.0, cy), vec2(20.0, 20.0));
             let hit_cr = cr.intersect(tabs_clip_rect);
-            let (cresp_hovered, cresp_clicked) = if hit_cr.width() > 0.0 {
+            let (hovered, clicked) = if hit_cr.width() > 0.0 {
                 let cresp = ui
                     .interact(hit_cr, id.with("close"), Sense::click())
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -319,10 +292,23 @@ pub fn render_titlebar(
             } else {
                 (false, false)
             };
-            if cresp_hovered {
-                tab_painter.rect_filled(cr, CornerRadius::same(4), theme::TOPBAR_TAB_HOVER);
-            }
-            if resp_hovered || is_active || cresp_hovered {
+            cresp_hovered = hovered;
+            close_clicked = clicked;
+        }
+
+        let show_close = closable && (is_active || resp_hovered || cresp_hovered);
+
+        if hit_r.width() > 0.0 {
+            tab_painter.rect_filled(r, CornerRadius::same(6), bg);
+            let fg = if is_active {
+                theme::TOPBAR_TEXT
+            } else {
+                theme::TOPBAR_MUTED
+            };
+            if show_close {
+                if cresp_hovered {
+                    tab_painter.rect_filled(cr, CornerRadius::same(4), theme::TOPBAR_TAB_HOVER);
+                }
                 icons::paint(
                     &tab_painter,
                     cr.center(),
@@ -331,10 +317,58 @@ pub fn render_titlebar(
                     theme::TOPBAR_TEXT,
                     IconStyle::Regular,
                 );
+            } else {
+                match os {
+                    Some(kind) if kind != OsKind::Unknown => {
+                        paint_os_mini_badge(&tab_painter, pos2(x + 16.0, cy), kind);
+                    }
+                    _ => {
+                        icons::paint(
+                            &tab_painter,
+                            pos2(x + 16.0, cy),
+                            glyph,
+                            14.0,
+                            if is_active {
+                                Color32::WHITE
+                            } else {
+                                Color32::from_rgb(0xDD, 0xE0, 0xE7)
+                            },
+                            IconStyle::Fill,
+                        );
+                    }
+                }
             }
-            close_clicked = cresp_clicked;
+            tab_painter.text(pos2(x + 32.0, cy), Align2::LEFT_CENTER, title, font, fg);
         }
-        let clicked = resp_clicked && !close_clicked;
+
+        let mut share_clicked = false;
+        if closable && hit_r.width() > 0.0 {
+            let sr = Rect::from_center_size(pos2(r.right() - 16.0, cy), vec2(20.0, 20.0));
+            let hit_sr = sr.intersect(tabs_clip_rect);
+            let (sresp_hovered, sresp_clicked) = if hit_sr.width() > 0.0 {
+                let sresp = ui
+                    .interact(hit_sr, id.with("share"), Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                (sresp.hovered(), sresp.clicked())
+            } else {
+                (false, false)
+            };
+            if sresp_hovered {
+                tab_painter.rect_filled(sr, CornerRadius::same(4), theme::TOPBAR_TAB_HOVER);
+            }
+            if resp_hovered || sresp_hovered {
+                icons::paint(
+                    &tab_painter,
+                    sr.center(),
+                    regular::SHARE_FAT,
+                    13.0,
+                    theme::TOPBAR_TEXT,
+                    IconStyle::Regular,
+                );
+            }
+            share_clicked = sresp_clicked;
+        }
+        let clicked = resp_clicked && !close_clicked && !share_clicked;
         x += width + 4.0;
         total_tabs_width += width + 4.0;
         (clicked, close_clicked, x)
