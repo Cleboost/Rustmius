@@ -183,6 +183,7 @@ pub struct ShareHost {
     ring: Arc<Mutex<Vec<u8>>>,
     peer_count: Arc<AtomicUsize>,
     peers: Arc<Mutex<Vec<PeerInfo>>>,
+    endpoint: Endpoint,
     abort_handle: tokio::task::AbortHandle,
 }
 
@@ -225,12 +226,18 @@ impl ShareHost {
 
     pub fn stop(&self) {
         self.abort_handle.abort();
+        let ep = self.endpoint.clone();
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                ep.close().await;
+            });
+        }
     }
 }
 
 impl Drop for ShareHost {
     fn drop(&mut self) {
-        self.abort_handle.abort();
+        self.stop();
     }
 }
 
@@ -276,6 +283,7 @@ pub async fn start_host(
     let accept_peers = peer_count.clone();
     let accept_peer_list = peers.clone();
     let accept_default_mode = default_mode.clone();
+    let endpoint_for_host = endpoint.clone();
 
     let handle = tokio::spawn(async move {
         while let Some(incoming) = endpoint.accept().await {
@@ -468,6 +476,7 @@ pub async fn start_host(
         ring,
         peer_count,
         peers,
+        endpoint: endpoint_for_host,
         abort_handle: handle.abort_handle(),
     })
 }
@@ -597,6 +606,7 @@ pub fn spawn_guest_session(
         }
 
         recv_task.abort();
+        endpoint.close().await;
     });
 
     Ok((
