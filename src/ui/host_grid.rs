@@ -48,6 +48,7 @@ pub enum HostGridAction {
     ImportSshConfig,
     ImportGhost(Host),
     QuickConnect(String),
+    OpenSerial,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -228,6 +229,51 @@ fn render_header(
         *action = HostGridAction::NewHost;
     }
     if split.menu_toggled && *new_host_menu_open {
+        *view_menu_open = false;
+        *sort_menu_open = false;
+    }
+
+    // Serial port button right next to `+ New host`
+    let serial_label = t!("serial");
+    let serial_font = theme::semibold(13.0);
+    let serial_text_w = ui.fonts_mut(|f| {
+        f.layout_no_wrap(
+            serial_label.to_string(),
+            serial_font.clone(),
+            theme::TEXT_PRIMARY,
+        )
+        .size()
+        .x
+    });
+    let serial_w = 10.0 + 15.0 + 6.0 + serial_text_w + 10.0;
+    let serial_rect = Rect::from_min_size(
+        pos2(new_host.right() + 10.0, cy - btn_h / 2.0),
+        vec2(serial_w, btn_h),
+    );
+    let serial_resp = ui
+        .interact(serial_rect, ui.scope_id().with("tb_serial"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if serial_resp.hovered() {
+        painter.rect_filled(serial_rect, CornerRadius::same(6), theme::shade(12));
+    }
+    icons::paint(
+        &painter,
+        pos2(serial_rect.left() + 17.5, serial_rect.center().y),
+        regular::PLUG,
+        15.0,
+        theme::ICON_DARK,
+        IconStyle::Regular,
+    );
+    painter.text(
+        pos2(serial_rect.left() + 31.0, serial_rect.center().y),
+        Align2::LEFT_CENTER,
+        serial_label,
+        serial_font,
+        theme::TEXT_PRIMARY,
+    );
+    if serial_resp.clicked() {
+        *action = HostGridAction::OpenSerial;
+        *new_host_menu_open = false;
         *view_menu_open = false;
         *sort_menu_open = false;
     }

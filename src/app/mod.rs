@@ -3,6 +3,7 @@ mod quick_connect;
 mod sftp;
 mod sync;
 
+use crate::core::serial::{SerialConfig, SerialEvent, SerialSession, spawn_serial_session};
 use crate::core::ssh::{SshCommand, SshEvent, SshSession, spawn_ssh_session};
 use crate::core::terminal::{TermEvent, TerminalState};
 use crate::storage::gist_sync::{SyncConfig, load_sync_config};
@@ -19,6 +20,7 @@ use crate::ui::host_grid::{
     HostGridAction, HostSortMode, HostViewMode, render_host_grid, sort_hosts,
 };
 use crate::ui::host_modal::{HostModalAction, HostModalState, render_host_panel};
+use crate::ui::serial_modal::{SerialModalAction, SerialModalState, render_serial_panel};
 use crate::ui::settings_modal::{SettingsModalState, render_settings_modal};
 use crate::ui::sftp::{PaneViewInfo, SftpViewAction, render_sftp_view};
 use crate::ui::sidebar::{NavSection, render_sidebar};
@@ -66,6 +68,15 @@ impl TabConnectionState {
     }
 }
 
+enum SessionTransport {
+    Ssh(SshSession),
+    Serial {
+        session: SerialSession,
+        cmd_tx: mpsc::UnboundedSender<SshCommand>,
+        cmd_rx: mpsc::UnboundedReceiver<SshCommand>,
+    },
+}
+
 struct TerminalTab {
     id: Uuid,
     host_id: Uuid,
@@ -78,10 +89,16 @@ struct TerminalTab {
     show_logs: bool,
     logs: Vec<String>,
     terminal: TerminalState,
-    ssh: SshSession,
+    transport: SessionTransport,
     share_host: Option<crate::core::multiplayer::ShareHost>,
     raw_history: Vec<u8>,
     is_guest: bool,
+}
+
+impl TerminalTab {
+    fn is_serial(&self) -> bool {
+        matches!(self.transport, SessionTransport::Serial { .. })
+    }
 }
 
 enum PendingMultiplayerAction {
@@ -103,6 +120,7 @@ pub struct RustmiusApp {
     tabs: Vec<TerminalTab>,
     modal: Option<HostModalState>,
     panel_open: bool,
+    serial_modal: Option<SerialModalState>,
     view_mode: HostViewMode,
     view_menu_open: bool,
     sort_mode: HostSortMode,
@@ -192,6 +210,7 @@ impl RustmiusApp {
             tabs: Vec::new(),
             modal: None,
             panel_open: false,
+            serial_modal: None,
             view_mode: HostViewMode::Grid,
             view_menu_open: false,
             sort_mode: app_settings.host_sort_mode,
@@ -308,7 +327,39 @@ impl RustmiusApp {
             show_logs: false,
             logs: vec![initial_log],
             terminal: TerminalState::new(cols, rows),
-            ssh,
+            transport: SessionTransport::Ssh(ssh),
+            share_host: None,
+            raw_history: Vec::new(),
+            is_guest: false,
+        });
+        self.active = ActiveTab::Session(id);
+    }
+
+    fn open_serial_session(&mut self, config: SerialConfig, ctx: &egui::Context) {
+        let id = Uuid::new_v4();
+        let title = config.short_title();
+        let port_name = config.port.clone();
+        let cols = 100;
+        let rows = 30;
+        let session = spawn_serial_session(config, ctx.clone());
+        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        self.tabs.push(TerminalTab {
+            id,
+            host_id: Uuid::nil(),
+            os: OsKind::Unknown,
+            source: HostSource::Manual,
+            title,
+            hostname: port_name.clone(),
+            port: 0,
+            state: TabConnectionState::Connecting,
+            show_logs: false,
+            logs: vec![format!("Opening serial port {port_name}...")],
+            terminal: TerminalState::new(cols, rows),
+            transport: SessionTransport::Serial {
+                session,
+                cmd_tx,
+                cmd_rx,
+            },
             share_host: None,
             raw_history: Vec::new(),
             is_guest: false,
@@ -558,7 +609,10 @@ impl RustmiusApp {
                 ctx.copy_text(host.share_url.clone());
             } else {
                 let title = tab.title.clone();
-                let cmd_tx = tab.ssh.cmd_tx.clone();
+                let cmd_tx = match &tab.transport {
+                    SessionTransport::Ssh(ssh) => ssh.cmd_tx.clone(),
+                    SessionTransport::Serial { cmd_tx, .. } => cmd_tx.clone(),
+                };
                 let mode_key = egui::Id::unique(("titlebar_share_mode_rw", id));
                 let is_rw = ctx.data(|d| d.get_temp::<bool>(mode_key)).unwrap_or(true);
                 let initial_mode = if is_rw {
@@ -684,7 +738,7 @@ impl RustmiusApp {
             show_logs: false,
             logs: vec![initial_log],
             terminal: TerminalState::new(100, 30),
-            ssh,
+            transport: SessionTransport::Ssh(ssh),
             share_host: None,
             raw_history: Vec::new(),
             is_guest: true,
@@ -697,10 +751,17 @@ impl RustmiusApp {
             let removed = self.tabs.remove(pos);
             self.pending_host_keys.retain(|p| p.tab_id != id);
             self.pending_credentials.retain(|c| c.tab_id != id);
-            if removed.state.is_connected() {
-                let _ = removed.ssh.cmd_tx.send(SshCommand::Close);
-            } else {
-                removed.ssh.abort();
+            match removed.transport {
+                SessionTransport::Ssh(ssh) => {
+                    if removed.state.is_connected() {
+                        let _ = ssh.cmd_tx.send(SshCommand::Close);
+                    } else {
+                        ssh.abort();
+                    }
+                }
+                SessionTransport::Serial { session, .. } => {
+                    session.close();
+                }
             }
             if self.active == ActiveTab::Session(id) {
                 self.active = self
@@ -715,76 +776,133 @@ impl RustmiusApp {
     fn drain_ssh_events(&mut self, ctx: &egui::Context) {
         let mut os_updates = Vec::new();
         for tab in self.tabs.iter_mut() {
-            while let Ok(evt) = tab.ssh.evt_rx.try_recv() {
-                match evt {
-                    SshEvent::Connected => {
-                        tab.state.on_connected();
-                        tab.logs.push("SSH session established.".to_string());
-                    }
-                    SshEvent::OsDetected(os) => {
-                        tab.os = os;
-                        tab.logs.push(format!("Detected OS: {os:?}"));
-                        os_updates.push((tab.host_id, os));
-                    }
-                    SshEvent::Output(bytes) => {
-                        tab.raw_history.extend_from_slice(&bytes);
-                        if tab.raw_history.len() > 64 * 1024 {
-                            let excess = tab.raw_history.len() - 64 * 1024;
-                            tab.raw_history.drain(..excess);
-                        }
-                        if let Some(host) = &tab.share_host {
-                            host.broadcast_output(&bytes);
-                        }
-                        tab.state.on_connected();
-                        tab.terminal.feed_bytes(&bytes);
-                        for term_evt in tab.terminal.drain_events() {
-                            match term_evt {
-                                TermEvent::PtyWrite(reply) => {
-                                    let _ =
-                                        tab.ssh.cmd_tx.send(SshCommand::Data(reply.into_bytes()));
+            match &mut tab.transport {
+                SessionTransport::Ssh(ssh) => {
+                    while let Ok(evt) = ssh.evt_rx.try_recv() {
+                        match evt {
+                            SshEvent::Connected => {
+                                tab.state.on_connected();
+                                tab.logs.push("SSH session established.".to_string());
+                            }
+                            SshEvent::OsDetected(os) => {
+                                tab.os = os;
+                                tab.logs.push(format!("Detected OS: {os:?}"));
+                                os_updates.push((tab.host_id, os));
+                            }
+                            SshEvent::Output(bytes) => {
+                                tab.raw_history.extend_from_slice(&bytes);
+                                if tab.raw_history.len() > 64 * 1024 {
+                                    let excess = tab.raw_history.len() - 64 * 1024;
+                                    tab.raw_history.drain(..excess);
                                 }
-                                TermEvent::Title(title) => {
-                                    tab.title = title;
+                                if let Some(host) = &tab.share_host {
+                                    host.broadcast_output(&bytes);
                                 }
-                                TermEvent::ClipboardStore(text) => {
-                                    ctx.copy_text(text);
+                                tab.state.on_connected();
+                                tab.terminal.feed_bytes(&bytes);
+                                for term_evt in tab.terminal.drain_events() {
+                                    match term_evt {
+                                        TermEvent::PtyWrite(reply) => {
+                                            let _ = ssh
+                                                .cmd_tx
+                                                .send(SshCommand::Data(reply.into_bytes()));
+                                        }
+                                        TermEvent::Title(title) => {
+                                            tab.title = title;
+                                        }
+                                        TermEvent::ClipboardStore(text) => {
+                                            ctx.copy_text(text);
+                                        }
+                                    }
                                 }
+                            }
+                            SshEvent::ExitStatus(code) => {
+                                tab.logs.push(format!("Process exited with status {code}."));
+                            }
+                            SshEvent::Error(err) => {
+                                tab.state.on_disconnected();
+                                tab.logs.push(format!("Error: {err}"));
+                                tab.terminal.feed_bytes(
+                                    format!(
+                                        "\r\n\x1b[31m[{}] {err}\x1b[0m\r\n",
+                                        &*t!("term_ssh_error")
+                                    )
+                                    .as_bytes(),
+                                );
+                            }
+                            SshEvent::Closed => {
+                                tab.state.on_disconnected();
+                                tab.logs.push("Session closed.".to_string());
+                                tab.terminal.feed_bytes(
+                                    format!(
+                                        "\r\n\x1b[33m[{}]\x1b[0m\r\n",
+                                        &*t!("term_session_closed")
+                                    )
+                                    .as_bytes(),
+                                );
+                            }
+                            SshEvent::HostKeyVerification(prompt, reply) => {
+                                self.pending_host_keys.push_back(PendingHostKey {
+                                    tab_id: tab.id,
+                                    prompt,
+                                    reply,
+                                });
+                            }
+                            SshEvent::CredentialPrompt(prompt, reply) => {
+                                self.pending_credentials.push_back(PendingCredential {
+                                    tab_id: tab.id,
+                                    prompt,
+                                    input: String::new(),
+                                    reply,
+                                });
                             }
                         }
                     }
-                    SshEvent::ExitStatus(code) => {
-                        tab.logs.push(format!("Process exited with status {code}."));
+                }
+                SessionTransport::Serial {
+                    session, cmd_rx, ..
+                } => {
+                    while let Ok(cmd) = cmd_rx.try_recv() {
+                        match cmd {
+                            SshCommand::Data(bytes) => session.send_bytes(bytes),
+                            SshCommand::Close => session.close(),
+                            SshCommand::Resize { .. } => {}
+                        }
                     }
-                    SshEvent::Error(err) => {
-                        tab.state.on_disconnected();
-                        tab.logs.push(format!("Error: {err}"));
-                        tab.terminal.feed_bytes(
-                            format!("\r\n\x1b[31m[{}] {err}\x1b[0m\r\n", &*t!("term_ssh_error"))
-                                .as_bytes(),
-                        );
-                    }
-                    SshEvent::Closed => {
-                        tab.state.on_disconnected();
-                        tab.logs.push("Session closed.".to_string());
-                        tab.terminal.feed_bytes(
-                            format!("\r\n\x1b[33m[{}]\x1b[0m\r\n", &*t!("term_session_closed"))
-                                .as_bytes(),
-                        );
-                    }
-                    SshEvent::HostKeyVerification(prompt, reply) => {
-                        self.pending_host_keys.push_back(PendingHostKey {
-                            tab_id: tab.id,
-                            prompt,
-                            reply,
-                        });
-                    }
-                    SshEvent::CredentialPrompt(prompt, reply) => {
-                        self.pending_credentials.push_back(PendingCredential {
-                            tab_id: tab.id,
-                            prompt,
-                            input: String::new(),
-                            reply,
-                        });
+                    while let Ok(evt) = session.evt_rx.try_recv() {
+                        match evt {
+                            SerialEvent::Connected => {
+                                tab.state.on_connected();
+                                tab.logs.push("Serial port opened.".to_string());
+                            }
+                            SerialEvent::Output(bytes) => {
+                                tab.state.on_connected();
+                                tab.terminal.feed_bytes(&bytes);
+                                for term_evt in tab.terminal.drain_events() {
+                                    match term_evt {
+                                        TermEvent::PtyWrite(reply) => {
+                                            session.send_bytes(reply.into_bytes());
+                                        }
+                                        TermEvent::Title(title) => {
+                                            tab.title = title;
+                                        }
+                                        TermEvent::ClipboardStore(text) => {
+                                            ctx.copy_text(text);
+                                        }
+                                    }
+                                }
+                            }
+                            SerialEvent::Error(err) => {
+                                tab.state.on_disconnected();
+                                tab.logs.push(format!("Error: {err}"));
+                                tab.terminal.feed_bytes(
+                                    format!("\r\n\x1b[31m[Serial] {err}\x1b[0m\r\n").as_bytes(),
+                                );
+                            }
+                            SerialEvent::Closed => {
+                                tab.state.on_disconnected();
+                            }
+                        }
                     }
                 }
             }
@@ -864,6 +982,11 @@ impl RustmiusApp {
                 self.vault.hosts.push(host);
                 self.persist_vault(Some(ctx));
                 self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
+            }
+            HostGridAction::OpenSerial => {
+                self.modal = None;
+                self.panel_open = false;
+                self.serial_modal = Some(SerialModalState::open_with_scan());
             }
             HostGridAction::None => {}
         }
@@ -969,10 +1092,10 @@ impl eframe::App for RustmiusApp {
                 });
             }
         }
-        let sessions: Vec<(Uuid, OsKind, String)> = self
+        let sessions: Vec<(Uuid, OsKind, bool, String)> = self
             .tabs
             .iter()
-            .map(|t| (t.id, t.os, t.title.clone()))
+            .map(|t| (t.id, t.os, t.is_serial(), t.title.clone()))
             .collect();
         let mut tb_action = TitlebarAction::None;
         egui::Panel::top("titlebar")
@@ -982,9 +1105,10 @@ impl eframe::App for RustmiusApp {
             .show(ui, |ui| {
                 let views: Vec<SessionTabView> = sessions
                     .iter()
-                    .map(|(id, os, t)| SessionTabView {
+                    .map(|(id, os, is_serial, t)| SessionTabView {
                         id: *id,
                         os: *os,
+                        is_serial: *is_serial,
                         title: t,
                     })
                     .collect();
@@ -1138,6 +1262,31 @@ impl eframe::App for RustmiusApp {
             self.modal = None;
         }
 
+        // Right-hand side drawer for Serial port connection
+        if self.serial_modal.is_some() && !self.panel_open {
+            let mut serial_action = SerialModalAction::None;
+            egui::Panel::right("serial_panel")
+                .exact_size(310.0)
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| {
+                    if let Some(ref mut sm) = self.serial_modal {
+                        serial_action = render_serial_panel(ui, sm);
+                    }
+                });
+            match serial_action {
+                SerialModalAction::None => {}
+                SerialModalAction::Close => {
+                    self.serial_modal = None;
+                }
+                SerialModalAction::Connect(cfg) => {
+                    self.serial_modal = None;
+                    self.open_serial_session(cfg, ctx);
+                }
+            }
+        }
+
         // ---- Main content
         let mut host_action = HostGridAction::None;
         let mut sftp_action = SftpViewAction::None;
@@ -1149,10 +1298,14 @@ impl eframe::App for RustmiusApp {
                     if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
                         if tab.state.shows_terminal() {
                             ui.push_id(tab.id, |ui| {
+                                let cmd_tx = match &tab.transport {
+                                    SessionTransport::Ssh(ssh) => &ssh.cmd_tx,
+                                    SessionTransport::Serial { cmd_tx, .. } => cmd_tx,
+                                };
                                 render_terminal(
                                     ui,
                                     &mut tab.terminal,
-                                    &tab.ssh.cmd_tx,
+                                    cmd_tx,
                                     self.app_settings.text_size,
                                     self.app_settings.copy_on_select,
                                     self.app_settings.bright_bold,
