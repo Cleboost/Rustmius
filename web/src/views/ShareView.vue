@@ -2,24 +2,95 @@
 import { computed, onMounted, ref } from 'vue'
 import { RouterLink } from 'vue-router'
 
+interface DecodedTicket {
+  title: string
+  mode: 'ro' | 'rw'
+}
+
+type ParsedShare =
+  | { status: 'missing' }
+  | { status: 'invalid' }
+  | { status: 'valid'; rawTicket: string; title: string; mode: 'ro' | 'rw' }
+
+function decodeTicket(encoded: string): DecodedTicket | null {
+  const trimmed = encoded.trim()
+  if (!trimmed || !/^[A-Za-z0-9\-_]+={0,2}$/.test(trimmed)) return null
+
+  const normalized = trimmed.replace(/-/g, '+').replace(/_/g, '/')
+  const remainder = normalized.length % 4
+  if (remainder === 1) return null
+
+  const padded =
+    remainder === 0
+      ? normalized
+      : normalized.padEnd(normalized.length + (4 - remainder), '=')
+
+  try {
+    const binary = atob(padded)
+    const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0))
+    const json = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    const value: unknown = JSON.parse(json)
+
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+      return null
+    }
+
+    const record = value as Record<string, unknown>
+    if (
+      typeof record.addr !== 'object' ||
+      record.addr === null ||
+      Array.isArray(record.addr)
+    ) {
+      return null
+    }
+    if (typeof record.secret !== 'string' || record.secret.trim().length === 0) {
+      return null
+    }
+    if (record.mode !== 'rw' && record.mode !== 'ro') {
+      return null
+    }
+
+    const title = typeof record.title === 'string' ? record.title : ''
+    return { title, mode: record.mode }
+  } catch {
+    return null
+  }
+}
+
 const rawHash = ref('')
-const heading = ref('Opening shared terminal…')
+const launchAttempted = ref(false)
 const copyLabel = ref('Copy rustmius:// link')
 
-const parsed = computed(() => {
+const parsed = computed<ParsedShare>(() => {
   const params = new URLSearchParams(rawHash.value)
-  const ticket = params.get('ticket') || params.get('t') || ''
-  const title = params.get('title') || ''
-  const mode = params.get('mode') === 'rw' ? 'rw' : 'ro'
-  return { ticket, title, mode }
+  const rawTicket = (params.get('ticket') || params.get('t') || '').trim()
+  if (!rawTicket) return { status: 'missing' }
+
+  const decoded = decodeTicket(rawTicket)
+  if (!decoded) return { status: 'invalid' }
+
+  return {
+    status: 'valid',
+    rawTicket,
+    title: decoded.title,
+    mode: decoded.mode,
+  }
 })
 
+const heading = computed(() =>
+  launchAttempted.value
+    ? 'Attempted to open Rustmius'
+    : 'Opening shared terminal…',
+)
+
 const deepLink = computed(() =>
-  parsed.value.ticket ? `rustmius://join#${rawHash.value}` : '#',
+  parsed.value.status === 'valid'
+    ? `rustmius://join#ticket=${parsed.value.rawTicket}`
+    : '#',
 )
 
 async function copyDeepLink() {
-  if (!parsed.value.ticket) return
+  if (parsed.value.status !== 'valid') return
   try {
     await navigator.clipboard.writeText(deepLink.value)
     copyLabel.value = 'Copied!'
@@ -37,23 +108,23 @@ onMounted(() => {
     : ''
   rawHash.value = hash
 
-  if (parsed.value.ticket) {
-    setTimeout(() => {
-      window.location.href = deepLink.value
-      heading.value = 'Ready to join'
-    }, 120)
+  if (parsed.value.status === 'valid') {
+    launchAttempted.value = true
+    window.location.href = deepLink.value
   }
 })
 </script>
 
 <template>
   <main class="container share-wrap">
-    <section v-if="parsed.ticket" class="share-card">
+    <section v-if="parsed.status === 'valid'" class="share-card">
       <div class="share-icon">🔗</div>
       <h1>{{ heading }}</h1>
       <p class="status-text">
-        Launching Rustmius using the encrypted link fragment. Nothing in this
-        link after <code>#</code> is sent to any server.
+        We attempted to open Rustmius using the encrypted link fragment. Nothing
+        in this link after <code>#</code> is sent to any server. If Rustmius did
+        not open automatically, click <strong>Open in Rustmius</strong> below
+        or copy the link.
       </p>
 
       <div class="share-meta">
@@ -83,6 +154,20 @@ onMounted(() => {
           Download the latest release
         </a>
       </p>
+    </section>
+
+    <section v-else-if="parsed.status === 'invalid'" class="share-card">
+      <div class="share-icon">⚠️</div>
+      <h1>Invalid Sharing Ticket</h1>
+      <p class="status-text" style="margin: 0.75rem 0 1.5rem">
+        This sharing ticket is malformed or corrupted and cannot be opened. Ask
+        the host to copy a fresh share link from their Rustmius tab.
+      </p>
+      <div class="share-actions">
+        <RouterLink class="btn btn-secondary" to="/">
+          Back to rustmius.cleboost.com
+        </RouterLink>
+      </div>
     </section>
 
     <section v-else class="share-card">

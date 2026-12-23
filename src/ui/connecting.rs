@@ -25,6 +25,7 @@ pub fn render_connecting_screen(
     show_logs: bool,
     logs: &[String],
     _lang: Language,
+    is_guest: bool,
 ) -> ConnectingAction {
     let mut action = ConnectingAction::None;
     let area = ui.max_rect();
@@ -47,10 +48,15 @@ pub fn render_connecting_screen(
         theme::semibold(15.0),
         theme::TEXT_PRIMARY,
     );
+    let subtitle = if is_guest {
+        t!("mp_shared_terminal").into_owned()
+    } else {
+        format!("SSH {hostname}:{port}")
+    };
     painter.text(
         pos2(tx, tile.top() + 31.0),
         Align2::LEFT_CENTER,
-        format!("SSH {hostname}:{port}"),
+        subtitle,
         theme::regular(12.5),
         theme::TEXT_MUTED,
     );

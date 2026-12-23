@@ -2,6 +2,7 @@
 
 use crate::i18n::Language;
 use crate::storage::OsKind;
+use crate::ui::avatar;
 use crate::ui::icons::{self, IconStyle, fill, regular};
 use crate::ui::os_icons::paint_os_mini_badge;
 use crate::ui::popover_menu::{MenuEntry, MenuIcon, render_popover_menu};
@@ -37,6 +38,8 @@ pub enum TitlebarAction {
     SaveGithubUsername(String),
     SetSessionShareMode(Uuid, bool),
     SetPeerShareMode(Uuid, Uuid, bool),
+    KickPeer(Uuid, Uuid),
+    StopSharing(Uuid),
 }
 
 pub struct SessionTabView<'a> {
@@ -44,6 +47,9 @@ pub struct SessionTabView<'a> {
     pub title: &'a str,
     pub os: OsKind,
     pub is_serial: bool,
+    pub is_sharing: bool,
+    pub peer_count: usize,
+    pub is_connected: bool,
 }
 
 fn paint_gradient(painter: &Painter, rect: Rect) {
@@ -253,6 +259,7 @@ pub fn render_titlebar(
     let mut share_anchor: Option<(Uuid, egui::Pos2, String)> = None;
     let mut share_toggled_this_frame = false;
 
+    #[allow(clippy::too_many_arguments)]
     let mut tab = |ui: &mut Ui,
                    id: egui::Id,
                    session_id: Option<Uuid>,
@@ -260,15 +267,27 @@ pub fn render_titlebar(
                    os: Option<OsKind>,
                    title: &str,
                    is_active: bool,
-                   closable: bool|
+                   closable: bool,
+                   is_sharing: bool,
+                   peer_count: usize|
      -> (bool, bool, f32) {
         let font = theme::medium(13.0);
         let tw = tab_painter
             .layout_no_wrap(title.to_owned(), font.clone(), Color32::WHITE)
             .size()
             .x;
+        let badge_text = (is_sharing && peer_count > 0).then(|| peer_count.to_string());
+        let badge_font = theme::medium(10.5);
+        let badge_w = badge_text.as_ref().map(|bt| {
+            let btw = tab_painter
+                .layout_no_wrap(bt.clone(), badge_font.clone(), Color32::WHITE)
+                .size()
+                .x;
+            (btw + 8.0).max(16.0)
+        });
+        let badge_reserve = badge_w.map(|w| w + 4.0).unwrap_or(0.0);
         let width = if closable {
-            32.0 + tw + 34.0
+            32.0 + tw + 34.0 + badge_reserve
         } else {
             32.0 + tw + 15.0
         };
@@ -353,14 +372,6 @@ pub fn render_titlebar(
         }
 
         let mut share_clicked = false;
-        let _can_share = session_id
-            .map(|sid| {
-                ctx.data(|d| {
-                    d.get_temp::<bool>(egui::Id::unique(("titlebar_can_share_tab", sid)))
-                        .unwrap_or(true)
-                })
-            })
-            .unwrap_or(false);
         let is_share_open = session_id.is_some() && session_id == open_share_session;
         if closable && hit_r.width() > 0.0 {
             let sr = Rect::from_center_size(pos2(r.right() - 16.0, cy), vec2(20.0, 20.0));
@@ -376,14 +387,35 @@ pub fn render_titlebar(
             if sresp_hovered || is_share_open {
                 tab_painter.rect_filled(sr, CornerRadius::same(4), theme::TOPBAR_TAB_HOVER);
             }
-            if resp_hovered || sresp_hovered || is_share_open {
+            if is_sharing || resp_hovered || sresp_hovered || is_share_open {
+                let share_color = if is_sharing {
+                    Color32::from_rgb(0x4A, 0xDE, 0x80)
+                } else {
+                    theme::TOPBAR_TEXT
+                };
                 icons::paint(
                     &tab_painter,
                     sr.center(),
                     regular::SHARE_FAT,
                     13.0,
-                    theme::TOPBAR_TEXT,
+                    share_color,
                     IconStyle::Regular,
+                );
+            }
+            if let (Some(bt), Some(bw)) = (badge_text, badge_w) {
+                let br =
+                    Rect::from_center_size(pos2(sr.left() - bw * 0.5 - 2.0, cy), vec2(bw, 16.0));
+                tab_painter.rect_filled(
+                    br,
+                    CornerRadius::same(8),
+                    Color32::from_rgb(0x14, 0x53, 0x2D),
+                );
+                tab_painter.text(
+                    br.center(),
+                    Align2::CENTER_CENTER,
+                    bt,
+                    badge_font,
+                    Color32::from_rgb(0x86, 0xEF, 0xAC),
                 );
             }
             share_clicked = sresp_clicked;
@@ -412,6 +444,8 @@ pub fn render_titlebar(
         &t!("tab_sftp"),
         active == ActiveTab::Sftp,
         false,
+        false,
+        0,
     );
     if sftp_clicked {
         action = TitlebarAction::Select(ActiveTab::Sftp);
@@ -432,6 +466,8 @@ pub fn render_titlebar(
             s.title,
             active == ActiveTab::Session(s.id),
             true,
+            s.is_sharing,
+            s.peer_count,
         );
         if clicked {
             action = TitlebarAction::Select(ActiveTab::Session(s.id));
@@ -522,12 +558,30 @@ pub fn render_titlebar(
         let gh_input_current = ctx
             .data(|d| d.get_temp::<String>(gh_input_key))
             .unwrap_or_default();
-        let has_gh_input = !gh_input_current.trim().is_empty();
+        let nickname_key = egui::Id::unique("titlebar_share_nickname");
+        let saved_nickname = ctx
+            .data(|d| d.get_temp::<String>(nickname_key))
+            .unwrap_or_default();
+        let gh_saved_name_key = egui::Id::unique("titlebar_share_github_saved_name");
+        let saved_gh = ctx
+            .data(|d| d.get_temp::<String>(gh_saved_name_key))
+            .filter(|s| !s.is_empty());
 
         let popup_can_share = ctx.data(|d| {
             d.get_temp::<bool>(egui::Id::unique(("titlebar_can_share_tab", sid)))
                 .unwrap_or(true)
         });
+        let popup_is_sharing = popup_can_share
+            && ctx.data(|d| {
+                d.get_temp::<bool>(egui::Id::unique(("titlebar_is_sharing_tab", sid)))
+                    .unwrap_or(false)
+            });
+        let tab_connected = sessions
+            .iter()
+            .find(|s| s.id == sid)
+            .map(|s| s.is_connected)
+            .unwrap_or(true);
+        let can_copy_link = tab_connected;
         let area_resp = egui::Area::new(egui::Id::unique("multiplayer_share_popover"))
             .order(egui::Order::Foreground)
             .fixed_pos(popup_pos)
@@ -544,117 +598,189 @@ pub fn render_titlebar(
                         vec2(popup_w - 28.0, 26.0),
                         egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
-                        let (icon_r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
-                        icons::paint(
-                            ui.painter(),
-                            icon_r.center(),
-                            regular::SHARE_FAT,
-                            14.0,
-                            theme::TOPBAR_MUTED,
-                            IconStyle::Regular,
-                        );
-                        ui.label(
-                            egui::RichText::new("Multiplayer")
-                                .font(theme::medium(13.5))
-                                .color(theme::TOPBAR_MUTED),
-                        );
-                        let (badge_r, badge_resp) =
-                            ui.allocate_exact_size(vec2(18.0, 16.0), Sense::hover());
-                        icons::paint_beta_badge(ui.painter(), badge_r.center());
-                        badge_resp.on_hover_text("Beta feature: may have bugs or change.");
-
-                        if popup_can_share {
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let label = if just_copied { "Copied!" } else { "Copy link" };
-                            let btn_size = vec2(96.0, 26.0);
-                            let (br, bresp) = ui.allocate_exact_size(btn_size, Sense::click());
-                            let bresp = if has_gh_input {
-                                bresp.on_hover_cursor(egui::CursorIcon::PointingHand)
-                            } else {
-                                bresp.on_hover_cursor(egui::CursorIcon::NotAllowed)
-                            };
-                            let bg = if !has_gh_input {
-                                Color32::from_rgb(0x25, 0x28, 0x33)
-                            } else if bresp.hovered() {
-                                Color32::from_rgb(0x3A, 0x3F, 0x4E)
-                            } else {
-                                Color32::from_rgb(0x2E, 0x32, 0x3F)
-                            };
-                            let fg = if has_gh_input {
-                                theme::TOPBAR_TEXT
-                            } else {
-                                Color32::from_rgb(0x5A, 0x5E, 0x6E)
-                            };
-                            ui.painter().rect_filled(br, CornerRadius::same(6), bg);
+                            let (icon_r, _) =
+                                ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
                             icons::paint(
                                 ui.painter(),
-                                pos2(br.left() + 14.0, br.center().y),
-                                if just_copied {
-                                    regular::CHECK
-                                } else {
-                                    regular::COPY
-                                },
-                                12.5,
-                                fg,
+                                icon_r.center(),
+                                regular::SHARE_FAT,
+                                14.0,
+                                theme::TOPBAR_MUTED,
                                 IconStyle::Regular,
                             );
-                            ui.painter().text(
-                                pos2(br.left() + 26.0, br.center().y),
-                                Align2::LEFT_CENTER,
-                                label,
-                                theme::medium(12.5),
-                                fg,
+                            ui.label(
+                                egui::RichText::new(&*t!("mp_title"))
+                                    .font(theme::medium(13.5))
+                                    .color(theme::TOPBAR_MUTED),
                             );
-                            if has_gh_input && bresp.clicked() {
-                                action = TitlebarAction::CopyShareLink(sid);
-                                ctx.data_mut(|d| d.insert_temp(copied_key, now + 1.5));
+                            let (badge_r, badge_resp) =
+                                ui.allocate_exact_size(vec2(18.0, 16.0), Sense::hover());
+                            icons::paint_beta_badge(ui.painter(), badge_r.center());
+                            badge_resp.on_hover_text(&*t!("mp_beta_tooltip"));
+
+                            if popup_can_share {
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        let label = if just_copied {
+                                            t!("mp_copied")
+                                        } else {
+                                            t!("mp_copy_link")
+                                        };
+                                        let label_font = theme::medium(12.5);
+                                        let label_w = ui
+                                            .painter()
+                                            .layout_no_wrap(
+                                                label.to_string(),
+                                                label_font.clone(),
+                                                Color32::WHITE,
+                                            )
+                                            .size()
+                                            .x;
+                                        let btn_size = vec2((label_w + 36.0).max(96.0), 26.0);
+                                        let (br, bresp) =
+                                            ui.allocate_exact_size(btn_size, Sense::click());
+                                        let bresp = if can_copy_link {
+                                            bresp.on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        } else {
+                                            bresp.on_hover_cursor(egui::CursorIcon::NotAllowed)
+                                        };
+                                        let bg = if !can_copy_link {
+                                            Color32::from_rgb(0x25, 0x28, 0x33)
+                                        } else if bresp.hovered() {
+                                            Color32::from_rgb(0x3A, 0x3F, 0x4E)
+                                        } else {
+                                            Color32::from_rgb(0x2E, 0x32, 0x3F)
+                                        };
+                                        let fg = if can_copy_link {
+                                            theme::TOPBAR_TEXT
+                                        } else {
+                                            Color32::from_rgb(0x5A, 0x5E, 0x6E)
+                                        };
+                                        ui.painter().rect_filled(br, CornerRadius::same(6), bg);
+                                        icons::paint(
+                                            ui.painter(),
+                                            pos2(br.left() + 14.0, br.center().y),
+                                            if just_copied {
+                                                regular::CHECK
+                                            } else {
+                                                regular::COPY
+                                            },
+                                            12.5,
+                                            fg,
+                                            IconStyle::Regular,
+                                        );
+                                        ui.painter().text(
+                                            pos2(br.left() + 26.0, br.center().y),
+                                            Align2::LEFT_CENTER,
+                                            &*label,
+                                            label_font,
+                                            fg,
+                                        );
+                                        if can_copy_link && bresp.clicked() {
+                                            action = TitlebarAction::CopyShareLink(sid);
+                                            if !saved_nickname.is_empty() {
+                                                ctx.data_mut(|d| {
+                                                    d.insert_temp(copied_key, now + 1.5)
+                                                });
+                                            }
+                                        }
+
+                                        ui.add_space(6.0);
+                                        let mode_key =
+                                            egui::Id::unique(("titlebar_share_mode_rw", sid));
+                                        let is_rw = ctx
+                                            .data(|d| d.get_temp::<bool>(mode_key))
+                                            .unwrap_or(false);
+                                        let (mr, mresp) = ui
+                                            .allocate_exact_size(vec2(52.0, 26.0), Sense::click());
+                                        let mresp =
+                                            mresp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                                        let mbg = if is_rw {
+                                            Color32::from_rgb(0x78, 0x35, 0x0F)
+                                        } else {
+                                            Color32::from_rgb(0x14, 0x53, 0x2D)
+                                        };
+                                        let mfg = if is_rw {
+                                            Color32::from_rgb(0xFC, 0xD3, 0x4D)
+                                        } else {
+                                            Color32::from_rgb(0x86, 0xEF, 0xAC)
+                                        };
+                                        ui.painter().rect_filled(mr, CornerRadius::same(6), mbg);
+                                        icons::paint(
+                                            ui.painter(),
+                                            pos2(mr.left() + 13.0, mr.center().y),
+                                            if is_rw {
+                                                regular::PENCIL_SIMPLE
+                                            } else {
+                                                regular::EYE
+                                            },
+                                            12.0,
+                                            mfg,
+                                            IconStyle::Regular,
+                                        );
+                                        ui.painter().text(
+                                            pos2(mr.left() + 24.0, mr.center().y),
+                                            Align2::LEFT_CENTER,
+                                            if is_rw { "RW" } else { "RO" },
+                                            theme::medium(11.5),
+                                            mfg,
+                                        );
+                                        if mresp.clicked() {
+                                            let next = !is_rw;
+                                            ctx.data_mut(|d| {
+                                                d.insert_temp(mode_key, next);
+                                            });
+                                            action = TitlebarAction::SetSessionShareMode(sid, next);
+                                        }
+                                    },
+                                );
+                            } else {
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        let my_mode_key =
+                                            egui::Id::unique(("titlebar_guest_my_mode", sid));
+                                        let is_rw = ctx
+                                            .data(|d| d.get_temp::<bool>(my_mode_key))
+                                            .unwrap_or(false);
+                                        let (mr, _) = ui
+                                            .allocate_exact_size(vec2(52.0, 26.0), Sense::hover());
+                                        let mbg = if is_rw {
+                                            Color32::from_rgb(0x78, 0x35, 0x0F)
+                                        } else {
+                                            Color32::from_rgb(0x14, 0x53, 0x2D)
+                                        };
+                                        let mfg = if is_rw {
+                                            Color32::from_rgb(0xFC, 0xD3, 0x4D)
+                                        } else {
+                                            Color32::from_rgb(0x86, 0xEF, 0xAC)
+                                        };
+                                        ui.painter().rect_filled(mr, CornerRadius::same(6), mbg);
+                                        icons::paint(
+                                            ui.painter(),
+                                            pos2(mr.left() + 13.0, mr.center().y),
+                                            if is_rw {
+                                                regular::PENCIL_SIMPLE
+                                            } else {
+                                                regular::EYE
+                                            },
+                                            12.0,
+                                            mfg,
+                                            IconStyle::Regular,
+                                        );
+                                        ui.painter().text(
+                                            pos2(mr.left() + 24.0, mr.center().y),
+                                            Align2::LEFT_CENTER,
+                                            if is_rw { "RW" } else { "RO" },
+                                            theme::medium(11.5),
+                                            mfg,
+                                        );
+                                    },
+                                );
                             }
-
-                            ui.add_space(6.0);
-                            let mode_key = egui::Id::unique(("titlebar_share_mode_rw", sid));
-                            let is_rw = ctx.data(|d| d.get_temp::<bool>(mode_key)).unwrap_or(true);
-                            let (mr, mresp) = ui.allocate_exact_size(vec2(52.0, 26.0), Sense::click());
-                            let mresp = mresp.on_hover_cursor(egui::CursorIcon::PointingHand);
-                            let mbg = if is_rw {
-                                Color32::from_rgb(0x78, 0x35, 0x0F)
-                            } else {
-                                Color32::from_rgb(0x14, 0x53, 0x2D)
-                            };
-                            let mfg = if is_rw {
-                                Color32::from_rgb(0xFC, 0xD3, 0x4D)
-                            } else {
-                                Color32::from_rgb(0x86, 0xEF, 0xAC)
-                            };
-                            ui.painter().rect_filled(mr, CornerRadius::same(6), mbg);
-                            icons::paint(
-                                ui.painter(),
-                                pos2(mr.left() + 13.0, mr.center().y),
-                                if is_rw {
-                                    regular::PENCIL_SIMPLE
-                                } else {
-                                    regular::EYE
-                                },
-                                12.0,
-                                mfg,
-                                IconStyle::Regular,
-                            );
-                            ui.painter().text(
-                                pos2(mr.left() + 24.0, mr.center().y),
-                                Align2::LEFT_CENTER,
-                                if is_rw { "RW" } else { "RO" },
-                                theme::medium(11.5),
-                                mfg,
-                            );
-                                if mresp.clicked() {
-                                    let next = !is_rw;
-                                    ctx.data_mut(|d| {
-                                        d.insert_temp(mode_key, next);
-                                    });
-                                    action = TitlebarAction::SetSessionShareMode(sid, next);
-                                }
-                            });
-                        }
-                    });
+                        },
+                    );
 
                     ui.add_space(10.0);
                     let div_y = ui.cursor().top();
@@ -662,126 +788,134 @@ pub fn render_titlebar(
                         pos2(ui.max_rect().left(), div_y),
                         pos2(ui.max_rect().right(), div_y + 1.0),
                     );
-                    ui.painter()
-                        .rect_filled(div_rect, CornerRadius::ZERO, Color32::from_rgb(0x32, 0x36, 0x43));
+                    ui.painter().rect_filled(
+                        div_rect,
+                        CornerRadius::ZERO,
+                        Color32::from_rgb(0x32, 0x36, 0x43),
+                    );
                     ui.add_space(16.0);
 
                     ui.add_space(12.0);
-                    let gh_saved_name_key = egui::Id::unique("titlebar_share_github_saved_name");
-                    let saved_name = ctx
-                        .data(|d| d.get_temp::<String>(gh_saved_name_key))
-                        .unwrap_or_default();
+                    let display_name = if !saved_nickname.is_empty() {
+                        saved_nickname.as_str()
+                    } else {
+                        saved_gh.as_deref().unwrap_or("")
+                    };
+                    let guest_host_key = egui::Id::unique(("titlebar_guest_host", sid));
+                    let guest_host: Option<(String, Option<String>)> = if !popup_can_share {
+                        ctx.data(|d| d.get_temp(guest_host_key)).flatten()
+                    } else {
+                        None
+                    };
 
-                    if !saved_name.is_empty() {
-                        // Participant row: rounded avatar badge + username
+                    if !popup_can_share && guest_host.is_none() {
+                        ui.add_space(6.0);
+                        ui.vertical_centered(|ui| {
+                            ui.label(
+                                egui::RichText::new(&*t!("mp_connecting_to_host"))
+                                    .font(theme::medium(12.5))
+                                    .color(Color32::from_rgb(0x7B, 0x80, 0x92)),
+                            );
+                        });
+                        ui.add_space(6.0);
+                    } else if let Some((host_nick, host_gh)) = guest_host {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 10.0;
-                            let (av_r, _) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
-                            let avatar_key = egui::Id::unique(("gh_avatar_tex", saved_name.clone()));
-                            let avatar_state: Option<Result<egui::TextureHandle, ()>> =
-                                ctx.data(|d| d.get_temp(avatar_key));
-                            match avatar_state {
-                                Some(Ok(tex)) => {
-                                    let img = egui::Image::new(&tex)
-                                        .fit_to_exact_size(vec2(26.0, 26.0))
-                                        .corner_radius(CornerRadius::same(7));
-                                    img.paint_at(ui, av_r);
-                                }
-                                None => {
-                                    // Mark as loading with Err(()) so we only spawn one fetch.
-                                    ctx.data_mut(|d| {
-                                        d.insert_temp::<Result<egui::TextureHandle, ()>>(
-                                            avatar_key,
-                                            Err(()),
-                                        );
-                                    });
-                                    let ctx_bg = ctx.clone();
-                                    let name_bg = saved_name.clone();
-                                    std::thread::spawn(move || {
-                                        let url = format!("https://github.com/{name_bg}.png?size=64");
-                                        let rt = tokio::runtime::Builder::new_current_thread()
-                                            .enable_all()
-                                            .build();
-                                        let Ok(rt) = rt else { return };
-                                        let bytes = rt.block_on(async {
-                                            reqwest::get(&url).await.ok()?.bytes().await.ok()
-                                        });
-                                        let Some(bytes) = bytes else { return };
-                                        let Ok(img) = image::load_from_memory(&bytes) else {
-                                            return;
-                                        };
-                                        let rgba = img.to_rgba8();
-                                        let size = [rgba.width() as usize, rgba.height() as usize];
-                                        let color_img = egui::ColorImage::from_rgba_unmultiplied(
-                                            size,
-                                            rgba.as_raw(),
-                                        );
-                                        let tex = ctx_bg.load_texture(
-                                            format!("gh_avatar_{name_bg}"),
-                                            color_img,
-                                            egui::TextureOptions::LINEAR,
-                                        );
-                                        ctx_bg.data_mut(|d| {
-                                            d.insert_temp::<Result<egui::TextureHandle, ()>>(
-                                                avatar_key,
-                                                Ok(tex),
-                                            );
-                                        });
-                                        ctx_bg.request_repaint();
-                                    });
-                                    ui.painter().rect_filled(
-                                        av_r,
-                                        CornerRadius::same(7),
-                                        Color32::from_rgb(0x2E, 0x3A, 0x52),
-                                    );
-                                    let initial = saved_name
-                                        .chars()
-                                        .next()
-                                        .map(|c| c.to_ascii_uppercase().to_string())
-                                        .unwrap_or_else(|| "?".to_string());
-                                    ui.painter().text(
-                                        av_r.center(),
-                                        Align2::CENTER_CENTER,
-                                        initial,
-                                        theme::medium(12.5),
-                                        Color32::WHITE,
-                                    );
-                                }
-                                Some(Err(())) => {
-                                    ui.painter().rect_filled(
-                                        av_r,
-                                        CornerRadius::same(7),
-                                        Color32::from_rgb(0x2E, 0x3A, 0x52),
-                                    );
-                                    let initial = saved_name
-                                        .chars()
-                                        .next()
-                                        .map(|c| c.to_ascii_uppercase().to_string())
-                                        .unwrap_or_else(|| "?".to_string());
-                                    ui.painter().text(
-                                        av_r.center(),
-                                        Align2::CENTER_CENTER,
-                                        initial,
-                                        theme::medium(12.5),
-                                        Color32::WHITE,
-                                    );
-                                }
+                            let (av_r, _) =
+                                ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
+                            if let Some(gh) = host_gh {
+                                avatar::paint_github_avatar(
+                                    ui,
+                                    av_r,
+                                    CornerRadius::same(7),
+                                    &gh,
+                                    &host_nick,
+                                    theme::medium(12.5),
+                                );
+                            } else {
+                                avatar::paint_avatar_fallback(
+                                    ui,
+                                    av_r,
+                                    CornerRadius::same(7),
+                                    &host_nick,
+                                    theme::medium(12.5),
+                                );
                             }
                             ui.label(
-                                egui::RichText::new(&saved_name)
+                                egui::RichText::new(&host_nick)
                                     .font(theme::medium(13.0))
                                     .color(theme::TOPBAR_TEXT),
                             );
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.label(
-                                    egui::RichText::new(if popup_can_share { "Host" } else { "Guest" })
-                                        .font(theme::medium(11.0))
-                                        .color(Color32::from_rgb(0x6B, 0x72, 0x80)),
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        egui::RichText::new(&*t!("mp_host_role"))
+                                            .font(theme::medium(11.0))
+                                            .color(Color32::from_rgb(0x6B, 0x72, 0x80)),
+                                    );
+                                },
+                            );
+                        });
+                    } else if !display_name.is_empty() {
+                        // Participant row: rounded avatar badge + username
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 10.0;
+                            let (av_r, _) =
+                                ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
+                            if let Some(gh) = &saved_gh {
+                                avatar::paint_github_avatar(
+                                    ui,
+                                    av_r,
+                                    CornerRadius::same(7),
+                                    gh,
+                                    display_name,
+                                    theme::medium(12.5),
                                 );
-                            });
+                            } else {
+                                avatar::paint_avatar_fallback(
+                                    ui,
+                                    av_r,
+                                    CornerRadius::same(7),
+                                    display_name,
+                                    theme::medium(12.5),
+                                );
+                            }
+                            ui.label(
+                                egui::RichText::new(display_name)
+                                    .font(theme::medium(13.0))
+                                    .color(theme::TOPBAR_TEXT),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let role = if popup_can_share {
+                                        t!("mp_host_role")
+                                    } else {
+                                        t!("mp_guest_role")
+                                    };
+                                    ui.label(
+                                        egui::RichText::new(&*role)
+                                            .font(theme::medium(11.0))
+                                            .color(Color32::from_rgb(0x6B, 0x72, 0x80)),
+                                    );
+                                },
+                            );
                         });
                     } else {
                         let mut gh_input = gh_input_current;
+                        let save_label = t!("mp_save");
+                        let save_font = theme::medium(12.5);
+                        let save_tw = ui
+                            .painter()
+                            .layout_no_wrap(
+                                save_label.to_string(),
+                                save_font.clone(),
+                                Color32::WHITE,
+                            )
+                            .size()
+                            .x;
+                        let save_w = (save_tw + 22.0).max(66.0);
                         ui.horizontal(|ui| {
                             let input_frame = egui::Frame::NONE
                                 .fill(Color32::from_rgb(0x16, 0x19, 0x22))
@@ -803,7 +937,10 @@ pub fn render_titlebar(
                                         IconStyle::Regular,
                                     );
                                     let resp = ui.add_sized(
-                                        vec2(popup_w - 28.0 - 78.0 - 36.0, 18.0),
+                                        vec2(
+                                            (popup_w - 28.0 - save_w - 12.0 - 36.0).max(80.0),
+                                            18.0,
+                                        ),
                                         egui::TextEdit::singleline(&mut gh_input)
                                             .frame(egui::Frame::NONE)
                                             .text_color(theme::TOPBAR_TEXT),
@@ -812,7 +949,7 @@ pub fn render_titlebar(
                                         ui.painter().text(
                                             pos2(resp.rect.left() + 2.0, resp.rect.center().y),
                                             Align2::LEFT_CENTER,
-                                            "GitHub username",
+                                            &*t!("mp_github_username_hint"),
                                             theme::medium(13.0),
                                             Color32::from_rgb(0x8E, 0x94, 0xA6),
                                         );
@@ -825,7 +962,8 @@ pub fn render_titlebar(
                                 });
                             });
 
-                            let (sr, sresp) = ui.allocate_exact_size(vec2(66.0, 28.0), Sense::click());
+                            let (sr, sresp) =
+                                ui.allocate_exact_size(vec2(save_w, 28.0), Sense::click());
                             let sresp = sresp.on_hover_cursor(egui::CursorIcon::PointingHand);
                             let sbg = if sresp.hovered() {
                                 Color32::from_rgb(0x3A, 0x3F, 0x4E)
@@ -842,8 +980,8 @@ pub fn render_titlebar(
                             ui.painter().text(
                                 sr.center(),
                                 Align2::CENTER_CENTER,
-                                "Save",
-                                theme::medium(12.5),
+                                &*save_label,
+                                save_font,
                                 theme::TOPBAR_TEXT,
                             );
                             if sresp.clicked() {
@@ -858,22 +996,32 @@ pub fn render_titlebar(
                         });
                     }
 
-                    let peers_key = egui::Id::unique(("titlebar_share_peers", sid));
-                    let connected_peers: Vec<(Uuid, String, Option<String>, bool)> = ctx
-                        .data(|d| d.get_temp(peers_key))
-                        .unwrap_or_default();
+                    if popup_can_share && !tab_connected {
+                        ui.add_space(10.0);
+                        ui.vertical_centered(|ui| {
+                            ui.label(
+                                egui::RichText::new(&*t!("mp_connect_before_share"))
+                                    .font(theme::medium(12.0))
+                                    .color(Color32::from_rgb(0x9A, 0xA0, 0xB2)),
+                            );
+                        });
+                    }
 
-                    if connected_peers.is_empty() && popup_can_share {
+                    let peers_key = egui::Id::unique(("titlebar_share_peers", sid));
+                    let connected_peers: Vec<(Uuid, String, Option<String>, bool)> =
+                        ctx.data(|d| d.get_temp(peers_key)).unwrap_or_default();
+
+                    if connected_peers.is_empty() && popup_can_share && tab_connected {
                         ui.add_space(12.0);
                         ui.vertical_centered(|ui| {
                             ui.label(
-                                egui::RichText::new("Copy link to share this terminal session.")
+                                egui::RichText::new(&*t!("mp_empty_hint_1"))
                                     .font(theme::medium(12.5))
                                     .color(Color32::from_rgb(0x7B, 0x80, 0x92)),
                             );
                             ui.add_space(2.0);
                             ui.label(
-                                egui::RichText::new("People who join will be visible here")
+                                egui::RichText::new(&*t!("mp_empty_hint_2"))
                                     .font(theme::medium(12.5))
                                     .color(Color32::from_rgb(0x7B, 0x80, 0x92)),
                             );
@@ -885,99 +1033,23 @@ pub fn render_titlebar(
                                 ui.spacing_mut().item_spacing.x = 10.0;
                                 let (av_r, _) =
                                     ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
-                                let draw_initial = |ui: &egui::Ui| {
-                                    ui.painter().rect_filled(
+                                if let Some(gh) = peer_gh {
+                                    avatar::paint_github_avatar(
+                                        ui,
                                         av_r,
                                         CornerRadius::same(7),
-                                        Color32::from_rgb(0x2E, 0x3A, 0x52),
-                                    );
-                                    let initial = peer_nick
-                                        .chars()
-                                        .next()
-                                        .map(|c| c.to_ascii_uppercase().to_string())
-                                        .unwrap_or_else(|| "?".to_string());
-                                    ui.painter().text(
-                                        av_r.center(),
-                                        Align2::CENTER_CENTER,
-                                        initial,
+                                        &gh,
+                                        &peer_nick,
                                         theme::medium(12.5),
-                                        Color32::WHITE,
                                     );
-                                };
-                                if let Some(gh) = peer_gh {
-                                    let avatar_key =
-                                        egui::Id::unique(("gh_avatar_tex", gh.clone()));
-                                    let avatar_state: Option<Result<egui::TextureHandle, ()>> =
-                                        ctx.data(|d| d.get_temp(avatar_key));
-                                    match avatar_state {
-                                        Some(Ok(tex)) => {
-                                            egui::Image::new(&tex)
-                                                .fit_to_exact_size(vec2(26.0, 26.0))
-                                                .corner_radius(CornerRadius::same(7))
-                                                .paint_at(ui, av_r);
-                                        }
-                                        None => {
-                                            ctx.data_mut(|d| {
-                                                d.insert_temp::<Result<egui::TextureHandle, ()>>(
-                                                    avatar_key,
-                                                    Err(()),
-                                                );
-                                            });
-                                            let ctx_bg = ctx.clone();
-                                            let gh_bg = gh.clone();
-                                            std::thread::spawn(move || {
-                                                let url = format!(
-                                                    "https://github.com/{gh_bg}.png?size=64"
-                                                );
-                                                let Ok(rt) =
-                                                    tokio::runtime::Builder::new_current_thread()
-                                                        .enable_all()
-                                                        .build()
-                                                else {
-                                                    return;
-                                                };
-                                                let bytes = rt.block_on(async {
-                                                    reqwest::get(&url)
-                                                        .await
-                                                        .ok()?
-                                                        .bytes()
-                                                        .await
-                                                        .ok()
-                                                });
-                                                let Some(bytes) = bytes else { return };
-                                                let Ok(img) = image::load_from_memory(&bytes)
-                                                else {
-                                                    return;
-                                                };
-                                                let rgba = img.to_rgba8();
-                                                let size = [
-                                                    rgba.width() as usize,
-                                                    rgba.height() as usize,
-                                                ];
-                                                let color_img =
-                                                    egui::ColorImage::from_rgba_unmultiplied(
-                                                        size,
-                                                        rgba.as_raw(),
-                                                    );
-                                                let tex = ctx_bg.load_texture(
-                                                    format!("gh_avatar_{gh_bg}"),
-                                                    color_img,
-                                                    egui::TextureOptions::LINEAR,
-                                                );
-                                                ctx_bg.data_mut(|d| {
-                                                    d.insert_temp::<Result<egui::TextureHandle, ()>>(
-                                                        avatar_key,
-                                                        Ok(tex),
-                                                    );
-                                                });
-                                                ctx_bg.request_repaint();
-                                            });
-                                            draw_initial(ui);
-                                        }
-                                        Some(Err(())) => draw_initial(ui),
-                                    }
                                 } else {
-                                    draw_initial(ui);
+                                    avatar::paint_avatar_fallback(
+                                        ui,
+                                        av_r,
+                                        CornerRadius::same(7),
+                                        &peer_nick,
+                                        theme::medium(12.5),
+                                    );
                                 }
                                 ui.label(
                                     egui::RichText::new(&peer_nick)
@@ -987,10 +1059,14 @@ pub fn render_titlebar(
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        let (pr, presp) = ui
-                                            .allocate_exact_size(vec2(48.0, 22.0), Sense::click());
-                                        let presp =
-                                            presp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                                        let (pr, presp) = ui.allocate_exact_size(
+                                            vec2(48.0, 22.0),
+                                            if popup_can_share {
+                                                Sense::click()
+                                            } else {
+                                                Sense::hover()
+                                            },
+                                        );
                                         let pbg = if peer_rw {
                                             Color32::from_rgb(0x78, 0x35, 0x0F)
                                         } else {
@@ -1021,14 +1097,102 @@ pub fn render_titlebar(
                                             theme::medium(11.0),
                                             pfg,
                                         );
-                                        if presp.clicked() {
-                                            action = TitlebarAction::SetPeerShareMode(
-                                                sid, peer_id, !peer_rw,
+                                        if popup_can_share {
+                                            let presp = presp
+                                                .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                            if presp.clicked() {
+                                                action = TitlebarAction::SetPeerShareMode(
+                                                    sid, peer_id, !peer_rw,
+                                                );
+                                            }
+                                            ui.spacing_mut().item_spacing.x = 6.0;
+                                            let (kr, kresp) = ui.allocate_exact_size(
+                                                vec2(22.0, 22.0),
+                                                Sense::click(),
                                             );
+                                            let kresp = kresp
+                                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                                .on_hover_text(&*t!("mp_kick"));
+                                            let kbg = if kresp.hovered() {
+                                                Color32::from_rgb(0x45, 0x1A, 0x1F)
+                                            } else {
+                                                Color32::from_rgb(0x2E, 0x32, 0x3F)
+                                            };
+                                            let kfg = if kresp.hovered() {
+                                                Color32::from_rgb(0xFC, 0xA5, 0xA5)
+                                            } else {
+                                                Color32::from_rgb(0x9A, 0xA0, 0xB2)
+                                            };
+                                            ui.painter().rect_filled(
+                                                kr,
+                                                CornerRadius::same(5),
+                                                kbg,
+                                            );
+                                            icons::paint(
+                                                ui.painter(),
+                                                kr.center(),
+                                                regular::X,
+                                                11.0,
+                                                kfg,
+                                                IconStyle::Regular,
+                                            );
+                                            if kresp.clicked() {
+                                                action = TitlebarAction::KickPeer(sid, peer_id);
+                                            }
                                         }
                                     },
                                 );
                             });
+                        }
+                    }
+                    if popup_is_sharing {
+                        ui.add_space(10.0);
+                        let sdiv_y = ui.cursor().top();
+                        let sdiv_rect = Rect::from_min_max(
+                            pos2(ui.max_rect().left(), sdiv_y),
+                            pos2(ui.max_rect().right(), sdiv_y + 1.0),
+                        );
+                        ui.painter().rect_filled(
+                            sdiv_rect,
+                            CornerRadius::ZERO,
+                            Color32::from_rgb(0x32, 0x36, 0x43),
+                        );
+                        ui.add_space(10.0);
+                        let (stop_r, stop_resp) =
+                            ui.allocate_exact_size(vec2(popup_w - 28.0, 28.0), Sense::click());
+                        let stop_resp = stop_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                        let stop_bg = if stop_resp.hovered() {
+                            Color32::from_rgb(0x45, 0x1A, 0x1F)
+                        } else {
+                            Color32::from_rgb(0x2E, 0x32, 0x3F)
+                        };
+                        let stop_stroke = if stop_resp.hovered() {
+                            Color32::from_rgb(0x99, 0x1B, 0x1B)
+                        } else {
+                            Color32::from_rgb(0x3E, 0x43, 0x52)
+                        };
+                        let stop_fg = if stop_resp.hovered() {
+                            Color32::from_rgb(0xFC, 0xA5, 0xA5)
+                        } else {
+                            Color32::from_rgb(0xD1, 0xD5, 0xDB)
+                        };
+                        ui.painter()
+                            .rect_filled(stop_r, CornerRadius::same(6), stop_bg);
+                        ui.painter().rect_stroke(
+                            stop_r,
+                            CornerRadius::same(6),
+                            egui::Stroke::new(1.0, stop_stroke),
+                            egui::StrokeKind::Inside,
+                        );
+                        ui.painter().text(
+                            stop_r.center(),
+                            Align2::CENTER_CENTER,
+                            &*t!("mp_stop_sharing"),
+                            theme::medium(12.5),
+                            stop_fg,
+                        );
+                        if stop_resp.clicked() {
+                            action = TitlebarAction::StopSharing(sid);
                         }
                     }
                     ui.add_space(6.0);

@@ -1,3 +1,4 @@
+pub mod avatar;
 pub mod background;
 pub mod connecting;
 pub mod host_grid;
