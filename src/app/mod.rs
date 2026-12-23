@@ -148,6 +148,7 @@ pub struct RustmiusApp {
     pending_credentials: std::collections::VecDeque<PendingCredential>,
     sftp: SftpTabState,
     ipc_rx: std::sync::mpsc::Receiver<String>,
+    pending_ipc_uris: std::collections::VecDeque<String>,
     pending_multiplayer: std::collections::VecDeque<PendingMultiplayerAction>,
     nickname_input: String,
     join_req_tx: tokio::sync::mpsc::UnboundedSender<crate::core::multiplayer::JoinRequest>,
@@ -255,6 +256,7 @@ impl RustmiusApp {
                 });
                 ipc_rx
             },
+            pending_ipc_uris: std::collections::VecDeque::new(),
             pending_multiplayer: std::collections::VecDeque::new(),
             nickname_input: String::new(),
             join_req_tx,
@@ -277,7 +279,9 @@ impl RustmiusApp {
         }
         for arg in std::env::args().skip(1) {
             if let Some(ticket) = crate::core::multiplayer::parse_join_uri(&arg) {
-                if app.app_settings.multiplayer_nickname.is_some() {
+                if app.sync_locked {
+                    app.pending_ipc_uris.push_back(arg);
+                } else if app.app_settings.multiplayer_nickname.is_some() {
                     app.open_shared_tab(&cc.egui_ctx, ticket);
                 } else {
                     app.pending_multiplayer
@@ -391,6 +395,8 @@ impl RustmiusApp {
     }
 
     fn render_join_request_modal(&mut self, ctx: &egui::Context) {
+        self.pending_join_requests
+            .retain(|req| !req.reply.is_closed());
         let Some(front) = self.pending_join_requests.front() else {
             return;
         };
@@ -1095,14 +1101,19 @@ impl eframe::App for RustmiusApp {
         self.drain_sftp_events(ctx);
         self.drain_sync_events(ctx);
         while let Ok(uri) = self.ipc_rx.try_recv() {
-            if let Some(ticket) = crate::core::multiplayer::parse_join_uri(&uri) {
-                if self.app_settings.multiplayer_nickname.is_some() {
-                    self.open_shared_tab(ctx, ticket);
-                } else {
-                    self.pending_multiplayer
-                        .push_back(PendingMultiplayerAction::JoinTicket(ticket));
+            self.pending_ipc_uris.push_back(uri);
+        }
+        if !self.sync_locked {
+            while let Some(uri) = self.pending_ipc_uris.pop_front() {
+                if let Some(ticket) = crate::core::multiplayer::parse_join_uri(&uri) {
+                    if self.app_settings.multiplayer_nickname.is_some() {
+                        self.open_shared_tab(ctx, ticket);
+                    } else {
+                        self.pending_multiplayer
+                            .push_back(PendingMultiplayerAction::JoinTicket(ticket));
+                    }
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                 }
-                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             }
         }
         paint_backdrop(ctx, ctx.content_rect());

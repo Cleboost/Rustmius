@@ -6,6 +6,7 @@ use iroh::{Endpoint, EndpointAddr, endpoint::presets};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{broadcast, mpsc};
 use uuid::Uuid;
@@ -16,6 +17,9 @@ const RING_BUFFER_MAX_BYTES: usize = 64 * 1024;
 const MAX_FRAME_LEN: usize = 4 * 1024 * 1024;
 const FRAME_TAG_DATA: u8 = 0x01;
 const FRAME_TAG_JSON: u8 = 0x02;
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+const APPROVAL_TIMEOUT: Duration = Duration::from_secs(60);
+const MAX_PENDING_JOIN_REQUESTS: usize = 10;
 pub const PROTOCOL_VERSION: u8 = 1;
 
 fn default_protocol_version() -> u8 {
@@ -69,9 +73,52 @@ impl ShareTicket {
     }
 }
 
+fn constant_time_eq(a: &str, b: &str) -> bool {
+    let a = a.as_bytes();
+    let b = b.as_bytes();
+    let mut diff = a.len() ^ b.len();
+    let max_len = a.len().max(b.len());
+    for i in 0..max_len {
+        let ab = a.get(i).copied().unwrap_or(0);
+        let bb = b.get(i).copied().unwrap_or(0);
+        diff |= std::hint::black_box(ab ^ bb) as usize;
+    }
+    diff == 0
+}
+
+pub fn sanitize_nickname(raw: &str) -> String {
+    let filtered: String = raw.chars().filter(|c| !c.is_control()).collect();
+    let capped: String = filtered.trim().chars().take(64).collect();
+    let trimmed = capped.trim();
+    if trimmed.is_empty() {
+        "Guest".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+pub fn sanitize_github_username(raw: &str) -> Option<String> {
+    let cleaned = raw.trim().trim_start_matches('@');
+    if cleaned.is_empty() || cleaned.len() > 39 {
+        return None;
+    }
+    if cleaned.starts_with('-') || cleaned.ends_with('-') || cleaned.contains("--") {
+        return None;
+    }
+    if !cleaned
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        return None;
+    }
+    Some(cleaned.to_owned())
+}
+
 pub fn github_avatar_url(username: &str) -> String {
-    let cleaned = username.trim().trim_start_matches('@');
-    format!("https://github.com/{cleaned}.png?size=64")
+    match sanitize_github_username(username) {
+        Some(cleaned) => format!("https://github.com/{cleaned}.png?size=64"),
+        None => String::new(),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -304,6 +351,53 @@ pub struct JoinRequest {
     pub reply: tokio::sync::oneshot::Sender<bool>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PendingJoinKey {
+    nickname_lower: String,
+    github_lower: Option<String>,
+}
+
+impl PendingJoinKey {
+    fn new(display_name: &str, github_username: &Option<String>) -> Self {
+        Self {
+            nickname_lower: display_name.to_lowercase(),
+            github_lower: github_username.as_deref().map(str::to_lowercase),
+        }
+    }
+
+    fn matches(&self, other: &Self) -> bool {
+        self.nickname_lower == other.nickname_lower
+            || match (&self.github_lower, &other.github_lower) {
+                (Some(a), Some(b)) => a == b,
+                _ => false,
+            }
+    }
+}
+
+struct PendingJoinGuard {
+    pending: Arc<Mutex<Vec<PendingJoinKey>>>,
+    key: PendingJoinKey,
+    active: bool,
+}
+
+impl PendingJoinGuard {
+    fn remove_now(&mut self) {
+        if self.active {
+            self.active = false;
+            self.pending
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|k| k != &self.key);
+        }
+    }
+}
+
+impl Drop for PendingJoinGuard {
+    fn drop(&mut self) {
+        self.remove_now();
+    }
+}
+
 fn build_room_state_msg(
     host_nickname: &str,
     host_github: &Option<String>,
@@ -360,11 +454,14 @@ pub async fn start_host(
     };
     let share_url = ticket.to_share_url()?;
 
+    let host_nickname = sanitize_nickname(&host_nickname);
+    let host_github = host_github.and_then(|g| sanitize_github_username(&g));
     let (output_tx, _) = broadcast::channel::<Vec<u8>>(256);
     let (room_tx, _) = broadcast::channel::<WireMsg>(32);
     let ring = Arc::new(Mutex::new(Vec::new()));
     let peer_count = Arc::new(AtomicUsize::new(0));
     let peers = Arc::new(Mutex::new(Vec::<PeerInfo>::new()));
+    let pending_joins = Arc::new(Mutex::new(Vec::<PendingJoinKey>::new()));
     let default_mode = Arc::new(Mutex::new(mode));
 
     let accept_output_tx = output_tx.clone();
@@ -372,6 +469,7 @@ pub async fn start_host(
     let accept_ring = ring.clone();
     let accept_peers = peer_count.clone();
     let accept_peer_list = peers.clone();
+    let accept_pending_joins = pending_joins.clone();
     let accept_default_mode = default_mode.clone();
     let endpoint_for_host = endpoint.clone();
 
@@ -393,31 +491,41 @@ pub async fn start_host(
             let ring = accept_ring.clone();
             let peers = accept_peers.clone();
             let peer_list = accept_peer_list.clone();
+            let pending_joins = accept_pending_joins.clone();
             let default_mode_ref = accept_default_mode.clone();
             let cmd_tx = ssh_cmd_tx.clone();
             let join_tx = join_req_tx.clone();
             let ctx = ctx.clone();
 
             tokio::spawn(async move {
-                let (mut send, mut recv) = match conn.accept_bi().await {
-                    Ok(s) => s,
-                    Err(e) => {
-                        tracing::warn!("multiplayer accept_bi failed: {e:#}");
-                        return;
-                    }
-                };
+                let (mut send, mut recv) =
+                    match tokio::time::timeout(HANDSHAKE_TIMEOUT, conn.accept_bi()).await {
+                        Ok(Ok(s)) => s,
+                        Ok(Err(e)) => {
+                            tracing::warn!("multiplayer accept_bi failed: {e:#}");
+                            return;
+                        }
+                        Err(_) => {
+                            tracing::warn!("multiplayer accept_bi timed out");
+                            return;
+                        }
+                    };
 
-                let (hello_secret, hello_nickname, hello_github) = match read_frame(&mut recv).await
-                {
-                    Ok(Some(WireMsg::Hello {
-                        secret: s,
-                        nickname,
-                        github_username,
-                        ..
-                    })) => (s, nickname, github_username),
-                    _ => return,
-                };
-                if hello_secret != secret {
+                let (hello_secret, hello_nickname, hello_github) =
+                    match tokio::time::timeout(HANDSHAKE_TIMEOUT, read_frame(&mut recv)).await {
+                        Ok(Ok(Some(WireMsg::Hello {
+                            secret: s,
+                            nickname,
+                            github_username,
+                            ..
+                        }))) => (s, nickname, github_username),
+                        Ok(_) => return,
+                        Err(_) => {
+                            tracing::warn!("multiplayer hello read timed out");
+                            return;
+                        }
+                    };
+                if !constant_time_eq(&hello_secret, &secret) {
                     let _ = write_frame(
                         &mut send,
                         &WireMsg::Welcome {
@@ -432,11 +540,8 @@ pub async fn start_host(
                     return;
                 }
 
-                let display_name = if hello_nickname.trim().is_empty() {
-                    "Guest".to_string()
-                } else {
-                    hello_nickname.trim().to_string()
-                };
+                let display_name = sanitize_nickname(&hello_nickname);
+                let hello_github = hello_github.and_then(|g| sanitize_github_username(&g));
                 let already_connected = {
                     let list = peer_list.lock().unwrap_or_else(|e| e.into_inner());
                     list.iter().any(|p| {
@@ -461,6 +566,37 @@ pub async fn start_host(
                     .await;
                     return;
                 }
+                let join_key = PendingJoinKey::new(&display_name, &hello_github);
+                let pending_err = {
+                    let mut pending = pending_joins.lock().unwrap_or_else(|e| e.into_inner());
+                    if pending.iter().any(|k| k.matches(&join_key)) {
+                        Some("join request already pending")
+                    } else if pending.len() >= MAX_PENDING_JOIN_REQUESTS {
+                        Some("too many pending join requests")
+                    } else {
+                        pending.push(join_key.clone());
+                        None
+                    }
+                };
+                if let Some(reason) = pending_err {
+                    let _ = write_frame(
+                        &mut send,
+                        &WireMsg::Welcome {
+                            protocol_version: PROTOCOL_VERSION,
+                            ok: false,
+                            mode,
+                            title,
+                            reason: Some(reason.into()),
+                        },
+                    )
+                    .await;
+                    return;
+                }
+                let mut pending_guard = PendingJoinGuard {
+                    pending: pending_joins,
+                    key: join_key,
+                    active: true,
+                };
                 let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
                 if join_tx
                     .send(JoinRequest {
@@ -474,8 +610,46 @@ pub async fn start_host(
                     return;
                 }
                 ctx.request_repaint();
-                let accepted = reply_rx.await.unwrap_or(false);
+                let accepted = tokio::select! {
+                    res = reply_rx => res.unwrap_or(false),
+                    _ = tokio::time::sleep(APPROVAL_TIMEOUT) => {
+                        pending_guard.remove_now();
+                        let _ = write_frame(
+                            &mut send,
+                            &WireMsg::Welcome {
+                                protocol_version: PROTOCOL_VERSION,
+                                ok: false,
+                                mode,
+                                title: title.clone(),
+                                reason: Some("join request timed out".into()),
+                            },
+                        )
+                        .await;
+                        return;
+                    }
+                    frame = read_frame(&mut recv) => {
+                        pending_guard.remove_now();
+                        match frame {
+                            Ok(Some(WireMsg::Close)) | Ok(None) | Err(_) => return,
+                            Ok(Some(_)) => {
+                                let _ = write_frame(
+                                    &mut send,
+                                    &WireMsg::Welcome {
+                                        protocol_version: PROTOCOL_VERSION,
+                                        ok: false,
+                                        mode,
+                                        title: title.clone(),
+                                        reason: Some("unexpected message before welcome".into()),
+                                    },
+                                )
+                                .await;
+                                return;
+                            }
+                        }
+                    }
+                };
                 if !accepted {
+                    pending_guard.remove_now();
                     let _ = write_frame(
                         &mut send,
                         &WireMsg::Welcome {
@@ -530,6 +704,7 @@ pub async fn start_host(
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .push(peer_info.clone());
+                pending_guard.remove_now();
                 let _ = room_tx.send(build_room_state_msg(
                     &host_nickname,
                     &host_github,
@@ -976,5 +1151,60 @@ mod tests {
         let guard = buf.lock().unwrap();
         assert_eq!(guard.len(), RING_BUFFER_MAX_BYTES);
         assert!(guard.ends_with(b"TAIL"));
+    }
+
+    #[test]
+    fn constant_time_eq_handles_matches_mismatches_and_lengths() {
+        assert!(constant_time_eq("", ""));
+        assert!(constant_time_eq("secret123", "secret123"));
+        assert!(!constant_time_eq("secret123", "secret124"));
+        assert!(!constant_time_eq("secret123", "secret12"));
+        assert!(!constant_time_eq("secret12", "secret123"));
+        assert!(!constant_time_eq("", "a"));
+        assert!(!constant_time_eq("a", ""));
+    }
+
+    #[test]
+    fn sanitize_nickname_trims_strips_controls_caps_and_defaults() {
+        assert_eq!(sanitize_nickname("  Alice  "), "Alice");
+        assert_eq!(sanitize_nickname("\x07\x1b[31mAlice\n\t\r"), "[31mAlice");
+        assert_eq!(sanitize_nickname(""), "Guest");
+        assert_eq!(sanitize_nickname("   \t\n\x00  "), "Guest");
+        let long = "a".repeat(80);
+        assert_eq!(sanitize_nickname(&long).len(), 64);
+        assert_eq!(sanitize_nickname(&format!("{} b", "a".repeat(63))), "a".repeat(63));
+    }
+
+    #[test]
+    fn sanitize_github_username_validates_and_normalizes() {
+        assert_eq!(sanitize_github_username("octocat"), Some("octocat".into()));
+        assert_eq!(
+            sanitize_github_username("  @Cleboost-123  "),
+            Some("Cleboost-123".into())
+        );
+        assert_eq!(sanitize_github_username("a"), Some("a".into()));
+        assert_eq!(sanitize_github_username("a-b-c"), Some("a-b-c".into()));
+        let max = "a".repeat(39);
+        assert_eq!(sanitize_github_username(&max), Some(max));
+
+        assert_eq!(sanitize_github_username(""), None);
+        assert_eq!(sanitize_github_username("   "), None);
+        assert_eq!(sanitize_github_username("@"), None);
+        assert_eq!(sanitize_github_username("-octocat"), None);
+        assert_eq!(sanitize_github_username("octocat-"), None);
+        assert_eq!(sanitize_github_username("octo--cat"), None);
+        assert_eq!(sanitize_github_username("octo cat"), None);
+        assert_eq!(sanitize_github_username("octo/cat"), None);
+        assert_eq!(sanitize_github_username("octo.cat"), None);
+        assert_eq!(sanitize_github_username("octo?x=1"), None);
+        assert_eq!(sanitize_github_username("octo_cat"), None);
+        assert_eq!(sanitize_github_username(&"a".repeat(40)), None);
+        assert_eq!(sanitize_github_username(" @ octocat"), None);
+
+        assert_eq!(
+            github_avatar_url("  @octocat "),
+            "https://github.com/octocat.png?size=64"
+        );
+        assert_eq!(github_avatar_url("bad/user?x=1"), "");
     }
 }
