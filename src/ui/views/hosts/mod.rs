@@ -520,11 +520,7 @@ fn render_cards(
             } else {
                 12.0
             };
-            let card_h = if view_mode == HostViewMode::List {
-                56.0
-            } else {
-                64.0
-            };
+            let card_h = crate::ui::components::card::CARD_HEIGHT;
             let width = ui.available_width();
             let cols = match view_mode {
                 HostViewMode::List => 1,
