@@ -166,6 +166,7 @@ impl RustmiusApp {
         egui_extras::install_image_loaders(&cc.egui_ctx);
         theme::apply_termius_theme(&cc.egui_ctx);
         let rt = Runtime::new().context("Failed to start Tokio runtime")?;
+        crate::ui::avatar::store_runtime_handle(&cc.egui_ctx, rt.handle().clone());
         let (vault_path, sync_path, settings_path) = resolve_startup_paths()?;
         let app_settings = load_app_settings(&settings_path);
         app_settings.language.apply();
@@ -446,86 +447,23 @@ impl RustmiusApp {
                         ui.spacing_mut().item_spacing.x = 12.0;
                         let (av_r, _) =
                             ui.allocate_exact_size(egui::vec2(42.0, 42.0), egui::Sense::hover());
-                        let draw_initial = |ui: &egui::Ui| {
-                            ui.painter().rect_filled(
+                        if let Some(gh) = &github_username {
+                            crate::ui::avatar::paint_github_avatar(
+                                ui,
                                 av_r,
                                 egui::CornerRadius::same(10),
-                                egui::Color32::from_rgb(0x2E, 0x3A, 0x52),
-                            );
-                            let initial = nickname
-                                .chars()
-                                .next()
-                                .map(|c| c.to_ascii_uppercase().to_string())
-                                .unwrap_or_else(|| "?".to_string());
-                            ui.painter().text(
-                                av_r.center(),
-                                egui::Align2::CENTER_CENTER,
-                                initial,
+                                gh,
+                                &nickname,
                                 theme::medium(18.0),
-                                egui::Color32::WHITE,
                             );
-                        };
-                        if let Some(gh) = &github_username {
-                            let avatar_key = egui::Id::unique(("gh_avatar_tex", gh.clone()));
-                            let state: Option<Result<egui::TextureHandle, ()>> =
-                                ctx.data(|d| d.get_temp(avatar_key));
-                            match state {
-                                Some(Ok(tex)) => {
-                                    egui::Image::new(&tex)
-                                        .fit_to_exact_size(egui::vec2(42.0, 42.0))
-                                        .corner_radius(egui::CornerRadius::same(10))
-                                        .paint_at(ui, av_r);
-                                }
-                                None => {
-                                    ctx.data_mut(|d| {
-                                        d.insert_temp::<Result<egui::TextureHandle, ()>>(
-                                            avatar_key,
-                                            Err(()),
-                                        );
-                                    });
-                                    let ctx_bg = ctx.clone();
-                                    let gh_bg = gh.clone();
-                                    std::thread::spawn(move || {
-                                        let url =
-                                            crate::core::multiplayer::github_avatar_url(&gh_bg);
-                                        let Ok(rt) = tokio::runtime::Builder::new_current_thread()
-                                            .enable_all()
-                                            .build()
-                                        else {
-                                            return;
-                                        };
-                                        let bytes = rt.block_on(async {
-                                            reqwest::get(&url).await.ok()?.bytes().await.ok()
-                                        });
-                                        let Some(bytes) = bytes else { return };
-                                        let Ok(img) = image::load_from_memory(&bytes) else {
-                                            return;
-                                        };
-                                        let rgba = img.to_rgba8();
-                                        let size = [rgba.width() as usize, rgba.height() as usize];
-                                        let color_img = egui::ColorImage::from_rgba_unmultiplied(
-                                            size,
-                                            rgba.as_raw(),
-                                        );
-                                        let tex = ctx_bg.load_texture(
-                                            format!("gh_avatar_{gh_bg}"),
-                                            color_img,
-                                            egui::TextureOptions::LINEAR,
-                                        );
-                                        ctx_bg.data_mut(|d| {
-                                            d.insert_temp::<Result<egui::TextureHandle, ()>>(
-                                                avatar_key,
-                                                Ok(tex),
-                                            );
-                                        });
-                                        ctx_bg.request_repaint();
-                                    });
-                                    draw_initial(ui);
-                                }
-                                Some(Err(())) => draw_initial(ui),
-                            }
                         } else {
-                            draw_initial(ui);
+                            crate::ui::avatar::paint_avatar_fallback(
+                                ui,
+                                av_r,
+                                egui::CornerRadius::same(10),
+                                &nickname,
+                                theme::medium(18.0),
+                            );
                         }
 
                         ui.vertical(|ui| {

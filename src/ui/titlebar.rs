@@ -2,6 +2,7 @@
 
 use crate::i18n::Language;
 use crate::storage::OsKind;
+use crate::ui::avatar;
 use crate::ui::icons::{self, IconStyle, fill, regular};
 use crate::ui::os_icons::paint_os_mini_badge;
 use crate::ui::popover_menu::{MenuEntry, MenuIcon, render_popover_menu};
@@ -683,94 +684,23 @@ pub fn render_titlebar(
                             ui.spacing_mut().item_spacing.x = 10.0;
                             let (av_r, _) =
                                 ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
-                            let draw_initial = |ui: &egui::Ui| {
-                                ui.painter().rect_filled(
+                            if let Some(gh) = host_gh {
+                                avatar::paint_github_avatar(
+                                    ui,
                                     av_r,
                                     CornerRadius::same(7),
-                                    Color32::from_rgb(0x2E, 0x3A, 0x52),
-                                );
-                                let initial = host_nick
-                                    .chars()
-                                    .next()
-                                    .map(|c| c.to_ascii_uppercase().to_string())
-                                    .unwrap_or_else(|| "?".to_string());
-                                ui.painter().text(
-                                    av_r.center(),
-                                    Align2::CENTER_CENTER,
-                                    initial,
+                                    &gh,
+                                    &host_nick,
                                     theme::medium(12.5),
-                                    Color32::WHITE,
                                 );
-                            };
-                            if let Some(gh) = host_gh {
-                                let avatar_key = egui::Id::unique(("gh_avatar_tex", gh.clone()));
-                                let avatar_state: Option<Result<egui::TextureHandle, ()>> =
-                                    ctx.data(|d| d.get_temp(avatar_key));
-                                match avatar_state {
-                                    Some(Ok(tex)) => {
-                                        egui::Image::new(&tex)
-                                            .fit_to_exact_size(vec2(26.0, 26.0))
-                                            .corner_radius(CornerRadius::same(7))
-                                            .paint_at(ui, av_r);
-                                    }
-                                    None => {
-                                        ctx.data_mut(|d| {
-                                            d.insert_temp::<Result<egui::TextureHandle, ()>>(
-                                                avatar_key,
-                                                Err(()),
-                                            );
-                                        });
-                                        let ctx_bg = ctx.clone();
-                                        let gh_bg = gh.clone();
-                                        std::thread::spawn(move || {
-                                            let url =
-                                                format!("https://github.com/{gh_bg}.png?size=64");
-                                            let Ok(rt) =
-                                                tokio::runtime::Builder::new_current_thread()
-                                                    .enable_all()
-                                                    .build()
-                                            else {
-                                                return;
-                                            };
-                                            let bytes = rt.block_on(async {
-                                                reqwest::get(&url)
-                                                    .await
-                                                    .ok()?
-                                                    .bytes()
-                                                    .await
-                                                    .ok()
-                                            });
-                                            let Some(bytes) = bytes else { return };
-                                            let Ok(img) = image::load_from_memory(&bytes) else {
-                                                return;
-                                            };
-                                            let rgba = img.to_rgba8();
-                                            let size =
-                                                [rgba.width() as usize, rgba.height() as usize];
-                                            let color_img =
-                                                egui::ColorImage::from_rgba_unmultiplied(
-                                                    size,
-                                                    rgba.as_raw(),
-                                                );
-                                            let tex = ctx_bg.load_texture(
-                                                format!("gh_avatar_{gh_bg}"),
-                                                color_img,
-                                                egui::TextureOptions::LINEAR,
-                                            );
-                                            ctx_bg.data_mut(|d| {
-                                                d.insert_temp::<Result<egui::TextureHandle, ()>>(
-                                                    avatar_key,
-                                                    Ok(tex),
-                                                );
-                                            });
-                                            ctx_bg.request_repaint();
-                                        });
-                                        draw_initial(ui);
-                                    }
-                                    Some(Err(())) => draw_initial(ui),
-                                }
                             } else {
-                                draw_initial(ui);
+                                avatar::paint_avatar_fallback(
+                                    ui,
+                                    av_r,
+                                    CornerRadius::same(7),
+                                    &host_nick,
+                                    theme::medium(12.5),
+                                );
                             }
                             ui.label(
                                 egui::RichText::new(&host_nick)
@@ -793,96 +723,14 @@ pub fn render_titlebar(
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 10.0;
                             let (av_r, _) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
-                            let avatar_key = egui::Id::unique(("gh_avatar_tex", saved_name.clone()));
-                            let avatar_state: Option<Result<egui::TextureHandle, ()>> =
-                                ctx.data(|d| d.get_temp(avatar_key));
-                            match avatar_state {
-                                Some(Ok(tex)) => {
-                                    let img = egui::Image::new(&tex)
-                                        .fit_to_exact_size(vec2(26.0, 26.0))
-                                        .corner_radius(CornerRadius::same(7));
-                                    img.paint_at(ui, av_r);
-                                }
-                                None => {
-                                    // Mark as loading with Err(()) so we only spawn one fetch.
-                                    ctx.data_mut(|d| {
-                                        d.insert_temp::<Result<egui::TextureHandle, ()>>(
-                                            avatar_key,
-                                            Err(()),
-                                        );
-                                    });
-                                    let ctx_bg = ctx.clone();
-                                    let name_bg = saved_name.clone();
-                                    std::thread::spawn(move || {
-                                        let url = format!("https://github.com/{name_bg}.png?size=64");
-                                        let rt = tokio::runtime::Builder::new_current_thread()
-                                            .enable_all()
-                                            .build();
-                                        let Ok(rt) = rt else { return };
-                                        let bytes = rt.block_on(async {
-                                            reqwest::get(&url).await.ok()?.bytes().await.ok()
-                                        });
-                                        let Some(bytes) = bytes else { return };
-                                        let Ok(img) = image::load_from_memory(&bytes) else {
-                                            return;
-                                        };
-                                        let rgba = img.to_rgba8();
-                                        let size = [rgba.width() as usize, rgba.height() as usize];
-                                        let color_img = egui::ColorImage::from_rgba_unmultiplied(
-                                            size,
-                                            rgba.as_raw(),
-                                        );
-                                        let tex = ctx_bg.load_texture(
-                                            format!("gh_avatar_{name_bg}"),
-                                            color_img,
-                                            egui::TextureOptions::LINEAR,
-                                        );
-                                        ctx_bg.data_mut(|d| {
-                                            d.insert_temp::<Result<egui::TextureHandle, ()>>(
-                                                avatar_key,
-                                                Ok(tex),
-                                            );
-                                        });
-                                        ctx_bg.request_repaint();
-                                    });
-                                    ui.painter().rect_filled(
-                                        av_r,
-                                        CornerRadius::same(7),
-                                        Color32::from_rgb(0x2E, 0x3A, 0x52),
-                                    );
-                                    let initial = saved_name
-                                        .chars()
-                                        .next()
-                                        .map(|c| c.to_ascii_uppercase().to_string())
-                                        .unwrap_or_else(|| "?".to_string());
-                                    ui.painter().text(
-                                        av_r.center(),
-                                        Align2::CENTER_CENTER,
-                                        initial,
-                                        theme::medium(12.5),
-                                        Color32::WHITE,
-                                    );
-                                }
-                                Some(Err(())) => {
-                                    ui.painter().rect_filled(
-                                        av_r,
-                                        CornerRadius::same(7),
-                                        Color32::from_rgb(0x2E, 0x3A, 0x52),
-                                    );
-                                    let initial = saved_name
-                                        .chars()
-                                        .next()
-                                        .map(|c| c.to_ascii_uppercase().to_string())
-                                        .unwrap_or_else(|| "?".to_string());
-                                    ui.painter().text(
-                                        av_r.center(),
-                                        Align2::CENTER_CENTER,
-                                        initial,
-                                        theme::medium(12.5),
-                                        Color32::WHITE,
-                                    );
-                                }
-                            }
+                            avatar::paint_github_avatar(
+                                ui,
+                                av_r,
+                                CornerRadius::same(7),
+                                &saved_name,
+                                &saved_name,
+                                theme::medium(12.5),
+                            );
                             ui.label(
                                 egui::RichText::new(&saved_name)
                                     .font(theme::medium(13.0))
@@ -1001,99 +849,23 @@ pub fn render_titlebar(
                                 ui.spacing_mut().item_spacing.x = 10.0;
                                 let (av_r, _) =
                                     ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
-                                let draw_initial = |ui: &egui::Ui| {
-                                    ui.painter().rect_filled(
+                                if let Some(gh) = peer_gh {
+                                    avatar::paint_github_avatar(
+                                        ui,
                                         av_r,
                                         CornerRadius::same(7),
-                                        Color32::from_rgb(0x2E, 0x3A, 0x52),
-                                    );
-                                    let initial = peer_nick
-                                        .chars()
-                                        .next()
-                                        .map(|c| c.to_ascii_uppercase().to_string())
-                                        .unwrap_or_else(|| "?".to_string());
-                                    ui.painter().text(
-                                        av_r.center(),
-                                        Align2::CENTER_CENTER,
-                                        initial,
+                                        &gh,
+                                        &peer_nick,
                                         theme::medium(12.5),
-                                        Color32::WHITE,
                                     );
-                                };
-                                if let Some(gh) = peer_gh {
-                                    let avatar_key =
-                                        egui::Id::unique(("gh_avatar_tex", gh.clone()));
-                                    let avatar_state: Option<Result<egui::TextureHandle, ()>> =
-                                        ctx.data(|d| d.get_temp(avatar_key));
-                                    match avatar_state {
-                                        Some(Ok(tex)) => {
-                                            egui::Image::new(&tex)
-                                                .fit_to_exact_size(vec2(26.0, 26.0))
-                                                .corner_radius(CornerRadius::same(7))
-                                                .paint_at(ui, av_r);
-                                        }
-                                        None => {
-                                            ctx.data_mut(|d| {
-                                                d.insert_temp::<Result<egui::TextureHandle, ()>>(
-                                                    avatar_key,
-                                                    Err(()),
-                                                );
-                                            });
-                                            let ctx_bg = ctx.clone();
-                                            let gh_bg = gh.clone();
-                                            std::thread::spawn(move || {
-                                                let url = format!(
-                                                    "https://github.com/{gh_bg}.png?size=64"
-                                                );
-                                                let Ok(rt) =
-                                                    tokio::runtime::Builder::new_current_thread()
-                                                        .enable_all()
-                                                        .build()
-                                                else {
-                                                    return;
-                                                };
-                                                let bytes = rt.block_on(async {
-                                                    reqwest::get(&url)
-                                                        .await
-                                                        .ok()?
-                                                        .bytes()
-                                                        .await
-                                                        .ok()
-                                                });
-                                                let Some(bytes) = bytes else { return };
-                                                let Ok(img) = image::load_from_memory(&bytes)
-                                                else {
-                                                    return;
-                                                };
-                                                let rgba = img.to_rgba8();
-                                                let size = [
-                                                    rgba.width() as usize,
-                                                    rgba.height() as usize,
-                                                ];
-                                                let color_img =
-                                                    egui::ColorImage::from_rgba_unmultiplied(
-                                                        size,
-                                                        rgba.as_raw(),
-                                                    );
-                                                let tex = ctx_bg.load_texture(
-                                                    format!("gh_avatar_{gh_bg}"),
-                                                    color_img,
-                                                    egui::TextureOptions::LINEAR,
-                                                );
-                                                ctx_bg.data_mut(|d| {
-                                                    d.insert_temp::<Result<egui::TextureHandle, ()>>(
-                                                        avatar_key,
-                                                        Ok(tex),
-                                                    );
-                                                });
-                                                ctx_bg.request_repaint();
-                                            });
-                                            draw_initial(ui);
-                                        }
-                                        Some(Err(())) => draw_initial(ui),
-                                    }
                                 } else {
-                                    draw_initial(ui);
+                                    avatar::paint_avatar_fallback(
+                                        ui,
+                                        av_r,
+                                        CornerRadius::same(7),
+                                        &peer_nick,
+                                        theme::medium(12.5),
+                                    );
                                 }
                                 ui.label(
                                     egui::RichText::new(&peer_nick)

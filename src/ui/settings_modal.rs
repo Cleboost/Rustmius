@@ -3,6 +3,7 @@
 use crate::i18n::Language;
 use crate::storage::gist_sync::SyncConfig;
 use crate::storage::store::AppSettings;
+use crate::ui::avatar;
 use crate::ui::icons::{self, IconStyle, bold, fill, regular};
 use crate::ui::popover_menu::{MenuEntry, MenuIcon, render_popover_menu};
 use crate::ui::theme;
@@ -540,6 +541,12 @@ pub fn render_settings_modal(
                             );
                             ui.add_space(14.0);
 
+                            let nick_edit_key = egui::Id::unique("settings_gh_avatar_last_edit");
+                            let nick_commit_key = egui::Id::unique("settings_gh_avatar_committed");
+                            let mut nick_has_focus = false;
+                            let mut nick_lost_focus = false;
+                            let now = ui.ctx().input(|i| i.time);
+
                             ui.horizontal(|ui| {
                                 ui.label(
                                     RichText::new("Nickname")
@@ -556,6 +563,8 @@ pub fn render_settings_modal(
                                             egui::TextEdit::singleline(&mut nick)
                                                 .hint_text("e.g. Cleboost"),
                                         );
+                                        nick_has_focus = resp.has_focus();
+                                        nick_lost_focus = resp.lost_focus();
                                         let use_github_avatar = settings.multiplayer_github.is_some();
                                         if resp.changed() {
                                             let trimmed = nick.trim().trim_start_matches('@');
@@ -568,6 +577,9 @@ pub fn render_settings_modal(
                                                 settings.multiplayer_github =
                                                     settings.multiplayer_nickname.clone();
                                             }
+                                            ui.ctx().data_mut(|d| {
+                                                d.insert_temp(nick_edit_key, now);
+                                            });
                                             settings_changed = true;
                                         }
                                     },
@@ -597,68 +609,58 @@ pub fn render_settings_modal(
                                         if enabled
                                             && let Some(gh) = &settings.multiplayer_github
                                         {
+                                            let committed: Option<String> =
+                                                ui.ctx().data(|d| d.get_temp(nick_commit_key));
+                                            let last_edit: Option<f64> =
+                                                ui.ctx().data(|d| d.get_temp(nick_edit_key));
+                                            let effective_gh = if committed.as_deref()
+                                                == Some(gh.as_str())
+                                            {
+                                                Some(gh.clone())
+                                            } else if nick_lost_focus
+                                                || !nick_has_focus
+                                                || last_edit.is_none_or(|t| now - t >= 0.4)
+                                            {
+                                                ui.ctx().data_mut(|d| {
+                                                    d.insert_temp(nick_commit_key, gh.clone());
+                                                    d.remove::<f64>(nick_edit_key);
+                                                });
+                                                Some(gh.clone())
+                                            } else {
+                                                ui.ctx().request_repaint_after(
+                                                    std::time::Duration::from_millis(400),
+                                                );
+                                                committed
+                                            };
+
                                             ui.add_space(8.0);
                                             let (av_r, _) = ui.allocate_exact_size(
                                                 vec2(24.0, 24.0),
                                                 Sense::hover(),
                                             );
-                                            let avatar_key =
-                                                egui::Id::unique(("gh_avatar_tex", gh.clone()));
-                                            let state: Option<Result<egui::TextureHandle, ()>> =
-                                                ui.ctx().data(|d| d.get_temp(avatar_key));
-                                            match state {
-                                                Some(Ok(tex)) => {
-                                                    egui::Image::new(&tex)
-                                                        .fit_to_exact_size(vec2(24.0, 24.0))
-                                                        .corner_radius(CornerRadius::same(6))
-                                                        .paint_at(ui, av_r);
-                                                }
-                                                None => {
-                                                    ui.ctx().data_mut(|d| {
-                                                        d.insert_temp::<Result<egui::TextureHandle, ()>>(
-                                                            avatar_key,
-                                                            Err(()),
-                                                        );
-                                                    });
-                                                    let ctx_bg = ui.ctx().clone();
-                                                    let gh_bg = gh.clone();
-                                                    std::thread::spawn(move || {
-                                                        let url = crate::core::multiplayer::github_avatar_url(&gh_bg);
-                                                        let Ok(rt) = tokio::runtime::Builder::new_current_thread()
-                                                            .enable_all()
-                                                            .build()
-                                                        else {
-                                                            return;
-                                                        };
-                                                        let bytes = rt.block_on(async {
-                                                            reqwest::get(&url).await.ok()?.bytes().await.ok()
-                                                        });
-                                                        let Some(bytes) = bytes else { return };
-                                                        let Ok(img) = image::load_from_memory(&bytes) else {
-                                                            return;
-                                                        };
-                                                        let rgba = img.to_rgba8();
-                                                        let size = [rgba.width() as usize, rgba.height() as usize];
-                                                        let color_img = egui::ColorImage::from_rgba_unmultiplied(
-                                                            size,
-                                                            rgba.as_raw(),
-                                                        );
-                                                        let tex = ctx_bg.load_texture(
-                                                            format!("gh_avatar_{gh_bg}"),
-                                                            color_img,
-                                                            egui::TextureOptions::LINEAR,
-                                                        );
-                                                        ctx_bg.data_mut(|d| {
-                                                            d.insert_temp::<Result<egui::TextureHandle, ()>>(
-                                                                avatar_key,
-                                                                Ok(tex),
-                                                            );
-                                                        });
-                                                        ctx_bg.request_repaint();
-                                                    });
-                                                }
-                                                Some(Err(())) => {}
+                                            if let Some(preview_gh) = effective_gh {
+                                                avatar::paint_github_avatar(
+                                                    ui,
+                                                    av_r,
+                                                    CornerRadius::same(6),
+                                                    &preview_gh,
+                                                    &preview_gh,
+                                                    theme::medium(11.5),
+                                                );
+                                            } else {
+                                                avatar::paint_avatar_fallback(
+                                                    ui,
+                                                    av_r,
+                                                    CornerRadius::same(6),
+                                                    gh,
+                                                    theme::medium(11.5),
+                                                );
                                             }
+                                        } else {
+                                            ui.ctx().data_mut(|d| {
+                                                d.remove::<String>(nick_commit_key);
+                                                d.remove::<f64>(nick_edit_key);
+                                            });
                                         }
                                     },
                                 );
