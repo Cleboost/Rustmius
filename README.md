@@ -1,13 +1,10 @@
-# 🦀 Rustmius v3
-
-[![Release](https://img.shields.io/github/v/release/Cleboost/Rustmius?style=flat-square&color=orange)](https://github.com/Cleboost/Rustmius/releases)
-[![License](https://img.shields.io/github/license/Cleboost/Rustmius?style=flat-square)](LICENSE)
-[![Platform](https://img.shields.io/badge/platform-linux-lightgrey?style=flat-square)](https://github.com/Cleboost/Rustmius)
-
-**Rustmius v3** is a fast, native, open-source SSH client and host manager inspired by Termius, rewritten from the ground up in pure Rust using `egui`/`eframe`, `russh`, and `alacritty_terminal`.
-
-<img width="1879" height="1004" alt="image" src="https://github.com/user-attachments/assets/f2ff1b06-7ca1-492f-8ab6-de77e1b3ca11" />
-
+<div align="center">
+  <h1>
+    <img width="64" height="64" valign="middle" alt="Logo Rustmius" src="https://raw.githubusercontent.com/Cleboost/Rustmius/refs/heads/master/packages/rustmius.svg" />&nbsp;&nbsp;Rustmius
+  </h1>
+  <br />
+  <img width="1277" height="801" alt="image" src="https://github.com/user-attachments/assets/5a2c72e3-585a-4293-b838-9744e04ecdcc" />
+</div>
 
 ---
 
