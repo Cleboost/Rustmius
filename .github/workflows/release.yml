@@ -125,9 +125,47 @@ jobs:
           name: deb
           path: dist/*.deb
 
+  windows-installer:
+    name: Build Windows installer (-setup.exe)
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Download Windows binary
+        uses: actions/download-artifact@v8
+        with:
+          name: binary-windows-x86_64
+          path: prebuilt
+
+      - name: Ensure Inno Setup is installed
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ISCC.exe -ErrorAction SilentlyContinue) -and -not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}" -replace '^v', ''
+          $iscc = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          & $iscc "/DMyAppVersion=$version" "/DSourceExe=$PWD\prebuilt\rustmius-windows-x86_64.exe" "/DOutputDir=$PWD\dist" "packages\windows\rustmius.iss"
+
+      - name: Upload Windows installer artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-installer
+          path: dist/rustmius-windows-x86_64-setup.exe
+
   release:
     name: Publish GitHub Release
-    needs: [build, deb]
+    needs: [build, deb, windows-installer]
     runs-on: ubuntu-latest
     steps:
       - name: Download artifacts
