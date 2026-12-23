@@ -91,6 +91,7 @@ struct TerminalTab {
     terminal: TerminalState,
     transport: SessionTransport,
     share_host: Option<crate::core::multiplayer::ShareHost>,
+    share_starting: bool,
     raw_history: Vec<u8>,
     is_guest: bool,
     guest_room_state:
@@ -152,6 +153,14 @@ pub struct RustmiusApp {
     join_req_tx: tokio::sync::mpsc::UnboundedSender<crate::core::multiplayer::JoinRequest>,
     join_req_rx: tokio::sync::mpsc::UnboundedReceiver<crate::core::multiplayer::JoinRequest>,
     pending_join_requests: std::collections::VecDeque<crate::core::multiplayer::JoinRequest>,
+    share_start_tx: tokio::sync::mpsc::UnboundedSender<(
+        Uuid,
+        anyhow::Result<crate::core::multiplayer::ShareHost>,
+    )>,
+    share_start_rx: tokio::sync::mpsc::UnboundedReceiver<(
+        Uuid,
+        anyhow::Result<crate::core::multiplayer::ShareHost>,
+    )>,
 }
 
 fn resolve_startup_paths() -> anyhow::Result<(PathBuf, PathBuf, PathBuf)> {
@@ -199,6 +208,7 @@ impl RustmiusApp {
         Self::spawn_push_worker(&rt, push_rx, sync_tx.clone());
 
         let (join_req_tx, join_req_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (share_start_tx, share_start_rx) = tokio::sync::mpsc::unbounded_channel();
         let mut app = Self {
             rt,
             vault_path,
@@ -250,6 +260,8 @@ impl RustmiusApp {
             join_req_tx,
             join_req_rx,
             pending_join_requests: std::collections::VecDeque::new(),
+            share_start_tx,
+            share_start_rx,
         };
         if initial_pull {
             app.spawn_pull(cc.egui_ctx.clone());
@@ -336,6 +348,7 @@ impl RustmiusApp {
             terminal: TerminalState::new(cols, rows),
             transport: SessionTransport::Ssh(ssh),
             share_host: None,
+            share_starting: false,
             raw_history: Vec::new(),
             is_guest: false,
             guest_room_state: None,
@@ -369,6 +382,7 @@ impl RustmiusApp {
                 cmd_rx,
             },
             share_host: None,
+            share_starting: false,
             raw_history: Vec::new(),
             is_guest: false,
             guest_room_state: None,
@@ -550,49 +564,78 @@ impl RustmiusApp {
     }
 
     fn copy_share_link(&mut self, ctx: &egui::Context, id: Uuid) {
-        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
-            if let Some(host) = &tab.share_host {
-                ctx.copy_text(host.share_url.clone());
-            } else {
-                let title = tab.title.clone();
-                let cmd_tx = match &tab.transport {
-                    SessionTransport::Ssh(ssh) => ssh.cmd_tx.clone(),
-                    SessionTransport::Serial { cmd_tx, .. } => cmd_tx.clone(),
-                };
-                let mode_key = egui::Id::unique(("titlebar_share_mode_rw", id));
-                let is_rw = ctx.data(|d| d.get_temp::<bool>(mode_key)).unwrap_or(true);
-                let initial_mode = if is_rw {
-                    crate::core::multiplayer::ShareMode::Rw
-                } else {
-                    crate::core::multiplayer::ShareMode::Ro
-                };
-                let host_nickname = self
-                    .app_settings
-                    .multiplayer_nickname
-                    .clone()
-                    .unwrap_or_else(|| "Host".to_string());
-                let host_github = self.app_settings.multiplayer_github.clone();
-                match self.rt.block_on(crate::core::multiplayer::start_host(
-                    title,
-                    initial_mode,
-                    host_nickname,
-                    host_github,
-                    cmd_tx,
-                    self.join_req_tx.clone(),
-                    ctx.clone(),
-                )) {
-                    Ok(host) => {
-                        if !tab.raw_history.is_empty() {
-                            host.broadcast_output(&tab.raw_history);
-                        }
-                        ctx.copy_text(host.share_url.clone());
-                        tab.logs
-                            .push(format!("Sharing enabled: {}", host.share_url));
-                        tab.share_host = Some(host);
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
+            return;
+        };
+        if let Some(host) = &tab.share_host {
+            ctx.copy_text(host.share_url.clone());
+            return;
+        }
+        if tab.share_starting {
+            return;
+        }
+        tab.share_starting = true;
+        let title = tab.title.clone();
+        let cmd_tx = match &tab.transport {
+            SessionTransport::Ssh(ssh) => ssh.cmd_tx.clone(),
+            SessionTransport::Serial { cmd_tx, .. } => cmd_tx.clone(),
+        };
+        let mode_key = egui::Id::unique(("titlebar_share_mode_rw", id));
+        let is_rw = ctx.data(|d| d.get_temp::<bool>(mode_key)).unwrap_or(true);
+        let initial_mode = if is_rw {
+            crate::core::multiplayer::ShareMode::Rw
+        } else {
+            crate::core::multiplayer::ShareMode::Ro
+        };
+        let host_nickname = self
+            .app_settings
+            .multiplayer_nickname
+            .clone()
+            .unwrap_or_else(|| "Host".to_string());
+        let host_github = self.app_settings.multiplayer_github.clone();
+        let join_req_tx = self.join_req_tx.clone();
+        let share_start_tx = self.share_start_tx.clone();
+        let ctx_clone = ctx.clone();
+        self.rt.spawn(async move {
+            let result = crate::core::multiplayer::start_host(
+                title,
+                initial_mode,
+                host_nickname,
+                host_github,
+                cmd_tx,
+                join_req_tx,
+                ctx_clone.clone(),
+            )
+            .await;
+            let _ = share_start_tx.send((id, result));
+            ctx_clone.request_repaint();
+        });
+    }
+
+    fn drain_share_start_events(&mut self, ctx: &egui::Context) {
+        while let Ok((id, result)) = self.share_start_rx.try_recv() {
+            let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
+                if let Ok(host) = result {
+                    host.stop();
+                }
+                continue;
+            };
+            tab.share_starting = false;
+            match result {
+                Ok(host) => {
+                    if !tab.raw_history.is_empty() {
+                        host.broadcast_output(&tab.raw_history);
                     }
-                    Err(e) => {
-                        tab.logs.push(format!("Failed to start sharing: {e:#}"));
-                    }
+                    ctx.copy_text(host.share_url.clone());
+                    let copied_key = egui::Id::unique("titlebar_share_copied_until");
+                    let now = ctx.input(|i| i.time);
+                    ctx.data_mut(|d| d.insert_temp(copied_key, now + 1.5));
+                    tab.logs
+                        .push(format!("Sharing enabled: {}", host.share_url));
+                    tab.share_host = Some(host);
+                }
+                Err(e) => {
+                    tab.logs.push(format!("Failed to start sharing: {e:#}"));
                 }
             }
         }
@@ -707,6 +750,7 @@ impl RustmiusApp {
                     terminal,
                     transport: SessionTransport::Ssh(ssh),
                     share_host: None,
+                    share_starting: false,
                     raw_history: Vec::new(),
                     is_guest: true,
                     guest_room_state: None,
@@ -730,6 +774,7 @@ impl RustmiusApp {
             terminal: TerminalState::new(100, 30),
             transport: SessionTransport::Ssh(ssh),
             share_host: None,
+            share_starting: false,
             raw_history: Vec::new(),
             is_guest: true,
             guest_room_state: Some(room_state),
@@ -1046,6 +1091,7 @@ impl eframe::App for RustmiusApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = &ui.ctx().clone();
         self.drain_ssh_events(ctx);
+        self.drain_share_start_events(ctx);
         self.drain_sftp_events(ctx);
         self.drain_sync_events(ctx);
         while let Ok(uri) = self.ipc_rx.try_recv() {

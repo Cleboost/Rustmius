@@ -341,6 +341,15 @@ pub async fn start_host(
         .await
         .context("bind iroh host endpoint")?;
 
+    if tokio::time::timeout(std::time::Duration::from_secs(10), endpoint.online())
+        .await
+        .is_err()
+    {
+        tracing::warn!(
+            "timed out waiting for iroh host endpoint to come online; continuing with best-effort address"
+        );
+    }
+
     let addr = endpoint.addr();
     let secret = Uuid::new_v4().simple().to_string();
     let ticket = ShareTicket {
