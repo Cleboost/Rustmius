@@ -457,7 +457,7 @@ impl RustmiusApp {
                             crate::ui::icons::IconStyle::Regular,
                         );
                         ui.label(
-                            egui::RichText::new("Join request")
+                            egui::RichText::new(&*t!("mp_join_request"))
                                 .font(theme::medium(14.0))
                                 .color(theme::TOPBAR_TEXT),
                         );
@@ -534,7 +534,7 @@ impl RustmiusApp {
                         ui.painter().text(
                             ar.center(),
                             egui::Align2::CENTER_CENTER,
-                            "Accept",
+                            &*t!("mp_accept"),
                             theme::medium(13.0),
                             egui::Color32::WHITE,
                         );
@@ -561,7 +561,7 @@ impl RustmiusApp {
                         ui.painter().text(
                             rr.center(),
                             egui::Align2::CENTER_CENTER,
-                            "Reject",
+                            &*t!("mp_reject"),
                             theme::medium(13.0),
                             theme::TOPBAR_TEXT,
                         );
@@ -583,6 +583,9 @@ impl RustmiusApp {
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
             return;
         };
+        if !tab.state.is_connected() || tab.is_guest {
+            return;
+        }
         if let Some(host) = &tab.share_host {
             ctx.copy_text(host.share_url());
             return;
@@ -660,11 +663,13 @@ impl RustmiusApp {
                     let copied_key = egui::Id::unique("titlebar_share_copied_until");
                     let now = ctx.input(|i| i.time);
                     ctx.data_mut(|d| d.insert_temp(copied_key, now + 1.5));
-                    tab.logs.push(format!("Sharing enabled: {url}"));
+                    tab.logs.push(t!("mp_sharing_enabled", url = url).into_owned());
                     tab.share_host = Some(host);
                 }
                 Err(e) => {
-                    tab.logs.push(format!("Failed to start sharing: {e:#}"));
+                    tab.logs.push(
+                        t!("mp_sharing_failed", err = format!("{e:#}")).into_owned(),
+                    );
                 }
             }
         }
@@ -676,18 +681,18 @@ impl RustmiusApp {
         }
         let mut submit = false;
         let mut cancel = false;
-        egui::Window::new("Multiplayer nickname")
+        egui::Window::new(&*t!("mp_nickname_modal_title"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
                 ui.set_width(320.0);
-                ui.label("Choose a nickname for shared terminal sessions. You can change it later in Settings → Multiplayer.");
+                ui.label(&*t!("mp_nickname_modal_desc"));
                 ui.add_space(10.0);
                 let resp = ui.add_sized(
                     egui::vec2(300.0, 32.0),
                     egui::TextEdit::singleline(&mut self.nickname_input)
-                        .hint_text("e.g. Cleboost"),
+                        .hint_text(&*t!("mp_nickname_hint")),
                 );
                 if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     submit = true;
@@ -696,12 +701,12 @@ impl RustmiusApp {
                 ui.horizontal(|ui| {
                     let can_submit = !self.nickname_input.trim().is_empty();
                     if ui
-                        .add_enabled(can_submit, egui::Button::new("Continue"))
+                        .add_enabled(can_submit, egui::Button::new(&*t!("mp_continue")))
                         .clicked()
                     {
                         submit = true;
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui.button(&*t!("mp_cancel")).clicked() {
                         cancel = true;
                     }
                 });
@@ -762,15 +767,18 @@ impl RustmiusApp {
                 };
                 let mut terminal = TerminalState::new(100, 30);
                 terminal.feed_bytes(
-                    format!("\r\n\x1b[31m[Failed to join shared session] {err_msg}\x1b[0m\r\n")
-                        .as_bytes(),
+                    format!(
+                        "\r\n\x1b[31m[{}] {err_msg}\x1b[0m\r\n",
+                        &*t!("mp_join_failed_label")
+                    )
+                    .as_bytes(),
                 );
                 self.tabs.push(TerminalTab {
                     id,
                     host_id: id,
                     os: OsKind::Unknown,
                     source: HostSource::Manual,
-                    title: "Shared session".to_string(),
+                    title: t!("mp_shared_terminal").into_owned(),
                     hostname: "shared".to_string(),
                     port: 0,
                     state: TabConnectionState::Disconnected,
@@ -788,7 +796,7 @@ impl RustmiusApp {
                 return;
             }
         };
-        let initial_log = format!("Joining shared terminal \"{title}\" via iroh...");
+        let initial_log = t!("mp_joining_log", title = title).into_owned();
         self.tabs.push(TerminalTab {
             id,
             host_id: id,
@@ -899,7 +907,12 @@ impl RustmiusApp {
                         match evt {
                             SshEvent::Connected => {
                                 tab.state.on_connected();
-                                tab.logs.push("SSH session established.".to_string());
+                                let msg = if tab.is_guest {
+                                    t!("mp_connected_log").into_owned()
+                                } else {
+                                    "SSH session established.".to_string()
+                                };
+                                tab.logs.push(msg);
                             }
                             SshEvent::OsDetected(os) => {
                                 tab.os = os;
@@ -951,12 +964,14 @@ impl RustmiusApp {
                                     );
                                 }
                                 tab.logs.push(format!("Error: {err}"));
+                                let err_label = if tab.is_guest {
+                                    t!("mp_error_label")
+                                } else {
+                                    t!("term_ssh_error")
+                                };
                                 tab.terminal.feed_bytes(
-                                    format!(
-                                        "\r\n\x1b[31m[{}] {err}\x1b[0m\r\n",
-                                        &*t!("term_ssh_error")
-                                    )
-                                    .as_bytes(),
+                                    format!("\r\n\x1b[31m[{}] {err}\x1b[0m\r\n", &*err_label)
+                                        .as_bytes(),
                                 );
                             }
                             SshEvent::Closed => {
@@ -1329,10 +1344,26 @@ impl eframe::App for RustmiusApp {
                 });
             }
         }
-        let sessions: Vec<(Uuid, OsKind, bool, String)> = self
+        let sessions: Vec<(Uuid, OsKind, bool, String, bool, usize, bool)> = self
             .tabs
             .iter()
-            .map(|t| (t.id, t.os, t.is_serial(), t.title.clone()))
+            .map(|t| {
+                let is_sharing = t.share_host.is_some();
+                let peer_count = t
+                    .share_host
+                    .as_ref()
+                    .map(|h| h.peers().len())
+                    .unwrap_or(0);
+                (
+                    t.id,
+                    t.os,
+                    t.is_serial(),
+                    t.title.clone(),
+                    is_sharing,
+                    peer_count,
+                    t.state.is_connected(),
+                )
+            })
             .collect();
         let mut tb_action = TitlebarAction::None;
         egui::Panel::top("titlebar")
@@ -1342,12 +1373,19 @@ impl eframe::App for RustmiusApp {
             .show(ui, |ui| {
                 let views: Vec<SessionTabView> = sessions
                     .iter()
-                    .map(|(id, os, is_serial, t)| SessionTabView {
-                        id: *id,
-                        os: *os,
-                        is_serial: *is_serial,
-                        title: t,
-                    })
+                    .map(
+                        |(id, os, is_serial, t, is_sharing, peer_count, is_connected)| {
+                            SessionTabView {
+                                id: *id,
+                                os: *os,
+                                is_serial: *is_serial,
+                                title: t,
+                                is_sharing: *is_sharing,
+                                peer_count: *peer_count,
+                                is_connected: *is_connected,
+                            }
+                        },
+                    )
                     .collect();
                 let gist_sync = if self.sync_in_progress > 0 {
                     GistSyncState::Syncing
@@ -1381,11 +1419,17 @@ impl eframe::App for RustmiusApp {
             TitlebarAction::Select(tab) => self.active = tab,
             TitlebarAction::CloseSession(id) => self.close_session(id),
             TitlebarAction::CopyShareLink(id) => {
-                if self.app_settings.multiplayer_nickname.is_some() {
-                    self.copy_share_link(ctx, id);
-                } else {
-                    self.pending_multiplayer
-                        .push_back(PendingMultiplayerAction::HostCopyLink(id));
+                if self
+                    .tabs
+                    .iter()
+                    .any(|t| t.id == id && t.state.is_connected() && !t.is_guest)
+                {
+                    if self.app_settings.multiplayer_nickname.is_some() {
+                        self.copy_share_link(ctx, id);
+                    } else {
+                        self.pending_multiplayer
+                            .push_back(PendingMultiplayerAction::HostCopyLink(id));
+                    }
                 }
             }
             TitlebarAction::SaveGithubUsername(gh) => {
@@ -1438,7 +1482,7 @@ impl eframe::App for RustmiusApp {
                         host.stop();
                     }
                     tab.share_starting = false;
-                    tab.logs.push("Sharing stopped.".to_string());
+                    tab.logs.push(t!("mp_sharing_stopped").into_owned());
                 }
             }
             TitlebarAction::None => {}
@@ -1601,6 +1645,7 @@ impl eframe::App for RustmiusApp {
                                 tab.show_logs,
                                 &tab.logs,
                                 self.app_settings.language,
+                                tab.is_guest,
                             ) {
                                 ConnectingAction::Close => close_tab_id = Some(tab.id),
                                 ConnectingAction::ToggleLogs => tab.show_logs = !tab.show_logs,

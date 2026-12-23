@@ -239,7 +239,7 @@ pub fn render_settings_modal(
                 ),
                 (
                     SettingsTab::Multiplayer,
-                    "Multiplayer",
+                    &*t!("mp_title"),
                     regular::SHARE_FAT,
                     IconStyle::Regular,
                 ),
@@ -287,7 +287,7 @@ pub fn render_settings_modal(
                     let badge_r = Rect::from_center_size(bc, vec2(18.0, 16.0));
                     icons::paint_beta_badge(painter, bc);
                     ui.interact(badge_r, ui.scope_id().with("beta_badge_tip"), Sense::hover())
-                        .on_hover_text("Beta feature: may have bugs or change.");
+                        .on_hover_text(&*t!("mp_beta_tooltip"));
                 }
                 if resp.clicked() {
                     state.tab = *t;
@@ -527,17 +527,15 @@ pub fn render_settings_modal(
                     egui::ScrollArea::vertical().show(&mut content_ui, |ui| {
                         settings_card(ui, |ui| {
                             ui.label(
-                                RichText::new("Multiplayer")
+                                RichText::new(&*t!("mp_title"))
                                     .font(theme::semibold(14.0))
                                     .color(theme::TEXT_PRIMARY),
                             );
                             ui.add_space(6.0);
                             ui.label(
-                                RichText::new(
-                                    "Your nickname is shown to other participants when hosting or joining a shared terminal.",
-                                )
-                                .font(theme::regular(12.5))
-                                .color(theme::TEXT_MUTED),
+                                RichText::new(&*t!("mp_settings_desc"))
+                                    .font(theme::regular(12.5))
+                                    .color(theme::TEXT_MUTED),
                             );
                             ui.add_space(14.0);
 
@@ -549,7 +547,7 @@ pub fn render_settings_modal(
 
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new("Nickname")
+                                    RichText::new(&*t!("mp_settings_nickname"))
                                         .font(theme::regular(13.0))
                                         .color(theme::TEXT_PRIMARY),
                                 );
@@ -561,7 +559,7 @@ pub fn render_settings_modal(
                                         let resp = ui.add_sized(
                                             vec2(220.0, 30.0),
                                             egui::TextEdit::singleline(&mut nick)
-                                                .hint_text("e.g. Cleboost"),
+                                                .hint_text(&*t!("mp_nickname_hint")),
                                         );
                                         nick_has_focus = resp.has_focus();
                                         nick_lost_focus = resp.lost_focus();
@@ -590,7 +588,7 @@ pub fn render_settings_modal(
                             let mut enabled = settings.multiplayer_github.is_some();
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    RichText::new("Use GitHub profile picture as avatar")
+                                    RichText::new(&*t!("mp_settings_github_avatar"))
                                         .font(theme::regular(13.0))
                                         .color(theme::TEXT_PRIMARY),
                                 );

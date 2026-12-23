@@ -47,6 +47,9 @@ pub struct SessionTabView<'a> {
     pub title: &'a str,
     pub os: OsKind,
     pub is_serial: bool,
+    pub is_sharing: bool,
+    pub peer_count: usize,
+    pub is_connected: bool,
 }
 
 fn paint_gradient(painter: &Painter, rect: Rect) {
@@ -256,6 +259,7 @@ pub fn render_titlebar(
     let mut share_anchor: Option<(Uuid, egui::Pos2, String)> = None;
     let mut share_toggled_this_frame = false;
 
+    #[allow(clippy::too_many_arguments)]
     let mut tab = |ui: &mut Ui,
                    id: egui::Id,
                    session_id: Option<Uuid>,
@@ -263,15 +267,27 @@ pub fn render_titlebar(
                    os: Option<OsKind>,
                    title: &str,
                    is_active: bool,
-                   closable: bool|
+                   closable: bool,
+                   is_sharing: bool,
+                   peer_count: usize|
      -> (bool, bool, f32) {
         let font = theme::medium(13.0);
         let tw = tab_painter
             .layout_no_wrap(title.to_owned(), font.clone(), Color32::WHITE)
             .size()
             .x;
+        let badge_text = (is_sharing && peer_count > 0).then(|| peer_count.to_string());
+        let badge_font = theme::medium(10.5);
+        let badge_w = badge_text.as_ref().map(|bt| {
+            let btw = tab_painter
+                .layout_no_wrap(bt.clone(), badge_font.clone(), Color32::WHITE)
+                .size()
+                .x;
+            (btw + 8.0).max(16.0)
+        });
+        let badge_reserve = badge_w.map(|w| w + 4.0).unwrap_or(0.0);
         let width = if closable {
-            32.0 + tw + 34.0
+            32.0 + tw + 34.0 + badge_reserve
         } else {
             32.0 + tw + 15.0
         };
@@ -356,14 +372,6 @@ pub fn render_titlebar(
         }
 
         let mut share_clicked = false;
-        let _can_share = session_id
-            .map(|sid| {
-                ctx.data(|d| {
-                    d.get_temp::<bool>(egui::Id::unique(("titlebar_can_share_tab", sid)))
-                        .unwrap_or(true)
-                })
-            })
-            .unwrap_or(false);
         let is_share_open = session_id.is_some() && session_id == open_share_session;
         if closable && hit_r.width() > 0.0 {
             let sr = Rect::from_center_size(pos2(r.right() - 16.0, cy), vec2(20.0, 20.0));
@@ -379,14 +387,34 @@ pub fn render_titlebar(
             if sresp_hovered || is_share_open {
                 tab_painter.rect_filled(sr, CornerRadius::same(4), theme::TOPBAR_TAB_HOVER);
             }
-            if resp_hovered || sresp_hovered || is_share_open {
+            if is_sharing || resp_hovered || sresp_hovered || is_share_open {
+                let share_color = if is_sharing {
+                    Color32::from_rgb(0x4A, 0xDE, 0x80)
+                } else {
+                    theme::TOPBAR_TEXT
+                };
                 icons::paint(
                     &tab_painter,
                     sr.center(),
                     regular::SHARE_FAT,
                     13.0,
-                    theme::TOPBAR_TEXT,
+                    share_color,
                     IconStyle::Regular,
+                );
+            }
+            if let (Some(bt), Some(bw)) = (badge_text, badge_w) {
+                let br = Rect::from_center_size(pos2(sr.left() - bw * 0.5 - 2.0, cy), vec2(bw, 16.0));
+                tab_painter.rect_filled(
+                    br,
+                    CornerRadius::same(8),
+                    Color32::from_rgb(0x14, 0x53, 0x2D),
+                );
+                tab_painter.text(
+                    br.center(),
+                    Align2::CENTER_CENTER,
+                    bt,
+                    badge_font,
+                    Color32::from_rgb(0x86, 0xEF, 0xAC),
                 );
             }
             share_clicked = sresp_clicked;
@@ -415,6 +443,8 @@ pub fn render_titlebar(
         &t!("tab_sftp"),
         active == ActiveTab::Sftp,
         false,
+        false,
+        0,
     );
     if sftp_clicked {
         action = TitlebarAction::Select(ActiveTab::Sftp);
@@ -435,6 +465,8 @@ pub fn render_titlebar(
             s.title,
             active == ActiveTab::Session(s.id),
             true,
+            s.is_sharing,
+            s.peer_count,
         );
         if clicked {
             action = TitlebarAction::Select(ActiveTab::Session(s.id));
@@ -543,6 +575,12 @@ pub fn render_titlebar(
                 d.get_temp::<bool>(egui::Id::unique(("titlebar_is_sharing_tab", sid)))
                     .unwrap_or(false)
             });
+        let tab_connected = sessions
+            .iter()
+            .find(|s| s.id == sid)
+            .map(|s| s.is_connected)
+            .unwrap_or(true);
+        let can_copy_link = tab_connected;
         let area_resp = egui::Area::new(egui::Id::unique("multiplayer_share_popover"))
             .order(egui::Order::Foreground)
             .fixed_pos(popup_pos)
@@ -569,27 +607,47 @@ pub fn render_titlebar(
                             IconStyle::Regular,
                         );
                         ui.label(
-                            egui::RichText::new("Multiplayer")
+                            egui::RichText::new(&*t!("mp_title"))
                                 .font(theme::medium(13.5))
                                 .color(theme::TOPBAR_MUTED),
                         );
                         let (badge_r, badge_resp) =
                             ui.allocate_exact_size(vec2(18.0, 16.0), Sense::hover());
                         icons::paint_beta_badge(ui.painter(), badge_r.center());
-                        badge_resp.on_hover_text("Beta feature: may have bugs or change.");
+                        badge_resp.on_hover_text(&*t!("mp_beta_tooltip"));
 
                         if popup_can_share {
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let label = if just_copied { "Copied!" } else { "Copy link" };
-                            let btn_size = vec2(96.0, 26.0);
+                            let label = if just_copied {
+                                t!("mp_copied")
+                            } else {
+                                t!("mp_copy_link")
+                            };
+                            let label_font = theme::medium(12.5);
+                            let label_w = ui
+                                .painter()
+                                .layout_no_wrap(label.to_string(), label_font.clone(), Color32::WHITE)
+                                .size()
+                                .x;
+                            let btn_size = vec2((label_w + 36.0).max(96.0), 26.0);
                             let (br, bresp) = ui.allocate_exact_size(btn_size, Sense::click());
-                            let bresp = bresp.on_hover_cursor(egui::CursorIcon::PointingHand);
-                            let bg = if bresp.hovered() {
+                            let bresp = if can_copy_link {
+                                bresp.on_hover_cursor(egui::CursorIcon::PointingHand)
+                            } else {
+                                bresp.on_hover_cursor(egui::CursorIcon::NotAllowed)
+                            };
+                            let bg = if !can_copy_link {
+                                Color32::from_rgb(0x25, 0x28, 0x33)
+                            } else if bresp.hovered() {
                                 Color32::from_rgb(0x3A, 0x3F, 0x4E)
                             } else {
                                 Color32::from_rgb(0x2E, 0x32, 0x3F)
                             };
-                            let fg = theme::TOPBAR_TEXT;
+                            let fg = if can_copy_link {
+                                theme::TOPBAR_TEXT
+                            } else {
+                                Color32::from_rgb(0x5A, 0x5E, 0x6E)
+                            };
                             ui.painter().rect_filled(br, CornerRadius::same(6), bg);
                             icons::paint(
                                 ui.painter(),
@@ -606,11 +664,11 @@ pub fn render_titlebar(
                             ui.painter().text(
                                 pos2(br.left() + 26.0, br.center().y),
                                 Align2::LEFT_CENTER,
-                                label,
-                                theme::medium(12.5),
+                                &*label,
+                                label_font,
                                 fg,
                             );
-                            if bresp.clicked() {
+                            if can_copy_link && bresp.clicked() {
                                 action = TitlebarAction::CopyShareLink(sid);
                                 if !saved_nickname.is_empty() {
                                     ctx.data_mut(|d| d.insert_temp(copied_key, now + 1.5));
@@ -724,7 +782,17 @@ pub fn render_titlebar(
                         None
                     };
 
-                    if let Some((host_nick, host_gh)) = guest_host {
+                    if !popup_can_share && guest_host.is_none() {
+                        ui.add_space(6.0);
+                        ui.vertical_centered(|ui| {
+                            ui.label(
+                                egui::RichText::new(&*t!("mp_connecting_to_host"))
+                                    .font(theme::medium(12.5))
+                                    .color(Color32::from_rgb(0x7B, 0x80, 0x92)),
+                            );
+                        });
+                        ui.add_space(6.0);
+                    } else if let Some((host_nick, host_gh)) = guest_host {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 10.0;
                             let (av_r, _) =
@@ -756,7 +824,7 @@ pub fn render_titlebar(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
                                     ui.label(
-                                        egui::RichText::new("Host")
+                                        egui::RichText::new(&*t!("mp_host_role"))
                                             .font(theme::medium(11.0))
                                             .color(Color32::from_rgb(0x6B, 0x72, 0x80)),
                                     );
@@ -792,8 +860,13 @@ pub fn render_titlebar(
                                     .color(theme::TOPBAR_TEXT),
                             );
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let role = if popup_can_share {
+                                    t!("mp_host_role")
+                                } else {
+                                    t!("mp_guest_role")
+                                };
                                 ui.label(
-                                    egui::RichText::new(if popup_can_share { "Host" } else { "Guest" })
+                                    egui::RichText::new(&*role)
                                         .font(theme::medium(11.0))
                                         .color(Color32::from_rgb(0x6B, 0x72, 0x80)),
                                 );
@@ -801,6 +874,14 @@ pub fn render_titlebar(
                         });
                     } else {
                         let mut gh_input = gh_input_current;
+                        let save_label = t!("mp_save");
+                        let save_font = theme::medium(12.5);
+                        let save_tw = ui
+                            .painter()
+                            .layout_no_wrap(save_label.to_string(), save_font.clone(), Color32::WHITE)
+                            .size()
+                            .x;
+                        let save_w = (save_tw + 22.0).max(66.0);
                         ui.horizontal(|ui| {
                             let input_frame = egui::Frame::NONE
                                 .fill(Color32::from_rgb(0x16, 0x19, 0x22))
@@ -822,7 +903,7 @@ pub fn render_titlebar(
                                         IconStyle::Regular,
                                     );
                                     let resp = ui.add_sized(
-                                        vec2(popup_w - 28.0 - 78.0 - 36.0, 18.0),
+                                        vec2((popup_w - 28.0 - save_w - 12.0 - 36.0).max(80.0), 18.0),
                                         egui::TextEdit::singleline(&mut gh_input)
                                             .frame(egui::Frame::NONE)
                                             .text_color(theme::TOPBAR_TEXT),
@@ -831,7 +912,7 @@ pub fn render_titlebar(
                                         ui.painter().text(
                                             pos2(resp.rect.left() + 2.0, resp.rect.center().y),
                                             Align2::LEFT_CENTER,
-                                            "GitHub username",
+                                            &*t!("mp_github_username_hint"),
                                             theme::medium(13.0),
                                             Color32::from_rgb(0x8E, 0x94, 0xA6),
                                         );
@@ -844,7 +925,7 @@ pub fn render_titlebar(
                                 });
                             });
 
-                            let (sr, sresp) = ui.allocate_exact_size(vec2(66.0, 28.0), Sense::click());
+                            let (sr, sresp) = ui.allocate_exact_size(vec2(save_w, 28.0), Sense::click());
                             let sresp = sresp.on_hover_cursor(egui::CursorIcon::PointingHand);
                             let sbg = if sresp.hovered() {
                                 Color32::from_rgb(0x3A, 0x3F, 0x4E)
@@ -861,8 +942,8 @@ pub fn render_titlebar(
                             ui.painter().text(
                                 sr.center(),
                                 Align2::CENTER_CENTER,
-                                "Save",
-                                theme::medium(12.5),
+                                &*save_label,
+                                save_font,
                                 theme::TOPBAR_TEXT,
                             );
                             if sresp.clicked() {
@@ -877,22 +958,33 @@ pub fn render_titlebar(
                         });
                     }
 
+                    if popup_can_share && !tab_connected {
+                        ui.add_space(10.0);
+                        ui.vertical_centered(|ui| {
+                            ui.label(
+                                egui::RichText::new(&*t!("mp_connect_before_share"))
+                                    .font(theme::medium(12.0))
+                                    .color(Color32::from_rgb(0x9A, 0xA0, 0xB2)),
+                            );
+                        });
+                    }
+
                     let peers_key = egui::Id::unique(("titlebar_share_peers", sid));
                     let connected_peers: Vec<(Uuid, String, Option<String>, bool)> = ctx
                         .data(|d| d.get_temp(peers_key))
                         .unwrap_or_default();
 
-                    if connected_peers.is_empty() && popup_can_share {
+                    if connected_peers.is_empty() && popup_can_share && tab_connected {
                         ui.add_space(12.0);
                         ui.vertical_centered(|ui| {
                             ui.label(
-                                egui::RichText::new("Copy link to share this terminal session.")
+                                egui::RichText::new(&*t!("mp_empty_hint_1"))
                                     .font(theme::medium(12.5))
                                     .color(Color32::from_rgb(0x7B, 0x80, 0x92)),
                             );
                             ui.add_space(2.0);
                             ui.label(
-                                egui::RichText::new("People who join will be visible here")
+                                egui::RichText::new(&*t!("mp_empty_hint_2"))
                                     .font(theme::medium(12.5))
                                     .color(Color32::from_rgb(0x7B, 0x80, 0x92)),
                             );
@@ -983,7 +1075,7 @@ pub fn render_titlebar(
                                             );
                                             let kresp = kresp
                                                 .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                                .on_hover_text("Kick");
+                                                .on_hover_text(&*t!("mp_kick"));
                                             let kbg = if kresp.hovered() {
                                                 Color32::from_rgb(0x45, 0x1A, 0x1F)
                                             } else {
@@ -1059,7 +1151,7 @@ pub fn render_titlebar(
                         ui.painter().text(
                             stop_r.center(),
                             Align2::CENTER_CENTER,
-                            "Stop sharing",
+                            &*t!("mp_stop_sharing"),
                             theme::medium(12.5),
                             stop_fg,
                         );

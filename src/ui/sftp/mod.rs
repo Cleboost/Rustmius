@@ -259,6 +259,7 @@ fn render_pane(
             info.show_logs,
             info.logs,
             lang,
+            false,
         ) {
             ConnectingAction::Close => SftpViewAction::ClosePane(side),
             ConnectingAction::ToggleLogs => SftpViewAction::ToggleLogs(side),
