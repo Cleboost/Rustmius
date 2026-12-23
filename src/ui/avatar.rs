@@ -129,14 +129,13 @@ pub fn paint_github_avatar(
                 let ctx_bg = ctx.clone();
                 handle.spawn(async move {
                     let url = crate::core::multiplayer::github_avatar_url(&clean_name);
-                    let tex = match fetch_and_decode_avatar(&url).await {
-                        Some(color_img) => Some(ctx_bg.load_texture(
+                    let tex = fetch_and_decode_avatar(&url).await.map(|color_img| {
+                        ctx_bg.load_texture(
                             format!("gh_avatar_{clean_name}"),
                             color_img,
                             egui::TextureOptions::LINEAR,
-                        )),
-                        None => None,
-                    };
+                        )
+                    });
                     match tex {
                         Some(tex) => {
                             ctx_bg.data_mut(|d| {

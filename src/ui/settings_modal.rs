@@ -286,8 +286,12 @@ pub fn render_settings_modal(
                     let bc = pos2(item.right() - 18.0, item.center().y);
                     let badge_r = Rect::from_center_size(bc, vec2(18.0, 16.0));
                     icons::paint_beta_badge(painter, bc);
-                    ui.interact(badge_r, ui.scope_id().with("beta_badge_tip"), Sense::hover())
-                        .on_hover_text(&*t!("mp_beta_tooltip"));
+                    ui.interact(
+                        badge_r,
+                        ui.scope_id().with("beta_badge_tip"),
+                        Sense::hover(),
+                    )
+                    .on_hover_text(&*t!("mp_beta_tooltip"));
                 }
                 if resp.clicked() {
                     state.tab = *t;
@@ -554,8 +558,10 @@ pub fn render_settings_modal(
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        let mut nick =
-                                            settings.multiplayer_nickname.clone().unwrap_or_default();
+                                        let mut nick = settings
+                                            .multiplayer_nickname
+                                            .clone()
+                                            .unwrap_or_default();
                                         let resp = ui.add_sized(
                                             vec2(220.0, 30.0),
                                             egui::TextEdit::singleline(&mut nick)
@@ -563,7 +569,8 @@ pub fn render_settings_modal(
                                         );
                                         nick_has_focus = resp.has_focus();
                                         nick_lost_focus = resp.lost_focus();
-                                        let use_github_avatar = settings.multiplayer_github.is_some();
+                                        let use_github_avatar =
+                                            settings.multiplayer_github.is_some();
                                         if resp.changed() {
                                             let trimmed = nick.trim().trim_start_matches('@');
                                             settings.multiplayer_nickname = if trimmed.is_empty() {
@@ -604,32 +611,29 @@ pub fn render_settings_modal(
                                             };
                                             settings_changed = true;
                                         }
-                                        if enabled
-                                            && let Some(gh) = &settings.multiplayer_github
-                                        {
+                                        if enabled && let Some(gh) = &settings.multiplayer_github {
                                             let committed: Option<String> =
                                                 ui.ctx().data(|d| d.get_temp(nick_commit_key));
                                             let last_edit: Option<f64> =
                                                 ui.ctx().data(|d| d.get_temp(nick_edit_key));
-                                            let effective_gh = if committed.as_deref()
-                                                == Some(gh.as_str())
-                                            {
-                                                Some(gh.clone())
-                                            } else if nick_lost_focus
-                                                || !nick_has_focus
-                                                || last_edit.is_none_or(|t| now - t >= 0.4)
-                                            {
-                                                ui.ctx().data_mut(|d| {
-                                                    d.insert_temp(nick_commit_key, gh.clone());
-                                                    d.remove::<f64>(nick_edit_key);
-                                                });
-                                                Some(gh.clone())
-                                            } else {
-                                                ui.ctx().request_repaint_after(
-                                                    std::time::Duration::from_millis(400),
-                                                );
-                                                committed
-                                            };
+                                            let effective_gh =
+                                                if committed.as_deref() == Some(gh.as_str()) {
+                                                    Some(gh.clone())
+                                                } else if nick_lost_focus
+                                                    || !nick_has_focus
+                                                    || last_edit.is_none_or(|t| now - t >= 0.4)
+                                                {
+                                                    ui.ctx().data_mut(|d| {
+                                                        d.insert_temp(nick_commit_key, gh.clone());
+                                                        d.remove::<f64>(nick_edit_key);
+                                                    });
+                                                    Some(gh.clone())
+                                                } else {
+                                                    ui.ctx().request_repaint_after(
+                                                        std::time::Duration::from_millis(400),
+                                                    );
+                                                    committed
+                                                };
 
                                             ui.add_space(8.0);
                                             let (av_r, _) = ui.allocate_exact_size(

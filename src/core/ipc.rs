@@ -332,11 +332,8 @@ mod imp {
             return;
         };
         if let Some(existing) = read_endpoint(&path)
-            && TcpStream::connect_timeout(
-                &loopback_addr(existing.port),
-                Duration::from_millis(200),
-            )
-            .is_ok()
+            && TcpStream::connect_timeout(&loopback_addr(existing.port), Duration::from_millis(200))
+                .is_ok()
         {
             tracing::warn!(
                 "another Rustmius instance is already listening on 127.0.0.1:{}; skipping IPC bind",

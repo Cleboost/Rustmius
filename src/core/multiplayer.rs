@@ -261,8 +261,15 @@ fn decode_frame_payload(tag: u8, rest: Vec<u8>) -> Result<WireMsg> {
 }
 
 enum FrameReadStage {
-    Header { buf: [u8; 5], filled: usize },
-    Payload { tag: u8, buf: Vec<u8>, filled: usize },
+    Header {
+        buf: [u8; 5],
+        filled: usize,
+    },
+    Payload {
+        tag: u8,
+        buf: Vec<u8>,
+        filled: usize,
+    },
 }
 
 /// Cancel-safe frame reader for use inside `tokio::select!`.
@@ -418,7 +425,8 @@ fn url_encode_component(input: &str) -> String {
 pub fn parse_join_uri(uri: &str) -> Option<String> {
     let trimmed = uri.trim();
     let lower = trimmed.to_ascii_lowercase();
-    if !lower.starts_with("rustmius://") && !lower.starts_with("https://rustmius.cleboost.com/share/")
+    if !lower.starts_with("rustmius://")
+        && !lower.starts_with("https://rustmius.cleboost.com/share/")
     {
         return None;
     }
@@ -769,11 +777,7 @@ fn peer_collision(nickname: &str, github_username: &Option<String>, peers: &[Pee
     })
 }
 
-fn resolve_guest_nickname(
-    hello_nickname: &str,
-    host_nickname: &str,
-    peers: &[PeerInfo],
-) -> String {
+fn resolve_guest_nickname(hello_nickname: &str, host_nickname: &str, peers: &[PeerInfo]) -> String {
     let cleaned: String = hello_nickname
         .chars()
         .filter(|c| !c.is_control())
@@ -1205,6 +1209,7 @@ pub async fn start_host(
 
                 // Atomically re-check identity/collision and register the peer
                 // before sending Welcome so no TOCTOU race can admit duplicates.
+                #[allow(clippy::type_complexity)]
                 let register_result: Result<
                     (
                         PeerInfo,
@@ -1620,6 +1625,7 @@ async fn run_guest_loop<R, W>(
 }
 
 /// Spawns a guest `SshSession` backed by an iroh P2P connection instead of SSH.
+#[allow(clippy::type_complexity)]
 pub fn spawn_guest_session(
     rt: &tokio::runtime::Handle,
     ctx: egui::Context,
@@ -1914,7 +1920,8 @@ mod tests {
             .unwrap();
         rt.block_on(async {
             let legacy_hello = br#"{"Hello":{"secret":"s","title":"t"}}"#;
-            let legacy_welcome = br#"{"Welcome":{"ok":true,"mode":"rw","title":"t","reason":null}}"#;
+            let legacy_welcome =
+                br#"{"Welcome":{"ok":true,"mode":"rw","title":"t","reason":null}}"#;
 
             let mut wire = Vec::new();
             wire.extend_from_slice(&((1 + legacy_hello.len()) as u32).to_le_bytes());
@@ -2130,7 +2137,10 @@ mod tests {
         assert_eq!(sanitize_nickname("   \t\n\x00  "), "Guest");
         let long = "a".repeat(80);
         assert_eq!(sanitize_nickname(&long).len(), 64);
-        assert_eq!(sanitize_nickname(&format!("{} b", "a".repeat(63))), "a".repeat(63));
+        assert_eq!(
+            sanitize_nickname(&format!("{} b", "a".repeat(63))),
+            "a".repeat(63)
+        );
     }
 
     #[test]
@@ -2179,7 +2189,7 @@ mod tests {
         let default_mode = Mutex::new(ShareMode::Rw);
         let peer_ro_id = Uuid::new_v4();
         let peer_rw_id = Uuid::new_v4();
-        let peers = vec![
+        let peers = [
             PeerInfo {
                 id: peer_ro_id,
                 nickname: "Alice".into(),

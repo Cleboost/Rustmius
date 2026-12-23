@@ -152,6 +152,7 @@ pub fn estimate_terminal_grid(ctx: &egui::Context, font_size: f32, avail: Vec2) 
     compute_grid_size(avail, cell_w, cell_h)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_terminal(
     ui: &mut Ui,
     terminal: &mut TerminalState,
@@ -623,7 +624,8 @@ pub fn render_terminal(
                             link_state.popover_open = false;
                             continue;
                         }
-                        if let Some(seq) = encode_key_event(key, modifiers, terminal.is_app_cursor())
+                        if let Some(seq) =
+                            encode_key_event(key, modifiers, terminal.is_app_cursor())
                         {
                             let _ = cmd_tx.send(SshCommand::Data(seq));
                             link_state.popover_open = false;

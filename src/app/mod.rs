@@ -663,13 +663,13 @@ impl RustmiusApp {
                     let copied_key = egui::Id::unique("titlebar_share_copied_until");
                     let now = ctx.input(|i| i.time);
                     ctx.data_mut(|d| d.insert_temp(copied_key, now + 1.5));
-                    tab.logs.push(t!("mp_sharing_enabled", url = url).into_owned());
+                    tab.logs
+                        .push(t!("mp_sharing_enabled", url = url).into_owned());
                     tab.share_host = Some(host);
                 }
                 Err(e) => {
-                    tab.logs.push(
-                        t!("mp_sharing_failed", err = format!("{e:#}")).into_owned(),
-                    );
+                    tab.logs
+                        .push(t!("mp_sharing_failed", err = format!("{e:#}")).into_owned());
                 }
             }
         }
@@ -1281,6 +1281,7 @@ impl eframe::App for RustmiusApp {
                     .guest_room_state
                     .as_ref()
                     .and_then(|rs| rs.lock().unwrap_or_else(|e| e.into_inner()).clone());
+                #[allow(clippy::type_complexity)]
                 let (guest_host, peers, guest_my_mode_rw): (
                     Option<(String, Option<String>)>,
                     Vec<(Uuid, String, Option<String>, bool)>,
@@ -1349,11 +1350,7 @@ impl eframe::App for RustmiusApp {
             .iter()
             .map(|t| {
                 let is_sharing = t.share_host.is_some();
-                let peer_count = t
-                    .share_host
-                    .as_ref()
-                    .map(|h| h.peers().len())
-                    .unwrap_or(0);
+                let peer_count = t.share_host.as_ref().map(|h| h.peers().len()).unwrap_or(0);
                 (
                     t.id,
                     t.os,
