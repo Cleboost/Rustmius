@@ -22,6 +22,27 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const APPROVAL_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_PENDING_JOIN_REQUESTS: usize = 10;
 pub const PROTOCOL_VERSION: u8 = 1;
+pub const MIN_TERM_COLS: u32 = 10;
+pub const MAX_TERM_COLS: u32 = 1000;
+pub const MIN_TERM_ROWS: u32 = 4;
+pub const MAX_TERM_ROWS: u32 = 500;
+
+pub fn validate_resize(cols: u32, rows: u32) -> Option<(u32, u32)> {
+    if (MIN_TERM_COLS..=MAX_TERM_COLS).contains(&cols)
+        && (MIN_TERM_ROWS..=MAX_TERM_ROWS).contains(&rows)
+    {
+        Some((cols, rows))
+    } else {
+        None
+    }
+}
+
+pub fn clamp_resize(cols: u32, rows: u32) -> (u32, u32) {
+    (
+        cols.clamp(MIN_TERM_COLS, MAX_TERM_COLS),
+        rows.clamp(MIN_TERM_ROWS, MAX_TERM_ROWS),
+    )
+}
 
 fn default_protocol_version() -> u8 {
     PROTOCOL_VERSION
@@ -139,6 +160,7 @@ pub struct RoomState {
     pub host_github: Option<String>,
     pub peers: Vec<RoomPeer>,
     pub my_mode: ShareMode,
+    pub host_term_size: Option<(u32, u32)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -381,12 +403,13 @@ pub struct ShareHost {
     pub mode: ShareMode,
     default_mode: Arc<Mutex<ShareMode>>,
     ring: Arc<Mutex<RingBroadcast>>,
+    room_tx: broadcast::Sender<WireMsg>,
+    term_size: Arc<Mutex<(u32, u32)>>,
     #[allow(dead_code)]
     peer_count: Arc<AtomicUsize>,
     peers: Arc<Mutex<Vec<PeerInfo>>>,
     peer_mode_txs: Arc<Mutex<HashMap<Uuid, mpsc::UnboundedSender<ShareMode>>>>,
     kick_txs: KickMap,
-    room_tx: broadcast::Sender<WireMsg>,
     host_nickname: String,
     host_github: Option<String>,
     endpoint: Endpoint,
@@ -464,6 +487,14 @@ impl ShareHost {
         let mut guard = self.ring.lock().unwrap_or_else(|e| e.into_inner());
         push_ring(&mut guard.buf, data);
         let _ = guard.output_tx.send(data.to_vec());
+    }
+
+    pub fn broadcast_resize(&self, cols: u32, rows: u32) {
+        let Some((cols, rows)) = validate_resize(cols, rows) else {
+            return;
+        };
+        *self.term_size.lock().unwrap_or_else(|e| e.into_inner()) = (cols, rows);
+        let _ = self.room_tx.send(WireMsg::Resize { cols, rows });
     }
 
     pub fn stop(&self) {
@@ -664,6 +695,8 @@ pub async fn start_host(
     mode: ShareMode,
     host_nickname: String,
     host_github: Option<String>,
+    initial_cols: u32,
+    initial_rows: u32,
     ssh_cmd_tx: mpsc::UnboundedSender<SshCommand>,
     join_req_tx: mpsc::UnboundedSender<JoinRequest>,
     ctx: egui::Context,
@@ -708,6 +741,7 @@ pub async fn start_host(
     let kick_txs: KickMap = Arc::new(Mutex::new(HashMap::new()));
     let pending_joins = Arc::new(Mutex::new(Vec::<PendingJoinKey>::new()));
     let default_mode = Arc::new(Mutex::new(mode));
+    let term_size = Arc::new(Mutex::new(clamp_resize(initial_cols, initial_rows)));
 
     let accept_room_tx = room_tx.clone();
     let accept_ring = ring.clone();
@@ -719,6 +753,7 @@ pub async fn start_host(
     let accept_default_mode = default_mode.clone();
     let accept_host_nickname = host_nickname.clone();
     let accept_host_github = host_github.clone();
+    let accept_term_size = term_size.clone();
     let endpoint_for_host = endpoint.clone();
     let ticket_for_host = ticket.clone();
 
@@ -743,6 +778,7 @@ pub async fn start_host(
             let kick_txs = accept_kick_txs.clone();
             let pending_joins = accept_pending_joins.clone();
             let default_mode_ref = accept_default_mode.clone();
+            let term_size = accept_term_size.clone();
             let cmd_tx = ssh_cmd_tx.clone();
             let join_tx = join_req_tx.clone();
             let ctx = ctx.clone();
@@ -1031,7 +1067,7 @@ pub async fn start_host(
                     return;
                 }
 
-                // Subscribe BEFORE cloning the ring snapshot so there is zero gap or duplication.
+                // Subscribe BEFORE reading term_size and cloning the ring snapshot so there is zero gap or duplication.
                 let (mut rx, mut room_rx, snapshot) = {
                     let guard = ring.lock().unwrap_or_else(|e| e.into_inner());
                     let rx = guard.output_tx.subscribe();
@@ -1039,6 +1075,21 @@ pub async fn start_host(
                     let snapshot = guard.buf.clone();
                     (rx, room_rx, snapshot)
                 };
+                let (cur_cols, cur_rows) = *term_size.lock().unwrap_or_else(|e| e.into_inner());
+
+                // Send host's authoritative terminal dimensions before the snapshot.
+                if write_frame(
+                    &mut send,
+                    &WireMsg::Resize {
+                        cols: cur_cols,
+                        rows: cur_rows,
+                    },
+                )
+                .await
+                .is_err()
+                {
+                    return;
+                }
 
                 // Send recent terminal output so the guest sees current screen state.
                 if !snapshot.is_empty()
@@ -1138,9 +1189,8 @@ pub async fn start_host(
                         WireMsg::Data(bytes) if is_rw => {
                             let _ = cmd_tx.send(SshCommand::Data(bytes));
                         }
-                        WireMsg::Resize { cols, rows } if is_rw => {
-                            let _ = cmd_tx.send(SshCommand::Resize { cols, rows });
-                        }
+                        // Host is authoritative for PTY dimensions; ignore guest Resize frames.
+                        WireMsg::Resize { .. } => {}
                         WireMsg::Close => break,
                         _ => {}
                     }
@@ -1163,11 +1213,12 @@ pub async fn start_host(
         mode,
         default_mode,
         ring,
+        room_tx,
+        term_size,
         peer_count,
         peers,
         peer_mode_txs,
         kick_txs,
-        room_tx,
         host_nickname,
         host_github,
         endpoint: endpoint_for_host,
@@ -1255,6 +1306,7 @@ pub fn spawn_guest_session(
                     host_github: None,
                     peers: Vec::new(),
                     my_mode: mode,
+                    host_term_size: None,
                 });
                 let _ = evt_tx.send(SshEvent::Connected).await;
                 ctx.request_repaint();
@@ -1294,6 +1346,25 @@ pub fn spawn_guest_session(
                         }
                         ctx_out.request_repaint();
                     }
+                    WireMsg::Resize { cols, rows } => {
+                        if let Some((cols, rows)) = validate_resize(cols, rows) {
+                            let mut guard =
+                                room_state_task.lock().unwrap_or_else(|e| e.into_inner());
+                            match guard.as_mut() {
+                                Some(rs) => rs.host_term_size = Some((cols, rows)),
+                                None => {
+                                    *guard = Some(RoomState {
+                                        host_nickname: String::new(),
+                                        host_github: None,
+                                        peers: Vec::new(),
+                                        my_mode: welcome_mode,
+                                        host_term_size: Some((cols, rows)),
+                                    });
+                                }
+                            }
+                            ctx_out.request_repaint();
+                        }
+                    }
                     WireMsg::RoomState {
                         host_nickname,
                         host_github,
@@ -1301,11 +1372,13 @@ pub fn spawn_guest_session(
                     } => {
                         let mut guard = room_state_task.lock().unwrap_or_else(|e| e.into_inner());
                         let my_mode = guard.as_ref().map(|rs| rs.my_mode).unwrap_or(welcome_mode);
+                        let host_term_size = guard.as_ref().and_then(|rs| rs.host_term_size);
                         *guard = Some(RoomState {
                             host_nickname,
                             host_github,
                             peers,
                             my_mode,
+                            host_term_size,
                         });
                         drop(guard);
                         ctx_out.request_repaint();
@@ -1320,6 +1393,7 @@ pub fn spawn_guest_session(
                                 host_github: None,
                                 peers: Vec::new(),
                                 my_mode: mode,
+                                host_term_size: None,
                             });
                         }
                         drop(guard);
@@ -1346,7 +1420,8 @@ pub fn spawn_guest_session(
                     }
                     WireMsg::Data(bytes)
                 }
-                SshCommand::Resize { cols, rows } => WireMsg::Resize { cols, rows },
+                // Host is authoritative for PTY dimensions; never send guest Resize upstream.
+                SshCommand::Resize { .. } => continue,
                 SshCommand::Close => {
                     let _ = write_frame(&mut send, &WireMsg::Close).await;
                     break;
@@ -1849,5 +1924,45 @@ mod tests {
                 Err(oneshot::error::TryRecvError::Empty)
             ));
         });
+    }
+
+    #[test]
+    fn validate_and_clamp_resize_bounds() {
+        // Valid exact bounds and typical size
+        assert_eq!(
+            validate_resize(MIN_TERM_COLS, MIN_TERM_ROWS),
+            Some((MIN_TERM_COLS, MIN_TERM_ROWS))
+        );
+        assert_eq!(
+            validate_resize(MAX_TERM_COLS, MAX_TERM_ROWS),
+            Some((MAX_TERM_COLS, MAX_TERM_ROWS))
+        );
+        assert_eq!(validate_resize(80, 24), Some((80, 24)));
+
+        // Zero
+        assert_eq!(validate_resize(0, 24), None);
+        assert_eq!(validate_resize(80, 0), None);
+        assert_eq!(validate_resize(0, 0), None);
+
+        // Below min
+        assert_eq!(validate_resize(MIN_TERM_COLS - 1, 24), None);
+        assert_eq!(validate_resize(80, MIN_TERM_ROWS - 1), None);
+
+        // Above max
+        assert_eq!(validate_resize(MAX_TERM_COLS + 1, 24), None);
+        assert_eq!(validate_resize(80, MAX_TERM_ROWS + 1), None);
+
+        // u32::MAX
+        assert_eq!(validate_resize(u32::MAX, 24), None);
+        assert_eq!(validate_resize(80, u32::MAX), None);
+        assert_eq!(validate_resize(u32::MAX, u32::MAX), None);
+
+        // clamp_resize
+        assert_eq!(clamp_resize(0, 0), (MIN_TERM_COLS, MIN_TERM_ROWS));
+        assert_eq!(
+            clamp_resize(u32::MAX, u32::MAX),
+            (MAX_TERM_COLS, MAX_TERM_ROWS)
+        );
+        assert_eq!(clamp_resize(120, 40), (120, 40));
     }
 }

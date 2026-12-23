@@ -102,6 +102,20 @@ impl TerminalTab {
     fn is_serial(&self) -> bool {
         matches!(self.transport, SessionTransport::Serial { .. })
     }
+
+    fn sync_guest_term_size(&mut self) {
+        if !self.is_guest {
+            return;
+        }
+        if let Some((cols, rows)) = self.guest_room_state.as_ref().and_then(|rs| {
+            rs.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()?
+                .host_term_size
+        }) {
+            self.terminal.resize(cols as usize, rows as usize);
+        }
+    }
 }
 
 enum PendingMultiplayerAction {
@@ -599,6 +613,11 @@ impl RustmiusApp {
             .clone()
             .unwrap_or_else(|| "Host".to_string());
         let host_github = self.app_settings.multiplayer_github.clone();
+        let (initial_cols, initial_rows) = {
+            use alacritty_terminal::grid::Dimensions;
+            let term = tab.terminal.term();
+            (term.columns() as u32, term.screen_lines() as u32)
+        };
         let join_req_tx = self.join_req_tx.clone();
         let share_start_tx = self.share_start_tx.clone();
         let ctx_clone = ctx.clone();
@@ -608,6 +627,8 @@ impl RustmiusApp {
                 initial_mode,
                 host_nickname,
                 host_github,
+                initial_cols,
+                initial_rows,
                 cmd_tx,
                 join_req_tx,
                 ctx_clone.clone(),
@@ -629,6 +650,11 @@ impl RustmiusApp {
             tab.share_starting = false;
             match result {
                 Ok(host) => {
+                    {
+                        use alacritty_terminal::grid::Dimensions;
+                        let term = tab.terminal.term();
+                        host.broadcast_resize(term.columns() as u32, term.screen_lines() as u32);
+                    }
                     if !tab.raw_history.is_empty() {
                         host.broadcast_output(&tab.raw_history);
                     }
@@ -818,6 +844,7 @@ impl RustmiusApp {
     fn drain_ssh_events(&mut self, ctx: &egui::Context) {
         let mut os_updates = Vec::new();
         for tab in self.tabs.iter_mut() {
+            tab.sync_guest_term_size();
             match &mut tab.transport {
                 SessionTransport::Ssh(ssh) => {
                     while let Ok(evt) = ssh.evt_rx.try_recv() {
@@ -1140,11 +1167,8 @@ impl eframe::App for RustmiusApp {
                     bool,
                 ) = match room {
                     Some(rs) => {
-                        let host = if rs.host_nickname.is_empty() {
-                            None
-                        } else {
-                            Some((rs.host_nickname, rs.host_github))
-                        };
+                        let host = (!rs.host_nickname.is_empty())
+                            .then_some((rs.host_nickname, rs.host_github));
                         (
                             host,
                             rs.peers
@@ -1439,7 +1463,7 @@ impl eframe::App for RustmiusApp {
                                         })
                                         .unwrap_or(crate::core::multiplayer::ShareMode::Ro)
                                         == crate::core::multiplayer::ShareMode::Ro;
-                                render_terminal(
+                                if let Some((cols, rows)) = render_terminal(
                                     ui,
                                     &mut tab.terminal,
                                     cmd_tx,
@@ -1448,7 +1472,11 @@ impl eframe::App for RustmiusApp {
                                     self.app_settings.bright_bold,
                                     self.app_settings.language,
                                     guest_read_only,
-                                );
+                                    tab.is_guest,
+                                ) && let Some(host) = &tab.share_host
+                                {
+                                    host.broadcast_resize(cols as u32, rows as u32);
+                                }
                             });
                         } else {
                             match render_connecting_screen(

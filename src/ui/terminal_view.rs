@@ -161,7 +161,8 @@ pub fn render_terminal(
     bright_bold: bool,
     lang: Language,
     read_only: bool,
-) {
+    is_guest: bool,
+) -> Option<(usize, usize)> {
     let font_id = FontId::monospace(font_size);
     let (cell_w, cell_h) = ui.fonts_mut(|f| {
         let w = f.glyph_width(&font_id, 'W');
@@ -171,14 +172,23 @@ pub fn render_terminal(
 
     const PAD: f32 = TERM_PAD;
     let avail = ui.available_size();
-    let (cols, rows) = compute_grid_size(avail, cell_w, cell_h);
-
-    if terminal.resize(cols, rows) {
-        let _ = cmd_tx.send(SshCommand::Resize {
-            cols: cols as u32,
-            rows: rows as u32,
-        });
-    }
+    let (cols, rows, resized) = if is_guest {
+        use alacritty_terminal::grid::Dimensions;
+        let term = terminal.term();
+        (term.columns(), term.screen_lines(), None)
+    } else {
+        let (cols, rows) = compute_grid_size(avail, cell_w, cell_h);
+        let resized = if terminal.resize(cols, rows) {
+            let _ = cmd_tx.send(SshCommand::Resize {
+                cols: cols as u32,
+                rows: rows as u32,
+            });
+            Some((cols, rows))
+        } else {
+            None
+        };
+        (cols, rows, resized)
+    };
 
     let (rect, response) = ui.allocate_exact_size(avail, Sense::click_and_drag());
     let init_id = response.id.with("terminal_initial_focus");
@@ -729,6 +739,8 @@ pub fn render_terminal(
         };
         painter.rect_filled(thumb_rect, bar_w * 0.5, color);
     }
+
+    resized
 }
 
 fn segment_rect_for_row(
