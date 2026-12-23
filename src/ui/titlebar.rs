@@ -33,6 +33,7 @@ pub enum TitlebarAction {
     None,
     Select(ActiveTab),
     CloseSession(Uuid),
+    CopyShareLink(Uuid),
 }
 
 pub struct SessionTabView<'a> {
@@ -243,8 +244,15 @@ pub fn render_titlebar(
     let tab_painter = painter.with_clip_rect(tabs_clip_rect);
     let mut x = tabs_left - scroll_x;
     let mut total_tabs_width = 0.0_f32;
+    let share_popover_key = egui::Id::unique("titlebar_share_popover_session");
+    let mut open_share_session: Option<Uuid> =
+        ctx.data(|d| d.get_temp::<Uuid>(share_popover_key));
+    let mut share_anchor: Option<(Uuid, egui::Pos2, String)> = None;
+    let mut share_toggled_this_frame = false;
+
     let mut tab = |ui: &mut Ui,
                    id: egui::Id,
+                   session_id: Option<Uuid>,
                    glyph: &str,
                    os: Option<OsKind>,
                    title: &str,
@@ -342,6 +350,7 @@ pub fn render_titlebar(
         }
 
         let mut share_clicked = false;
+        let is_share_open = session_id.is_some() && session_id == open_share_session;
         if closable && hit_r.width() > 0.0 {
             let sr = Rect::from_center_size(pos2(r.right() - 16.0, cy), vec2(20.0, 20.0));
             let hit_sr = sr.intersect(tabs_clip_rect);
@@ -353,10 +362,10 @@ pub fn render_titlebar(
             } else {
                 (false, false)
             };
-            if sresp_hovered {
+            if sresp_hovered || is_share_open {
                 tab_painter.rect_filled(sr, CornerRadius::same(4), theme::TOPBAR_TAB_HOVER);
             }
-            if resp_hovered || sresp_hovered {
+            if resp_hovered || sresp_hovered || is_share_open {
                 icons::paint(
                     &tab_painter,
                     sr.center(),
@@ -367,6 +376,17 @@ pub fn render_titlebar(
                 );
             }
             share_clicked = sresp_clicked;
+            if share_clicked {
+                if let Some(sid) = session_id {
+                    open_share_session = if is_share_open { None } else { Some(sid) };
+                    share_toggled_this_frame = true;
+                }
+            }
+            if let Some(sid) = session_id {
+                if open_share_session == Some(sid) {
+                    share_anchor = Some((sid, pos2(r.right(), r.bottom() + 6.0), title.to_owned()));
+                }
+            }
         }
         let clicked = resp_clicked && !close_clicked && !share_clicked;
         x += width + 4.0;
@@ -377,6 +397,7 @@ pub fn render_titlebar(
     let (sftp_clicked, _, mut end_x) = tab(
         ui,
         ui.scope_id().with("tab_sftp"),
+        None,
         fill::FOLDER_SIMPLE,
         None,
         &t!("tab_sftp"),
@@ -391,6 +412,7 @@ pub fn render_titlebar(
         let (clicked, closed, nx) = tab(
             ui,
             ui.scope_id().with(("tab_session", s.id)),
+            Some(s.id),
             fill::TERMINAL_WINDOW,
             Some(s.os),
             s.title,
@@ -469,6 +491,129 @@ pub fn render_titlebar(
     }
     if icon_button(ui, &painter, btn(19.0), "tb_close", regular::X, 14.0, true) {
         ctx.send_viewport_cmd(ViewportCommand::Close);
+    }
+
+    if let Some((sid, anchor_right, _session_title)) = share_anchor {
+        let popup_w = 340.0;
+        let screen_w = ctx.content_rect().width();
+        let popup_x = (anchor_right.x - popup_w + 18.0)
+            .clamp(8.0, (screen_w - popup_w - 8.0).max(8.0));
+        let popup_pos = pos2(popup_x, anchor_right.y);
+        let copied_key = egui::Id::unique("titlebar_share_copied_until");
+        let now = ctx.input(|i| i.time);
+        let copied_until = ctx.data(|d| d.get_temp::<f64>(copied_key)).unwrap_or(0.0);
+        let just_copied = now < copied_until;
+
+        let area_resp = egui::Area::new(egui::Id::unique("multiplayer_share_popover"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(popup_pos)
+            .show(&ctx, |ui| {
+                let frame = egui::Frame::NONE
+                    .fill(Color32::from_rgb(0x23, 0x26, 0x31))
+                    .stroke(egui::Stroke::new(1.0, Color32::from_rgb(0x36, 0x3A, 0x48)))
+                    .corner_radius(CornerRadius::same(10))
+                    .inner_margin(egui::Margin::same(14));
+                frame.show(ui, |ui| {
+                    ui.set_width(popup_w - 28.0);
+                    // Header row: icon + "Multiplayer" on left, "Copy link" button on right
+                    ui.horizontal(|ui| {
+                        let (icon_r, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+                        icons::paint(
+                            ui.painter(),
+                            icon_r.center(),
+                            regular::SHARE_FAT,
+                            14.0,
+                            theme::TOPBAR_MUTED,
+                            IconStyle::Regular,
+                        );
+                        ui.label(
+                            egui::RichText::new("Multiplayer")
+                                .font(theme::medium(13.5))
+                                .color(theme::TOPBAR_MUTED),
+                        );
+
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let label = if just_copied { "Copied!" } else { "Copy link" };
+                            let btn_size = vec2(96.0, 26.0);
+                            let (br, bresp) = ui.allocate_exact_size(btn_size, Sense::click());
+                            let bresp = bresp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                            let bg = if bresp.hovered() {
+                                Color32::from_rgb(0x3A, 0x3F, 0x4E)
+                            } else {
+                                Color32::from_rgb(0x2E, 0x32, 0x3F)
+                            };
+                            ui.painter().rect_filled(br, CornerRadius::same(6), bg);
+                            icons::paint(
+                                ui.painter(),
+                                pos2(br.left() + 14.0, br.center().y),
+                                if just_copied {
+                                    regular::CHECK
+                                } else {
+                                    regular::COPY
+                                },
+                                12.5,
+                                theme::TOPBAR_TEXT,
+                                IconStyle::Regular,
+                            );
+                            ui.painter().text(
+                                pos2(br.left() + 26.0, br.center().y),
+                                Align2::LEFT_CENTER,
+                                label,
+                                theme::medium(12.5),
+                                theme::TOPBAR_TEXT,
+                            );
+                            if bresp.clicked() {
+                                action = TitlebarAction::CopyShareLink(sid);
+                                ctx.data_mut(|d| d.insert_temp(copied_key, now + 1.5));
+                            }
+                        });
+                    });
+
+                    ui.add_space(10.0);
+                    let div_y = ui.cursor().top();
+                    let div_rect = Rect::from_min_max(
+                        pos2(ui.max_rect().left(), div_y),
+                        pos2(ui.max_rect().right(), div_y + 1.0),
+                    );
+                    ui.painter()
+                        .rect_filled(div_rect, CornerRadius::ZERO, Color32::from_rgb(0x32, 0x36, 0x43));
+                    ui.add_space(16.0);
+
+                    ui.vertical_centered(|ui| {
+                        ui.label(
+                            egui::RichText::new("Copy link to share this terminal session.")
+                                .font(theme::medium(12.5))
+                                .color(Color32::from_rgb(0x7B, 0x80, 0x92)),
+                        );
+                        ui.add_space(2.0);
+                        ui.label(
+                            egui::RichText::new("People who join will be visible here")
+                                .font(theme::medium(12.5))
+                                .color(Color32::from_rgb(0x7B, 0x80, 0x92)),
+                        );
+                    });
+                    ui.add_space(6.0);
+                });
+            });
+
+        let esc_pressed = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let clicked_outside = !share_toggled_this_frame
+            && ctx.input(|i| i.pointer.any_click())
+            && ctx
+                .input(|i| i.pointer.interact_pos())
+                .is_some_and(|p| !area_resp.response.rect.contains(p));
+        if esc_pressed || clicked_outside {
+            open_share_session = None;
+        }
+    }
+
+    match open_share_session {
+        Some(sid) => {
+            ctx.data_mut(|d| {
+                d.insert_temp(share_popover_key, sid);
+            });
+        }
+        None => ctx.data_mut(|d| d.remove::<Uuid>(share_popover_key)),
     }
 
     action

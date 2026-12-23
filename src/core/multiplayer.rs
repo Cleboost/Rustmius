@@ -1,0 +1,514 @@
+use crate::core::ssh::{SshCommand, SshEvent, SshSession};
+use anyhow::{Context, Result, anyhow};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use iroh::{Endpoint, EndpointAddr, endpoint::presets};
+use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::{broadcast, mpsc};
+use uuid::Uuid;
+
+pub const MULTIPLAYER_ALPN: &[u8] = b"rustmius/multiplayer/1";
+pub const SHARE_BASE_URL: &str = "https://rustmius.cleboost.com/share/";
+const RING_BUFFER_MAX_BYTES: usize = 64 * 1024;
+const MAX_FRAME_LEN: usize = 4 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ShareMode {
+    Ro,
+    Rw,
+}
+
+impl ShareMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ShareMode::Ro => "ro",
+            ShareMode::Rw => "rw",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShareTicket {
+    pub addr: EndpointAddr,
+    pub secret: String,
+    pub title: String,
+    pub mode: ShareMode,
+}
+
+impl ShareTicket {
+    pub fn encode(&self) -> Result<String> {
+        let json = serde_json::to_vec(self).context("serialize ShareTicket")?;
+        Ok(URL_SAFE_NO_PAD.encode(json))
+    }
+
+    pub fn decode(encoded: &str) -> Result<Self> {
+        let bytes = URL_SAFE_NO_PAD
+            .decode(encoded.trim())
+            .context("decode base64url ticket")?;
+        serde_json::from_slice(&bytes).context("deserialize ShareTicket")
+    }
+
+    pub fn to_share_url(&self) -> Result<String> {
+        let encoded = self.encode()?;
+        let title_enc = url_encode_component(&self.title);
+        Ok(format!(
+            "{SHARE_BASE_URL}#ticket={encoded}&title={title_enc}&mode={}",
+            self.mode.as_str()
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WireMsg {
+    Hello {
+        secret: String,
+        title: String,
+    },
+    Welcome {
+        ok: bool,
+        mode: ShareMode,
+        title: String,
+        reason: Option<String>,
+    },
+    Data(Vec<u8>),
+    Resize {
+        cols: u32,
+        rows: u32,
+    },
+    Close,
+}
+
+pub async fn write_frame<W: AsyncWriteExt + Unpin>(w: &mut W, msg: &WireMsg) -> Result<()> {
+    let payload = serde_json::to_vec(msg).context("serialize WireMsg")?;
+    if payload.len() > MAX_FRAME_LEN {
+        return Err(anyhow!("frame too large: {} bytes", payload.len()));
+    }
+    let len = payload.len() as u32;
+    w.write_all(&len.to_le_bytes()).await?;
+    w.write_all(&payload).await?;
+    w.flush().await?;
+    Ok(())
+}
+
+pub async fn read_frame<R: AsyncReadExt + Unpin>(r: &mut R) -> Result<Option<WireMsg>> {
+    let mut len_buf = [0u8; 4];
+    match r.read_exact(&mut len_buf).await {
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(e) => return Err(e.into()),
+    }
+    let len = u32::from_le_bytes(len_buf) as usize;
+    if len > MAX_FRAME_LEN {
+        return Err(anyhow!("incoming frame too large: {len} bytes"));
+    }
+    let mut payload = vec![0u8; len];
+    r.read_exact(&mut payload).await?;
+    let msg = serde_json::from_slice(&payload).context("deserialize WireMsg")?;
+    Ok(Some(msg))
+}
+
+fn push_ring(buf: &Arc<Mutex<Vec<u8>>>, data: &[u8]) {
+    let mut guard = buf.lock().unwrap_or_else(|e| e.into_inner());
+    guard.extend_from_slice(data);
+    if guard.len() > RING_BUFFER_MAX_BYTES {
+        let excess = guard.len() - RING_BUFFER_MAX_BYTES;
+        guard.drain(..excess);
+    }
+}
+
+fn url_encode_component(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for b in input.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// Extracts the `ticket` parameter from a `rustmius://join#ticket=...` or
+/// `https://rustmius.cleboost.com/share/#ticket=...` URL.
+pub fn parse_join_uri(uri: &str) -> Option<String> {
+    let fragment = uri.split_once('#')?.1;
+    for pair in fragment.split('&') {
+        let (k, v) = pair.split_once('=')?;
+        if (k == "ticket" || k == "t") && !v.is_empty() {
+            return Some(v.to_owned());
+        }
+    }
+    None
+}
+
+/// Handle held by the host session tab while P2P sharing is active.
+pub struct ShareHost {
+    pub share_url: String,
+    pub mode: ShareMode,
+    output_tx: broadcast::Sender<Vec<u8>>,
+    ring: Arc<Mutex<Vec<u8>>>,
+    peer_count: Arc<AtomicUsize>,
+    abort_handle: tokio::task::AbortHandle,
+}
+
+impl ShareHost {
+    pub fn peer_count(&self) -> usize {
+        self.peer_count.load(Ordering::Relaxed)
+    }
+
+    pub fn broadcast_output(&self, data: &[u8]) {
+        if data.is_empty() {
+            return;
+        }
+        push_ring(&self.ring, data);
+        let _ = self.output_tx.send(data.to_vec());
+    }
+
+    pub fn stop(&self) {
+        self.abort_handle.abort();
+    }
+}
+
+impl Drop for ShareHost {
+    fn drop(&mut self) {
+        self.abort_handle.abort();
+    }
+}
+
+/// Starts an iroh P2P share host bound to an existing SSH session's `cmd_tx`.
+pub async fn start_host(
+    title: String,
+    mode: ShareMode,
+    ssh_cmd_tx: mpsc::UnboundedSender<SshCommand>,
+) -> Result<ShareHost> {
+    let endpoint = Endpoint::builder(presets::N0)
+        .alpns(vec![MULTIPLAYER_ALPN.to_vec()])
+        .bind()
+        .await
+        .context("bind iroh host endpoint")?;
+
+    let addr = endpoint.addr();
+    let secret = Uuid::new_v4().simple().to_string();
+    let ticket = ShareTicket {
+        addr,
+        secret: secret.clone(),
+        title: title.clone(),
+        mode,
+    };
+    let share_url = ticket.to_share_url()?;
+
+    let (output_tx, _) = broadcast::channel::<Vec<u8>>(256);
+    let ring = Arc::new(Mutex::new(Vec::new()));
+    let peer_count = Arc::new(AtomicUsize::new(0));
+
+    let accept_output_tx = output_tx.clone();
+    let accept_ring = ring.clone();
+    let accept_peers = peer_count.clone();
+
+    let handle = tokio::spawn(async move {
+        while let Some(incoming) = endpoint.accept().await {
+            let conn = match incoming.await {
+                Ok(c) => c,
+                Err(e) => {
+                    tracing::warn!("multiplayer incoming connection failed: {e:#}");
+                    continue;
+                }
+            };
+            let secret = secret.clone();
+            let title = title.clone();
+            let tx = accept_output_tx.clone();
+            let ring = accept_ring.clone();
+            let peers = accept_peers.clone();
+            let cmd_tx = ssh_cmd_tx.clone();
+
+            tokio::spawn(async move {
+                let (mut send, mut recv) = match conn.accept_bi().await {
+                    Ok(s) => s,
+                    Err(e) => {
+                        tracing::warn!("multiplayer accept_bi failed: {e:#}");
+                        return;
+                    }
+                };
+
+                let hello = match read_frame(&mut recv).await {
+                    Ok(Some(WireMsg::Hello { secret: s, .. })) => s,
+                    _ => return,
+                };
+                if hello != secret {
+                    let _ = write_frame(
+                        &mut send,
+                        &WireMsg::Welcome {
+                            ok: false,
+                            mode,
+                            title,
+                            reason: Some("invalid secret".into()),
+                        },
+                    )
+                    .await;
+                    return;
+                }
+
+                if write_frame(
+                    &mut send,
+                    &WireMsg::Welcome {
+                        ok: true,
+                        mode,
+                        title,
+                        reason: None,
+                    },
+                )
+                .await
+                .is_err()
+                {
+                    return;
+                }
+
+                // Send recent terminal output so the guest sees current screen state.
+                let snapshot = ring.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                if !snapshot.is_empty()
+                    && write_frame(&mut send, &WireMsg::Data(snapshot))
+                        .await
+                        .is_err()
+                {
+                    return;
+                }
+
+                peers.fetch_add(1, Ordering::Relaxed);
+                let mut rx = tx.subscribe();
+
+                let send_task = tokio::spawn(async move {
+                    while let Ok(chunk) = rx.recv().await {
+                        if write_frame(&mut send, &WireMsg::Data(chunk)).await.is_err() {
+                            break;
+                        }
+                    }
+                    let _ = write_frame(&mut send, &WireMsg::Close).await;
+                });
+
+                while let Ok(Some(msg)) = read_frame(&mut recv).await {
+                    match msg {
+                        WireMsg::Data(bytes) if mode == ShareMode::Rw => {
+                            let _ = cmd_tx.send(SshCommand::Data(bytes));
+                        }
+                        WireMsg::Resize { cols, rows } if mode == ShareMode::Rw => {
+                            let _ = cmd_tx.send(SshCommand::Resize { cols, rows });
+                        }
+                        WireMsg::Close => break,
+                        _ => {}
+                    }
+                }
+
+                send_task.abort();
+                peers.fetch_sub(1, Ordering::Relaxed);
+            });
+        }
+    });
+
+    Ok(ShareHost {
+        share_url,
+        mode,
+        output_tx,
+        ring,
+        peer_count,
+        abort_handle: handle.abort_handle(),
+    })
+}
+
+/// Spawns a guest `SshSession` backed by an iroh P2P connection instead of SSH.
+pub fn spawn_guest_session(
+    rt: &tokio::runtime::Handle,
+    ctx: egui::Context,
+    ticket_str: String,
+) -> Result<(String, SshSession)> {
+    let ticket = ShareTicket::decode(&ticket_str)?;
+    let title = ticket.title.clone();
+    let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<SshCommand>();
+    let (evt_tx, evt_rx) = mpsc::channel::<SshEvent>(256);
+
+    let handle = rt.spawn(async move {
+        let endpoint = match Endpoint::bind(presets::N0).await {
+            Ok(e) => e,
+            Err(e) => {
+                let _ = evt_tx
+                    .send(SshEvent::Error(format!("iroh bind failed: {e:#}")))
+                    .await;
+                ctx.request_repaint();
+                return;
+            }
+        };
+
+        let conn = match endpoint.connect(ticket.addr, MULTIPLAYER_ALPN).await {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = evt_tx
+                    .send(SshEvent::Error(format!("connect failed: {e:#}")))
+                    .await;
+                ctx.request_repaint();
+                return;
+            }
+        };
+
+        let (mut send, mut recv) = match conn.open_bi().await {
+            Ok(s) => s,
+            Err(e) => {
+                let _ = evt_tx
+                    .send(SshEvent::Error(format!("open stream failed: {e:#}")))
+                    .await;
+                ctx.request_repaint();
+                return;
+            }
+        };
+
+        if write_frame(
+            &mut send,
+            &WireMsg::Hello {
+                secret: ticket.secret,
+                title: ticket.title,
+            },
+        )
+        .await
+        .is_err()
+        {
+            let _ = evt_tx
+                .send(SshEvent::Error("failed to send hello".into()))
+                .await;
+            ctx.request_repaint();
+            return;
+        }
+
+        match read_frame(&mut recv).await {
+            Ok(Some(WireMsg::Welcome { ok: true, .. })) => {
+                let _ = evt_tx.send(SshEvent::Connected).await;
+                ctx.request_repaint();
+            }
+            Ok(Some(WireMsg::Welcome {
+                ok: false, reason, ..
+            })) => {
+                let _ = evt_tx
+                    .send(SshEvent::Error(
+                        reason.unwrap_or_else(|| "rejected by host".into()),
+                    ))
+                    .await;
+                ctx.request_repaint();
+                return;
+            }
+            _ => {
+                let _ = evt_tx
+                    .send(SshEvent::Error("invalid welcome from host".into()))
+                    .await;
+                ctx.request_repaint();
+                return;
+            }
+        }
+
+        let evt_tx_out = evt_tx.clone();
+        let ctx_out = ctx.clone();
+        let recv_task = tokio::spawn(async move {
+            while let Ok(Some(msg)) = read_frame(&mut recv).await {
+                match msg {
+                    WireMsg::Data(bytes) => {
+                        if evt_tx_out.send(SshEvent::Output(bytes)).await.is_err() {
+                            break;
+                        }
+                        ctx_out.request_repaint();
+                    }
+                    WireMsg::Close => break,
+                    _ => {}
+                }
+            }
+            let _ = evt_tx_out.send(SshEvent::Closed).await;
+            ctx_out.request_repaint();
+        });
+
+        while let Some(cmd) = cmd_rx.recv().await {
+            let msg = match cmd {
+                SshCommand::Data(bytes) => WireMsg::Data(bytes),
+                SshCommand::Resize { cols, rows } => WireMsg::Resize { cols, rows },
+                SshCommand::Close => {
+                    let _ = write_frame(&mut send, &WireMsg::Close).await;
+                    break;
+                }
+            };
+            if write_frame(&mut send, &msg).await.is_err() {
+                break;
+            }
+        }
+
+        recv_task.abort();
+    });
+
+    Ok((
+        title,
+        SshSession {
+            cmd_tx,
+            evt_rx,
+            abort_handle: handle.abort_handle(),
+        },
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wire_msg_roundtrip() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let (mut a, mut b) = tokio::io::duplex(4096);
+            let samples = vec![
+                WireMsg::Hello {
+                    secret: "abc123".into(),
+                    title: "prod-server".into(),
+                },
+                WireMsg::Welcome {
+                    ok: true,
+                    mode: ShareMode::Rw,
+                    title: "prod-server".into(),
+                    reason: None,
+                },
+                WireMsg::Data(b"ls -la\r\n".to_vec()),
+                WireMsg::Resize { cols: 120, rows: 36 },
+                WireMsg::Close,
+            ];
+            for msg in samples {
+                write_frame(&mut a, &msg).await.unwrap();
+                let decoded = read_frame(&mut b).await.unwrap().unwrap();
+                assert_eq!(decoded, msg);
+            }
+        });
+    }
+
+    #[test]
+    fn parse_join_uri_variants() {
+        assert_eq!(
+            parse_join_uri("rustmius://join#ticket=XYZ&title=demo&mode=rw"),
+            Some("XYZ".to_string())
+        );
+        assert_eq!(
+            parse_join_uri("https://rustmius.cleboost.com/share/#t=ABC123&mode=ro"),
+            Some("ABC123".to_string())
+        );
+        assert_eq!(parse_join_uri("https://rustmius.cleboost.com/share/"), None);
+        assert_eq!(parse_join_uri("rustmius://join#title=only"), None);
+    }
+
+    #[test]
+    fn ring_buffer_caps_at_limit() {
+        let buf = Arc::new(Mutex::new(Vec::new()));
+        let chunk = vec![b'a'; RING_BUFFER_MAX_BYTES + 128];
+        push_ring(&buf, &chunk);
+        push_ring(&buf, b"TAIL");
+        let guard = buf.lock().unwrap();
+        assert_eq!(guard.len(), RING_BUFFER_MAX_BYTES);
+        assert!(guard.ends_with(b"TAIL"));
+    }
+}

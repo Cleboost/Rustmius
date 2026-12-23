@@ -79,6 +79,7 @@ struct TerminalTab {
     logs: Vec<String>,
     terminal: TerminalState,
     ssh: SshSession,
+    share_host: Option<crate::core::multiplayer::ShareHost>,
 }
 
 pub struct RustmiusApp {
@@ -266,6 +267,7 @@ impl RustmiusApp {
             logs: vec![initial_log],
             terminal: TerminalState::new(cols, rows),
             ssh,
+            share_host: None,
         });
         self.active = ActiveTab::Session(id);
     }
@@ -305,6 +307,9 @@ impl RustmiusApp {
                         os_updates.push((tab.host_id, os));
                     }
                     SshEvent::Output(bytes) => {
+                        if let Some(host) = &tab.share_host {
+                            host.broadcast_output(&bytes);
+                        }
                         tab.state.on_connected();
                         tab.terminal.feed_bytes(&bytes);
                         for term_evt in tab.terminal.drain_events() {
@@ -545,6 +550,30 @@ impl eframe::App for RustmiusApp {
             TitlebarAction::Select(ActiveTab::Settings) => self.settings_modal.open = true,
             TitlebarAction::Select(tab) => self.active = tab,
             TitlebarAction::CloseSession(id) => self.close_session(id),
+            TitlebarAction::CopyShareLink(id) => {
+                if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
+                    if let Some(host) = &tab.share_host {
+                        ctx.copy_text(host.share_url.clone());
+                    } else {
+                        let title = tab.title.clone();
+                        let cmd_tx = tab.ssh.cmd_tx.clone();
+                        match self.rt.block_on(crate::core::multiplayer::start_host(
+                            title,
+                            crate::core::multiplayer::ShareMode::Rw,
+                            cmd_tx,
+                        )) {
+                            Ok(host) => {
+                                ctx.copy_text(host.share_url.clone());
+                                tab.logs.push(format!("Sharing enabled: {}", host.share_url));
+                                tab.share_host = Some(host);
+                            }
+                            Err(e) => {
+                                tab.logs.push(format!("Failed to start sharing: {e:#}"));
+                            }
+                        }
+                    }
+                }
+            }
             TitlebarAction::None => {}
         }
 
