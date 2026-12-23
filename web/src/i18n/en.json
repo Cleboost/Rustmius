@@ -1,0 +1,236 @@
+{
+  "a11y": {
+    "skip": "Skip to content",
+    "language": "Language",
+    "brandHome": "Rustmius — home",
+    "primaryNav": "Primary",
+    "openMenu": "Open menu",
+    "mobileNav": "Mobile",
+    "platforms": "Available platforms",
+    "featureTabs": "Rustmius features",
+    "installPlatforms": "Install platform",
+    "closeMenu": "Close menu",
+    "themeToLight": "Switch to light mode",
+    "themeToDark": "Switch to dark mode",
+    "pauseVideo": "Pause the demo",
+    "playVideo": "Play the demo"
+  },
+  "nav": {
+    "features": "Features",
+    "benchmarks": "Benchmarks",
+    "security": "Security",
+    "install": "Install",
+    "download": "Download"
+  },
+  "hero": {
+    "title": "A native SSH client",
+    "lede": "100% native, 100% local. Hosts, terminal, keys and SFTP in one window.",
+    "viewSource": "View source",
+    "demoLabel": "Interactive replica of the Rustmius window",
+    "demoHint": "Replica of the app. Click it to take control.",
+    "demoUser": "Your turn: open a host, type help, drag a file.",
+    "demoHosts": "Hosts",
+    "demoConnect": "Connection",
+    "demoTerminal": "Terminal",
+    "demoSftp": "SFTP",
+    "noteOpen": "Open source, AGPL-3.0-or-later",
+    "noteAccount": "No account required"
+  },
+  "promise": {
+    "label": "What Rustmius is",
+    "native": {
+      "title": "100% native",
+      "desc": "One Rust binary of 17.6 MB and a single process. No browser hidden inside."
+    },
+    "local": {
+      "title": "100% local",
+      "desc": "Your hosts and keys stay on your disk. No account and no telemetry. Sync is up to you."
+    },
+    "multi": {
+      "title": "Multiplayer, when you want it",
+      "desc": "Share a terminal with a link, straight from one computer to the other."
+    }
+  },
+  "features": {
+    "title": "The whole session, in one window.",
+    "tab1": {
+      "title": "A terminal that keeps up",
+      "desc": "256 colors, Braille graphs, clickable links, safe multi-line paste and copy on select."
+    },
+    "tab2": {
+      "title": "Keys, generated or imported",
+      "desc": "Ed25519, ECDSA and RSA. Passphrases, SHA-256 fingerprints and a public key you can copy."
+    },
+    "tab3": {
+      "title": "Two panes, drag and drop",
+      "desc": "Local and remote SFTP side by side. Move files across, rename them, set permissions."
+    },
+    "tab4": {
+      "title": "Sync encrypted, or not at all",
+      "desc": "An optional private GitHub Gist, encrypted locally with AES-256-GCM and Argon2id."
+    },
+    "altTerminal": "Rustmius terminal running btop over an SSH session.",
+    "altKeychain": "Rustmius keychain with an Ed25519 and an ECDSA key.",
+    "altSftp": "Rustmius SFTP with a local and a remote pane, an archive being uploaded.",
+    "altSync": "Rustmius Sync Vault settings using an encrypted private GitHub Gist."
+  },
+  "multiplayer": {
+    "title": "Terminal multiplayer",
+    "beta": "Beta",
+    "lede": "Still local, just not alone. Invite someone into the session you already have open.",
+    "note": "Coming after version 3.3.0. If a direct connection is blocked, encrypted traffic can pass through a public relay.",
+    "alt": "Rustmius sharing a terminal: the Multiplayer panel lists the host and a read-only guest, with a button to stop sharing.",
+    "item1": {
+      "title": "One link to join",
+      "desc": "Your guest opens it in Rustmius. Nobody gets in until you accept."
+    },
+    "item2": {
+      "title": "You choose who types",
+      "desc": "Read-only or read-write, guest by guest. Stop sharing whenever you want."
+    },
+    "item3": {
+      "title": "From computer to computer",
+      "desc": "A peer-to-peer connection, with no account to create."
+    },
+    "betaHint": "Beta feature: may have bugs or change."
+  },
+  "teaser": {
+    "title": "Measured on the same machine.",
+    "lede": "Rustmius 3.3.0 vs Termius 9.43.1: 24.8× smaller on disk and 5.3× less memory at idle. With 10 tabs open, the memory gap is 1.8×.",
+    "cta": "Open the benchmark report"
+  },
+  "security": {
+    "title": "Local by default.",
+    "lede": "No account. No mandatory cloud. The vault is a file on your machine; sync is optional and encrypted before it leaves.",
+    "item1": {
+      "title": "Local vault",
+      "desc": "Hosts, keys and settings stay on your disk. The file is not encrypted: turn on disk encryption."
+    },
+    "item2": {
+      "title": "Host keys, verified",
+      "desc": "SHA-256 fingerprints on first contact, stored in known_hosts."
+    },
+    "item3": {
+      "title": "Encrypted sync",
+      "desc": "AES-256-GCM and Argon2id before upload to a private GitHub Gist."
+    },
+    "item4": {
+      "title": "Open source",
+      "desc": "AGPL-3.0-or-later. The code is on GitHub."
+    },
+    "altKnownHosts": "Rustmius Known Hosts screen listing verified hosts and their SHA-256 fingerprints."
+  },
+  "install": {
+    "title": "Install, then connect.",
+    "lede": "One native binary. Packages for Arch Linux and Nix, plus builds for macOS and Windows.",
+    "version": "Version 3.3.0",
+    "allReleases": "all releases and checksums",
+    "dlLinux": "Linux binary",
+    "dlDebian": "Debian package",
+    "noteMac": "Builds for both Mac architectures.",
+    "dlMacArm": "macOS · Apple silicon",
+    "dlMacIntel": "macOS · Intel",
+    "noteWindows": "Build for 64-bit Windows.",
+    "dlWindows": "Windows",
+    "recommended": "Recommended",
+    "run": "Run the binary"
+  },
+  "common": {
+    "copy": "Copy",
+    "copied": "Copied",
+    "selected": "Selected"
+  },
+  "opensource": {
+    "titleLead": "Open source,",
+    "license": "AGPL-3.0-or-later",
+    "lede": "Rustmius is free software. The client, the benchmark scripts and the issue tracker are on GitHub.",
+    "readSource": "Read the source",
+    "releases": "Releases",
+    "altLogo": "Rustmius logo: a dark gear with a white prompt and a blue cursor."
+  },
+  "footer": {
+    "tagline": "A native SSH client, written in Rust.",
+    "product": "Product",
+    "project": "Project",
+    "source": "Source",
+    "releases": "Releases",
+    "issues": "Issues",
+    "roadmap": "Roadmap",
+    "details": "Details",
+    "benchmarkReport": "Benchmark report",
+    "benchmarkMethod": "Benchmark method",
+    "license": "AGPL-3.0-or-later",
+    "copyright": "© 2026 Rustmius contributors. Not affiliated with Termius; Termius is a trademark of its owner.",
+    "designLabel": "Design:"
+  },
+  "bench": {
+    "kicker": "Benchmark report",
+    "pageTitle": "Measured on the same machine.",
+    "lede": "Rustmius 3.3.0 against Termius 9.43.1. One Linux machine, one local SSH server, the same workloads.",
+    "runLink": "run 2026-12-22_initial",
+    "installSize": "Install size",
+    "diskValue": "24.8",
+    "smallerOnDisk": "smaller on disk",
+    "diskPair": "17.57 MB vs 436.49 MB · 1 file vs 185",
+    "statMemoryLabel": "Memory at idle",
+    "statMemoryRatio": "5.3×",
+    "statMemoryNote": "lower, PSS",
+    "statMemoryPair": "113.62 vs 601.07 MB",
+    "statProcLabel": "Processes",
+    "statProcRatio": "11×",
+    "statProcNote": "fewer",
+    "statProcPair": "1 vs 11, in every scenario",
+    "keyMetrics": "Key metrics",
+    "lowerIsBetter": "lower is better",
+    "tableCaption": "Comparison of Rustmius 3.3.0 and Termius 9.43.1 on disk, idle and 10 open SSH tab scenarios.",
+    "tableMetric": "Metric",
+    "tableResult": "Result",
+    "groupFootprint": "Footprint",
+    "metricInstallSize": "Install size",
+    "resultDiskSize": "24.8× smaller",
+    "metricFiles": "Files on disk",
+    "resultFiles": "185× fewer",
+    "groupIdle": "Idle — no SSH sessions",
+    "metricPss": "Memory, PSS",
+    "resultIdlePss": "5.3× lower",
+    "metricRss": "Memory, RSS",
+    "resultIdleRss": "6.5× lower",
+    "metricProcesses": "Processes",
+    "resultIdleProcesses": "11× fewer",
+    "group10Tabs": "10 SSH tabs",
+    "result10Pss": "1.8× lower",
+    "result10Rss": "2.7× lower",
+    "conditions": "AMD Ryzen 7 5800H · NixOS 27.05 · kernel 7.3.9-xanmod1 · Wayland · local SSH server at 127.0.0.1:2222 · 10 s samples",
+    "pssExplanation": "is proportional set size: shared pages are split between processes, so the total is not double-counted across the app's process tree.",
+    "rssExplanation": "is resident set size summed over the process tree.",
+    "lowerSentence": "Lower is better.",
+    "method": "Method",
+    "rawReport": "Raw report",
+    "history": "Run history",
+    "cpuNote": "CPU is not shown: the current script reports an average since launch, not real idle usage. It will be measured again."
+  },
+  "meta": {
+    "home": {
+      "title": "Rustmius",
+      "description": "A fast, local-first SSH client for Linux, macOS and Windows. Hosts, terminal, keychain and SFTP in one native Rust window. Open source, AGPL-3.0-or-later."
+    },
+    "benchmarks": {
+      "title": "Benchmarks — Rustmius",
+      "description": "Rustmius 3.3.0 vs Termius 9.43.1: disk, idle memory and 10-tab costs, measured on the same machine."
+    },
+    "share": {
+      "title": "Shared terminal — Rustmius",
+      "description": "Open a terminal shared with you in Rustmius."
+    }
+  },
+  "download": {
+    "linux": "Download for Linux",
+    "windows": "Download for Windows",
+    "macos": "Download for macOS",
+    "whichMac": "Which Mac do you have?",
+    "mac_arm64": "Apple silicon",
+    "mac_arm64_hint": "M1 or later",
+    "mac_x86_64": "Intel",
+    "mac_x86_64_hint": "2020 or earlier"
+  }
+}

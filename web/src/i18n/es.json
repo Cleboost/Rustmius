@@ -1,0 +1,236 @@
+{
+  "a11y": {
+    "skip": "Saltar al contenido",
+    "language": "Idioma",
+    "brandHome": "Rustmius — inicio",
+    "primaryNav": "Principal",
+    "openMenu": "Abrir menú",
+    "mobileNav": "Móvil",
+    "platforms": "Plataformas disponibles",
+    "featureTabs": "Funciones de Rustmius",
+    "installPlatforms": "Plataforma de instalación",
+    "closeMenu": "Cerrar menú",
+    "themeToLight": "Cambiar a modo claro",
+    "themeToDark": "Cambiar a modo oscuro",
+    "pauseVideo": "Pausar la demo",
+    "playVideo": "Reproducir la demo"
+  },
+  "nav": {
+    "features": "Funciones",
+    "benchmarks": "Benchmarks",
+    "security": "Seguridad",
+    "install": "Instalar",
+    "download": "Descargar"
+  },
+  "hero": {
+    "title": "Un cliente SSH nativo",
+    "lede": "100 % nativo, 100 % local. Hosts, terminal, claves y SFTP en una sola ventana.",
+    "viewSource": "Ver código fuente",
+    "demoLabel": "Réplica interactiva de la ventana de Rustmius",
+    "demoHint": "Réplica de la aplicación. Haz clic para tomar el control.",
+    "demoUser": "Tu turno: abre un host, escribe help, arrastra un archivo.",
+    "demoHosts": "Hosts",
+    "demoConnect": "Conexión",
+    "demoTerminal": "Terminal",
+    "demoSftp": "SFTP",
+    "noteOpen": "Código abierto, AGPL-3.0-or-later",
+    "noteAccount": "No requiere cuenta"
+  },
+  "promise": {
+    "label": "Qué es Rustmius",
+    "native": {
+      "title": "100 % nativo",
+      "desc": "Un solo binario de Rust de 17,6 MB y un solo proceso. Sin navegador escondido dentro."
+    },
+    "local": {
+      "title": "100 % local",
+      "desc": "Tus hosts y claves se quedan en tu disco. Sin cuenta y sin telemetría. La sincronización la decides tú."
+    },
+    "multi": {
+      "title": "Multijugador, si quieres",
+      "desc": "Comparte una terminal con un enlace, directamente de un ordenador a otro."
+    }
+  },
+  "features": {
+    "title": "Toda la sesión, en una sola ventana.",
+    "tab1": {
+      "title": "Una terminal que aguanta el ritmo",
+      "desc": "256 colores, gráficos Braille, enlaces clicables, pegado multilínea seguro y copiar al seleccionar."
+    },
+    "tab2": {
+      "title": "Claves generadas o importadas",
+      "desc": "Ed25519, ECDSA y RSA. Frases de paso, huellas SHA-256 y una clave pública para copiar."
+    },
+    "tab3": {
+      "title": "Dos paneles, arrastrar y soltar",
+      "desc": "SFTP local y remoto, lado a lado. Mueve archivos, cámbiales el nombre y ajusta los permisos."
+    },
+    "tab4": {
+      "title": "Sincronización cifrada, o nada",
+      "desc": "Un Gist privado de GitHub, opcional, cifrado localmente con AES-256-GCM y Argon2id."
+    },
+    "altTerminal": "Terminal de Rustmius con btop en una sesión SSH.",
+    "altKeychain": "Llavero de Rustmius con una clave Ed25519 y una ECDSA.",
+    "altSftp": "SFTP en Rustmius: un panel local, uno remoto y un archivo subiendo.",
+    "altSync": "Ajustes de la bóveda de sincronización de Rustmius con un Gist privado de GitHub cifrado."
+  },
+  "multiplayer": {
+    "title": "Terminal multijugador",
+    "beta": "Beta",
+    "lede": "Sigue siendo local, pero acompañado. Invita a alguien a la sesión que ya tienes abierta.",
+    "note": "Disponible después de la versión 3.3.0. Si la conexión directa está bloqueada, el tráfico cifrado puede pasar por un relé público.",
+    "alt": "Rustmius comparte una terminal: el panel Multiplayer muestra el anfitrión, un invitado de solo lectura y un botón para dejar de compartir.",
+    "item1": {
+      "title": "Un enlace para unirse",
+      "desc": "Tu invitado lo abre en Rustmius. Nadie entra sin tu permiso."
+    },
+    "item2": {
+      "title": "Tú eliges quién escribe",
+      "desc": "Solo lectura o escritura, invitado por invitado. Deja de compartir cuando quieras."
+    },
+    "item3": {
+      "title": "De ordenador a ordenador",
+      "desc": "Una conexión entre pares, sin crear ninguna cuenta."
+    },
+    "betaHint": "Función beta: puede tener errores o cambiar."
+  },
+  "teaser": {
+    "title": "Medido en la misma máquina.",
+    "lede": "Rustmius 3.3.0 frente a Termius 9.43.1: 24,8× más pequeño en disco y 5,3× menos memoria en reposo. Con 10 pestañas abiertas, la diferencia de memoria es de 1,8×.",
+    "cta": "Abrir el informe de rendimiento"
+  },
+  "security": {
+    "title": "Local por defecto.",
+    "lede": "Sin cuenta. Sin nube obligatoria. La bóveda es un archivo en tu máquina; la sincronización es opcional y se cifra antes de salir.",
+    "item1": {
+      "title": "Bóveda local",
+      "desc": "Hosts, claves y ajustes se quedan en tu disco. El archivo no está cifrado: activa el cifrado del disco."
+    },
+    "item2": {
+      "title": "Claves de host verificadas",
+      "desc": "Huellas SHA-256 en el primer contacto, guardadas en known_hosts."
+    },
+    "item3": {
+      "title": "Sincronización cifrada",
+      "desc": "AES-256-GCM y Argon2id antes de subir a un Gist privado de GitHub."
+    },
+    "item4": {
+      "title": "Código abierto",
+      "desc": "AGPL-3.0-or-later. El código está en GitHub."
+    },
+    "altKnownHosts": "Pantalla de hosts conocidos de Rustmius con hosts verificados y sus huellas SHA-256."
+  },
+  "install": {
+    "title": "Instala y conecta.",
+    "lede": "Un único binario nativo. Paquetes para Arch Linux y Nix, además de compilaciones para macOS y Windows.",
+    "version": "Versión 3.3.0",
+    "allReleases": "todas las versiones y sumas de comprobación",
+    "dlLinux": "Binario Linux",
+    "dlDebian": "Paquete Debian",
+    "noteMac": "Compilaciones para ambas arquitecturas de Mac.",
+    "dlMacArm": "macOS · Apple silicon",
+    "dlMacIntel": "macOS · Intel",
+    "noteWindows": "Compilación para Windows de 64 bits.",
+    "dlWindows": "Windows",
+    "recommended": "Recomendado",
+    "run": "Ejecutar el binario"
+  },
+  "common": {
+    "copy": "Copiar",
+    "copied": "Copiado",
+    "selected": "Seleccionado"
+  },
+  "opensource": {
+    "titleLead": "Código abierto,",
+    "license": "AGPL-3.0-or-later",
+    "lede": "Rustmius es software libre. El cliente, los scripts de rendimiento y el gestor de incidencias están en GitHub.",
+    "readSource": "Leer el código fuente",
+    "releases": "Versiones",
+    "altLogo": "Logotipo de Rustmius: un engranaje oscuro con un símbolo de terminal blanco y un cursor azul."
+  },
+  "footer": {
+    "tagline": "Un cliente SSH nativo, escrito en Rust.",
+    "product": "Producto",
+    "project": "Proyecto",
+    "source": "Código fuente",
+    "releases": "Versiones",
+    "issues": "Incidencias",
+    "roadmap": "Hoja de ruta",
+    "details": "Detalles",
+    "benchmarkReport": "Informe de rendimiento",
+    "benchmarkMethod": "Método de rendimiento",
+    "license": "AGPL-3.0-or-later",
+    "copyright": "© 2026 colaboradores de Rustmius. Sin afiliación con Termius; Termius es una marca de su propietario.",
+    "designLabel": "Diseño:"
+  },
+  "bench": {
+    "kicker": "Informe de rendimiento",
+    "pageTitle": "Medido en la misma máquina.",
+    "lede": "Rustmius 3.3.0 frente a Termius 9.43.1. Una máquina Linux, un servidor SSH local, las mismas cargas de trabajo.",
+    "runLink": "ejecución 2026-12-22_initial",
+    "installSize": "Tamaño de instalación",
+    "diskValue": "24,8",
+    "smallerOnDisk": "más pequeño en disco",
+    "diskPair": "17,57 MB frente a 436,49 MB · 1 archivo frente a 185",
+    "statMemoryLabel": "Memoria en reposo",
+    "statMemoryRatio": "5,3×",
+    "statMemoryNote": "menos, PSS",
+    "statMemoryPair": "113,62 frente a 601,07 MB",
+    "statProcLabel": "Procesos",
+    "statProcRatio": "11×",
+    "statProcNote": "menos",
+    "statProcPair": "1 frente a 11, en todos los escenarios",
+    "keyMetrics": "Métricas clave",
+    "lowerIsBetter": "cuanto más bajo, mejor",
+    "tableCaption": "Comparación de Rustmius 3.3.0 y Termius 9.43.1 en disco, en reposo y con 10 pestañas SSH abiertas.",
+    "tableMetric": "Métrica",
+    "tableResult": "Resultado",
+    "groupFootprint": "Espacio en disco",
+    "metricInstallSize": "Tamaño de instalación",
+    "resultDiskSize": "24,8× más pequeño",
+    "metricFiles": "Archivos en disco",
+    "resultFiles": "185× menos",
+    "groupIdle": "En reposo — sin sesiones SSH",
+    "metricPss": "Memoria, PSS",
+    "resultIdlePss": "5,3× menos",
+    "metricRss": "Memoria, RSS",
+    "resultIdleRss": "6,5× menos",
+    "metricProcesses": "Procesos",
+    "resultIdleProcesses": "11× menos",
+    "group10Tabs": "10 pestañas SSH",
+    "result10Pss": "1,8× menos",
+    "result10Rss": "2,7× menos",
+    "conditions": "AMD Ryzen 7 5800H · NixOS 27.05 · kernel 7.3.9-xanmod1 · Wayland · servidor SSH local en 127.0.0.1:2222 · muestras de 10 s",
+    "pssExplanation": "es el tamaño proporcional: las páginas compartidas se reparten entre los procesos, de modo que el total no se cuenta dos veces en el árbol de procesos de la aplicación.",
+    "rssExplanation": "es el tamaño residente, sumado en todo el árbol de procesos.",
+    "lowerSentence": "Cuanto más bajo, mejor.",
+    "method": "Método",
+    "rawReport": "Informe sin procesar",
+    "history": "Historial de ejecuciones",
+    "cpuNote": "No se muestra la CPU: el script actual da una media desde el inicio, no el uso real en reposo. Se volverá a medir."
+  },
+  "meta": {
+    "home": {
+      "title": "Rustmius",
+      "description": "Un cliente SSH rápido, con prioridad local, para Linux, macOS y Windows. Hosts, terminal, llavero y SFTP en una sola ventana nativa en Rust. Código abierto, AGPL-3.0-or-later."
+    },
+    "benchmarks": {
+      "title": "Benchmarks — Rustmius",
+      "description": "Rustmius 3.3.0 frente a Termius 9.43.1: disco, memoria en reposo y coste de 10 pestañas, medidos en la misma máquina."
+    },
+    "share": {
+      "title": "Terminal compartida — Rustmius",
+      "description": "Abre en Rustmius una terminal compartida contigo."
+    }
+  },
+  "download": {
+    "linux": "Descargar para Linux",
+    "windows": "Descargar para Windows",
+    "macos": "Descargar para macOS",
+    "whichMac": "¿Qué Mac tienes?",
+    "mac_arm64": "Apple silicon",
+    "mac_arm64_hint": "M1 o posterior",
+    "mac_x86_64": "Intel",
+    "mac_x86_64_hint": "2020 o anterior"
+  }
+}

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { RouterLink } from 'vue-router'
+import PageLink from '../components/PageLink.vue'
 
 interface DecodedTicket {
   title: string
@@ -116,11 +116,14 @@ onMounted(() => {
 </script>
 
 <template>
-  <main class="container share-wrap">
+  <main id="main" class="share-wrap">
     <section v-if="parsed.status === 'valid'" class="share-card">
-      <div class="share-icon">🔗</div>
+      <div class="share-mark">
+        <img class="on-dark" src="../assets/images/logo-mark-dark.svg" alt="" width="64" height="64" />
+        <img class="on-light" src="../assets/images/logo-mark.svg" alt="" width="64" height="64" />
+      </div>
       <h1>{{ heading }}</h1>
-      <p class="status-text">
+      <p class="share-text">
         We attempted to open Rustmius using the encrypted link fragment. Nothing
         in this link after <code>#</code> is sent to any server. If Rustmius did
         not open automatically, click <strong>Open in Rustmius</strong> below
@@ -128,18 +131,18 @@ onMounted(() => {
       </p>
 
       <div class="share-meta">
-        <span v-if="parsed.title" class="badge">{{ parsed.title }}</span>
+        <span v-if="parsed.title" class="share-tag">{{ parsed.title }}</span>
         <span
-          class="badge"
-          :class="parsed.mode === 'rw' ? 'badge-rw' : 'badge-ro'"
+          class="share-tag"
+          :class="parsed.mode === 'rw' ? 'share-tag-rw' : 'share-tag-ro'"
         >
           {{ parsed.mode === 'rw' ? 'read-write' : 'read-only' }}
         </span>
       </div>
 
       <div class="share-actions">
-        <a class="btn btn-primary" :href="deepLink">Open in Rustmius</a>
-        <button class="btn btn-secondary" type="button" @click="copyDeepLink">
+        <a class="btn btn-primary btn-lg" :href="deepLink">Open in Rustmius</a>
+        <button class="btn btn-outline btn-lg" type="button" @click="copyDeepLink">
           {{ copyLabel }}
         </button>
       </div>
@@ -149,7 +152,7 @@ onMounted(() => {
         <a
           href="https://github.com/Cleboost/Rustmius/releases"
           target="_blank"
-          rel="noreferrer"
+          rel="noopener noreferrer"
         >
           Download the latest release
         </a>
@@ -157,30 +160,36 @@ onMounted(() => {
     </section>
 
     <section v-else-if="parsed.status === 'invalid'" class="share-card">
-      <div class="share-icon">⚠️</div>
+      <div class="share-mark">
+        <img class="on-dark" src="../assets/images/logo-mark-dark.svg" alt="" width="64" height="64" />
+        <img class="on-light" src="../assets/images/logo-mark.svg" alt="" width="64" height="64" />
+      </div>
       <h1>Invalid Sharing Ticket</h1>
-      <p class="status-text" style="margin: 0.75rem 0 1.5rem">
+      <p class="share-text">
         This sharing ticket is malformed or corrupted and cannot be opened. Ask
         the host to copy a fresh share link from their Rustmius tab.
       </p>
       <div class="share-actions">
-        <RouterLink class="btn btn-secondary" to="/">
+        <PageLink class="btn btn-outline btn-lg" to="/">
           Back to rustmius.cleboost.com
-        </RouterLink>
+        </PageLink>
       </div>
     </section>
 
     <section v-else class="share-card">
-      <div class="share-icon">🦀</div>
+      <div class="share-mark">
+        <img class="on-dark" src="../assets/images/logo-mark-dark.svg" alt="" width="64" height="64" />
+        <img class="on-light" src="../assets/images/logo-mark.svg" alt="" width="64" height="64" />
+      </div>
       <h1>Rustmius Terminal Sharing</h1>
-      <p class="status-text" style="margin: 0.75rem 0 1.5rem">
+      <p class="share-text">
         This link is missing a sharing ticket. Ask the host to copy a fresh
         share link from their Rustmius tab.
       </p>
       <div class="share-actions">
-        <RouterLink class="btn btn-secondary" to="/">
+        <PageLink class="btn btn-outline btn-lg" to="/">
           Back to rustmius.cleboost.com
-        </RouterLink>
+        </PageLink>
       </div>
     </section>
   </main>

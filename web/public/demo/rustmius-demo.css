@@ -1,0 +1,71 @@
+/* Rustmius interactive demo. Colours and sizes come from src/ui in the Rustmius repository. */
+@font-face{font-family:"RM Inter";font-weight:400;src:url(assets/inter-regular.woff2) format("woff2")}
+@font-face{font-family:"RM Inter";font-weight:500;src:url(assets/inter-medium.woff2) format("woff2")}
+@font-face{font-family:"RM Inter";font-weight:600;src:url(assets/inter-semibold.woff2) format("woff2")}
+@font-face{font-family:"RM Mono";src:url(assets/hack.woff2) format("woff2")}
+@font-face{font-family:"RM Mono X";src:url(assets/mono-extra.woff2) format("woff2")}
+@font-face{font-family:"RM Braille";src:url(assets/braille.woff2) format("woff2")}
+@font-face{font-family:"RM Icon";src:url(assets/icons.woff2) format("woff2")}
+@font-face{font-family:"RM IconF";src:url(assets/icons-filled.woff2) format("woff2")}
+
+.rm-frame{position:relative;width:100%;aspect-ratio:1000/640;overflow:hidden;border-radius:12px;background:#14171f;contain:layout paint style;text-align:left}
+.rm-cam,.rm-app{position:absolute;left:0;top:0;width:1000px;height:640px;transform-origin:0 0}
+.rm-app{font:400 13px/1 "RM Inter",system-ui,sans-serif;color:#1b2129;background:#e6e8ea;overflow:hidden;user-select:none;-webkit-user-select:none;-webkit-font-smoothing:antialiased}
+.rm-app *{box-sizing:border-box}
+.rm-app :where(div,button){position:absolute}
+.rm-app :where(button){margin:0;padding:0;border:0;background:none;font:inherit;color:inherit;text-align:left;cursor:pointer}
+.rm-app button:focus-visible,.rm-term:focus-visible{outline:2px solid #2496ee;outline-offset:2px}
+.rm-term:focus-visible{outline-offset:-2px}
+.rm-app .t{white-space:nowrap;transform:translateY(-50%);line-height:1.2}
+.rm-app .m{font-weight:500}.rm-app .s{font-weight:600}
+.rm-app .i,.rm-app .f{font-family:"RM Icon";font-weight:400;line-height:1;transform:translate(-50%,-50%);pointer-events:none}
+.rm-app .f{font-family:"RM IconF"}
+
+.rm-bar{left:0;top:0;width:1000px;height:48px;background:linear-gradient(90deg,#242a38,#2e3743 50%,#2a303e);color:#969aa5}
+.rm-tab{top:9px;height:30px;border-radius:6px;background:#2f333e;color:#969aa5;font-weight:500;overflow:hidden;white-space:nowrap}
+.rm-tab:hover{background:#373c48}
+.rm-tab.on{background:#3e434f;color:#e8eaf0}
+.rm-tab .x{left:6px;top:5px;width:20px;height:20px;border-radius:4px;opacity:0}
+.rm-tab.on .x,.rm-tab:hover .x{opacity:1}.rm-tab.on .os,.rm-tab:hover .os{opacity:0}
+.rm-tab .x:hover{background:#4b515e}
+.rm-os{background-size:116.4%;background-position:center;border-radius:8px}
+
+.rm-view{left:0;top:48px;width:1000px;height:592px;overflow:hidden;visibility:hidden}
+.rm-view.on{visibility:visible}
+.rm-side{left:0;top:0;width:184px;height:592px;background:rgba(255,255,255,.09);border-right:1px solid rgba(0,0,0,.063)}
+.rm-nav{left:6px;width:172px;height:34px;border-radius:6px;font-weight:500;color:#24292e}
+.rm-nav:hover{background:rgba(0,0,0,.035)}.rm-nav.on{background:rgba(0,0,0,.063)}
+.rm-head{left:184px;top:0;width:816px;height:106px;background:rgba(255,255,255,.18);border-bottom:1px solid rgba(0,0,0,.063)}
+.rm-page{left:184px;top:0;width:816px;height:592px;visibility:hidden}.rm-view.on .rm-page.on{visibility:visible}
+.rm-card{width:388px;height:64px;border-radius:10px;background:rgba(255,255,255,.63);border:1px solid rgba(0,0,0,.063);transition:background .12s,border-color .12s}
+.rm-card:hover,.rm-card.hot{background:rgba(255,255,255,.86);border-color:rgba(0,0,0,.14)}
+.rm-card .p{opacity:0}.rm-card:hover .p,.rm-card.hot .p{opacity:1}
+.rm-muted{color:#66727a}
+
+.rm-btn{height:36px;border-radius:8px;background:rgba(0,0,0,.078);font-weight:600;text-align:center!important;line-height:36px}
+.rm-btn:hover,.rm-btn.hot{background:rgba(0,0,0,.12)}
+.rm-btn.go{background:#2496ee;color:#fff}.rm-btn.go:hover,.rm-btn.go.hot{background:#1e8ae5}
+.rm-bar{transition:filter .2s}.rm-locked .rm-bar{filter:brightness(.64)}
+.rm-dim{inset:0;background:rgba(0,0,0,.36)}
+.rm-modal{left:240px;top:182px;width:520px;height:270px;border-radius:10px;background:#e8eef1;box-shadow:0 24px 60px rgba(0,0,0,.32)}
+
+.rm-term{left:0;top:0;width:1000px;height:592px;background:#14171f;color:#e6eaf2;font:14px/16.33px "RM Mono","RM Braille","RM Mono X",monospace;cursor:text;overflow:hidden}
+.rm-lines{left:12px;top:11px;width:980px}
+.rm-lines>div{position:relative;height:16.33px;white-space:pre}
+.rm-lines .g{display:inline-block;height:16.33px;overflow:hidden;vertical-align:top}
+.rm-cur{display:inline-block;width:8.43px;height:16.33px;background:#09765b;vertical-align:top}
+.rm-input{position:absolute;left:0;top:0;width:1px;height:1px;opacity:0;border:0;padding:0;font-size:16px}
+
+.rm-pane{top:0;width:500px;height:592px;overflow:hidden}
+.rm-pane.r{left:500px;border-left:1px solid rgba(0,0,0,.063)}
+.rm-row{left:0;width:500px;height:42px}
+.rm-row:hover{background:rgba(0,0,0,.04)}
+.rm-row.sel{background:#2496ee!important;color:#fff}.rm-row.sel .rm-muted{color:rgba(255,255,255,.84)}
+.rm-row.file.l{cursor:grab}
+.rm-drop{left:10px;top:124px;width:480px;height:456px;border-radius:12px;border:2px solid #1b2129;background:rgba(232,238,241,.84);visibility:hidden}
+.rm-ghost{width:220px;height:38px;border-radius:6px;background:#2496ee;color:#fff;pointer-events:none;box-shadow:0 10px 24px rgba(20,60,110,.28)}
+.rm-xfer{left:0;top:556px;width:1000px;height:36px;background:#f2f4f5;border-top:1px solid rgba(0,0,0,.063)}
+.rm-ptr{position:absolute;left:0;top:0;width:26px;height:30px;pointer-events:none;z-index:9;filter:drop-shadow(0 3px 5px rgba(0,0,0,.35))}
+.rm-ring{position:absolute;left:0;top:0;width:44px;height:44px;margin:-22px;border-radius:50%;border:2px solid #2496ee;pointer-events:none;opacity:0;z-index:8}
+.rm-film .rm-app *{transition:none!important}
+.rm-film{background:none}

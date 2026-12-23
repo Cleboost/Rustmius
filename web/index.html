@@ -3,11 +3,34 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Rustmius — Fast, native, open-source SSH client</title>
+    <title>Rustmius</title>
     <meta
       name="description"
-      content="Fast, native, open-source SSH client and host manager built in pure Rust with egui, russh, and alacritty_terminal."
+      content="A fast, local-first SSH client for Linux, macOS and Windows. Hosts, terminal, keychain and SFTP in one native Rust window. Open source, AGPL-3.0-or-later."
     />
+    <meta name="theme-color" content="#0e1217" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      /* Before the first paint, so a light theme never flashes dark. */
+      try {
+        var storedTheme = localStorage.getItem('rustmius-theme')
+        if (storedTheme === 'light' || storedTheme === 'dark') {
+          document.documentElement.dataset.theme = storedTheme
+        }
+      } catch (error) {}
+    </script>
+    <meta property="og:site_name" content="Rustmius" />
+    <meta property="og:title" content="Rustmius — A native SSH client, written in Rust" />
+    <meta
+      property="og:description"
+      content="Hosts, terminal, keychain and SFTP in one native Rust window. Open source, AGPL-3.0-or-later."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="https://rustmius.cleboost.com/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" type="image/svg+xml" href="/logo-mark.svg" />
   </head>
   <body>
     <div id="app"></div>
