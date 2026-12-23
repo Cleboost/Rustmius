@@ -789,20 +789,145 @@ pub fn render_titlebar(
                         });
                     }
 
-                    ui.add_space(12.0);
-                    ui.vertical_centered(|ui| {
-                        ui.label(
-                            egui::RichText::new("Copy link to share this terminal session.")
-                                .font(theme::medium(12.5))
-                                .color(Color32::from_rgb(0x7B, 0x80, 0x92)),
-                        );
-                        ui.add_space(2.0);
-                        ui.label(
-                            egui::RichText::new("People who join will be visible here")
-                                .font(theme::medium(12.5))
-                                .color(Color32::from_rgb(0x7B, 0x80, 0x92)),
-                        );
-                    });
+                    let peers_key = egui::Id::unique(("titlebar_share_peers", sid));
+                    let connected_peers: Vec<(String, Option<String>)> = ctx
+                        .data(|d| d.get_temp(peers_key))
+                        .unwrap_or_default();
+
+                    if connected_peers.is_empty() {
+                        ui.add_space(12.0);
+                        ui.vertical_centered(|ui| {
+                            ui.label(
+                                egui::RichText::new("Copy link to share this terminal session.")
+                                    .font(theme::medium(12.5))
+                                    .color(Color32::from_rgb(0x7B, 0x80, 0x92)),
+                            );
+                            ui.add_space(2.0);
+                            ui.label(
+                                egui::RichText::new("People who join will be visible here")
+                                    .font(theme::medium(12.5))
+                                    .color(Color32::from_rgb(0x7B, 0x80, 0x92)),
+                            );
+                        });
+                    } else {
+                        for (peer_nick, peer_gh) in connected_peers {
+                            ui.add_space(8.0);
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 10.0;
+                                let (av_r, _) =
+                                    ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
+                                let draw_initial = |ui: &egui::Ui| {
+                                    ui.painter().rect_filled(
+                                        av_r,
+                                        CornerRadius::same(7),
+                                        Color32::from_rgb(0x2E, 0x3A, 0x52),
+                                    );
+                                    let initial = peer_nick
+                                        .chars()
+                                        .next()
+                                        .map(|c| c.to_ascii_uppercase().to_string())
+                                        .unwrap_or_else(|| "?".to_string());
+                                    ui.painter().text(
+                                        av_r.center(),
+                                        Align2::CENTER_CENTER,
+                                        initial,
+                                        theme::medium(12.5),
+                                        Color32::WHITE,
+                                    );
+                                };
+                                if let Some(gh) = peer_gh {
+                                    let avatar_key =
+                                        egui::Id::unique(("gh_avatar_tex", gh.clone()));
+                                    let avatar_state: Option<Result<egui::TextureHandle, ()>> =
+                                        ctx.data(|d| d.get_temp(avatar_key));
+                                    match avatar_state {
+                                        Some(Ok(tex)) => {
+                                            egui::Image::new(&tex)
+                                                .fit_to_exact_size(vec2(26.0, 26.0))
+                                                .corner_radius(CornerRadius::same(7))
+                                                .paint_at(ui, av_r);
+                                        }
+                                        None => {
+                                            ctx.data_mut(|d| {
+                                                d.insert_temp::<Result<egui::TextureHandle, ()>>(
+                                                    avatar_key,
+                                                    Err(()),
+                                                );
+                                            });
+                                            let ctx_bg = ctx.clone();
+                                            let gh_bg = gh.clone();
+                                            std::thread::spawn(move || {
+                                                let url = format!(
+                                                    "https://github.com/{gh_bg}.png?size=64"
+                                                );
+                                                let Ok(rt) =
+                                                    tokio::runtime::Builder::new_current_thread()
+                                                        .enable_all()
+                                                        .build()
+                                                else {
+                                                    return;
+                                                };
+                                                let bytes = rt.block_on(async {
+                                                    reqwest::get(&url)
+                                                        .await
+                                                        .ok()?
+                                                        .bytes()
+                                                        .await
+                                                        .ok()
+                                                });
+                                                let Some(bytes) = bytes else { return };
+                                                let Ok(img) = image::load_from_memory(&bytes)
+                                                else {
+                                                    return;
+                                                };
+                                                let rgba = img.to_rgba8();
+                                                let size = [
+                                                    rgba.width() as usize,
+                                                    rgba.height() as usize,
+                                                ];
+                                                let color_img =
+                                                    egui::ColorImage::from_rgba_unmultiplied(
+                                                        size,
+                                                        rgba.as_raw(),
+                                                    );
+                                                let tex = ctx_bg.load_texture(
+                                                    format!("gh_avatar_{gh_bg}"),
+                                                    color_img,
+                                                    egui::TextureOptions::LINEAR,
+                                                );
+                                                ctx_bg.data_mut(|d| {
+                                                    d.insert_temp::<Result<egui::TextureHandle, ()>>(
+                                                        avatar_key,
+                                                        Ok(tex),
+                                                    );
+                                                });
+                                                ctx_bg.request_repaint();
+                                            });
+                                            draw_initial(ui);
+                                        }
+                                        Some(Err(())) => draw_initial(ui),
+                                    }
+                                } else {
+                                    draw_initial(ui);
+                                }
+                                ui.label(
+                                    egui::RichText::new(&peer_nick)
+                                        .font(theme::medium(13.0))
+                                        .color(theme::TOPBAR_TEXT),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.label(
+                                            egui::RichText::new("Guest")
+                                                .font(theme::medium(11.0))
+                                                .color(Color32::from_rgb(0x6B, 0x72, 0x80)),
+                                        );
+                                    },
+                                );
+                            });
+                        }
+                    }
                     ui.add_space(6.0);
                 });
             });

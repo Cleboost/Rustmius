@@ -324,31 +324,223 @@ impl RustmiusApp {
         let session_title = front.session_title.clone();
         let mut decision: Option<bool> = None;
 
-        egui::Window::new("Join request")
-            .collapsible(false)
-            .resizable(false)
+        // Dim backdrop
+        let screen = ctx.content_rect();
+        egui::Area::new(egui::Id::unique("join_request_backdrop"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let (_, _) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
+                ui.painter().rect_filled(
+                    screen,
+                    egui::CornerRadius::ZERO,
+                    egui::Color32::from_black_alpha(140),
+                );
+            });
+
+        egui::Area::new(egui::Id::unique("join_request_modal"))
+            .order(egui::Order::Tooltip)
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
-                ui.set_width(320.0);
-                if let Some(gh) = &github_username {
-                    ui.label(format!(
-                        "{nickname} (@{gh}) wants to join \"{session_title}\"."
-                    ));
-                    ui.label(
-                        egui::RichText::new(crate::core::multiplayer::github_avatar_url(gh))
-                            .small(),
+                let frame = egui::Frame::NONE
+                    .fill(egui::Color32::from_rgb(0x23, 0x26, 0x31))
+                    .stroke(egui::Stroke::new(
+                        1.0,
+                        egui::Color32::from_rgb(0x36, 0x3A, 0x48),
+                    ))
+                    .corner_radius(egui::CornerRadius::same(12))
+                    .inner_margin(egui::Margin::same(18));
+                frame.show(ui, |ui| {
+                    ui.set_width(340.0);
+
+                    // Header
+                    ui.horizontal(|ui| {
+                        let (icon_r, _) =
+                            ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                        crate::ui::icons::paint(
+                            ui.painter(),
+                            icon_r.center(),
+                            crate::ui::icons::regular::SHARE_FAT,
+                            14.0,
+                            theme::TOPBAR_MUTED,
+                            crate::ui::icons::IconStyle::Regular,
+                        );
+                        ui.label(
+                            egui::RichText::new("Join request")
+                                .font(theme::medium(14.0))
+                                .color(theme::TOPBAR_TEXT),
+                        );
+                    });
+
+                    ui.add_space(12.0);
+                    let div_y = ui.cursor().top();
+                    let div_rect = egui::Rect::from_min_max(
+                        egui::pos2(ui.max_rect().left(), div_y),
+                        egui::pos2(ui.max_rect().right(), div_y + 1.0),
                     );
-                } else {
-                    ui.label(format!("{nickname} wants to join \"{session_title}\"."));
-                }
-                ui.add_space(12.0);
-                ui.horizontal(|ui| {
-                    if ui.button("Accept").clicked() {
-                        decision = Some(true);
-                    }
-                    if ui.button("Reject").clicked() {
-                        decision = Some(false);
-                    }
+                    ui.painter().rect_filled(
+                        div_rect,
+                        egui::CornerRadius::ZERO,
+                        egui::Color32::from_rgb(0x32, 0x36, 0x43),
+                    );
+                    ui.add_space(14.0);
+
+                    // Participant row: avatar + nickname + session title
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 12.0;
+                        let (av_r, _) =
+                            ui.allocate_exact_size(egui::vec2(42.0, 42.0), egui::Sense::hover());
+                        let draw_initial = |ui: &egui::Ui| {
+                            ui.painter().rect_filled(
+                                av_r,
+                                egui::CornerRadius::same(10),
+                                egui::Color32::from_rgb(0x2E, 0x3A, 0x52),
+                            );
+                            let initial = nickname
+                                .chars()
+                                .next()
+                                .map(|c| c.to_ascii_uppercase().to_string())
+                                .unwrap_or_else(|| "?".to_string());
+                            ui.painter().text(
+                                av_r.center(),
+                                egui::Align2::CENTER_CENTER,
+                                initial,
+                                theme::medium(18.0),
+                                egui::Color32::WHITE,
+                            );
+                        };
+                        if let Some(gh) = &github_username {
+                            let avatar_key = egui::Id::unique(("gh_avatar_tex", gh.clone()));
+                            let state: Option<Result<egui::TextureHandle, ()>> =
+                                ctx.data(|d| d.get_temp(avatar_key));
+                            match state {
+                                Some(Ok(tex)) => {
+                                    egui::Image::new(&tex)
+                                        .fit_to_exact_size(egui::vec2(42.0, 42.0))
+                                        .corner_radius(egui::CornerRadius::same(10))
+                                        .paint_at(ui, av_r);
+                                }
+                                None => {
+                                    ctx.data_mut(|d| {
+                                        d.insert_temp::<Result<egui::TextureHandle, ()>>(
+                                            avatar_key,
+                                            Err(()),
+                                        );
+                                    });
+                                    let ctx_bg = ctx.clone();
+                                    let gh_bg = gh.clone();
+                                    std::thread::spawn(move || {
+                                        let url =
+                                            crate::core::multiplayer::github_avatar_url(&gh_bg);
+                                        let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                                            .enable_all()
+                                            .build()
+                                        else {
+                                            return;
+                                        };
+                                        let bytes = rt.block_on(async {
+                                            reqwest::get(&url).await.ok()?.bytes().await.ok()
+                                        });
+                                        let Some(bytes) = bytes else { return };
+                                        let Ok(img) = image::load_from_memory(&bytes) else {
+                                            return;
+                                        };
+                                        let rgba = img.to_rgba8();
+                                        let size = [rgba.width() as usize, rgba.height() as usize];
+                                        let color_img = egui::ColorImage::from_rgba_unmultiplied(
+                                            size,
+                                            rgba.as_raw(),
+                                        );
+                                        let tex = ctx_bg.load_texture(
+                                            format!("gh_avatar_{gh_bg}"),
+                                            color_img,
+                                            egui::TextureOptions::LINEAR,
+                                        );
+                                        ctx_bg.data_mut(|d| {
+                                            d.insert_temp::<Result<egui::TextureHandle, ()>>(
+                                                avatar_key,
+                                                Ok(tex),
+                                            );
+                                        });
+                                        ctx_bg.request_repaint();
+                                    });
+                                    draw_initial(ui);
+                                }
+                                Some(Err(())) => draw_initial(ui),
+                            }
+                        } else {
+                            draw_initial(ui);
+                        }
+
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.label(
+                                egui::RichText::new(&nickname)
+                                    .font(theme::medium(15.0))
+                                    .color(theme::TOPBAR_TEXT),
+                            );
+                            ui.label(
+                                egui::RichText::new(&session_title)
+                                    .font(theme::medium(12.0))
+                                    .color(theme::TOPBAR_MUTED),
+                            );
+                        });
+                    });
+
+                    ui.add_space(18.0);
+
+                    // Action buttons
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+
+                        let (ar, aresp) =
+                            ui.allocate_exact_size(egui::vec2(88.0, 32.0), egui::Sense::click());
+                        let aresp = aresp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                        let abg = if aresp.hovered() {
+                            egui::Color32::from_rgb(0x15, 0x80, 0x3D)
+                        } else {
+                            egui::Color32::from_rgb(0x16, 0xA3, 0x4A)
+                        };
+                        ui.painter()
+                            .rect_filled(ar, egui::CornerRadius::same(7), abg);
+                        ui.painter().text(
+                            ar.center(),
+                            egui::Align2::CENTER_CENTER,
+                            "Accept",
+                            theme::medium(13.0),
+                            egui::Color32::WHITE,
+                        );
+                        if aresp.clicked() {
+                            decision = Some(true);
+                        }
+
+                        let (rr, rresp) =
+                            ui.allocate_exact_size(egui::vec2(88.0, 32.0), egui::Sense::click());
+                        let rresp = rresp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                        let rbg = if rresp.hovered() {
+                            egui::Color32::from_rgb(0x3A, 0x3F, 0x4E)
+                        } else {
+                            egui::Color32::from_rgb(0x2E, 0x32, 0x3F)
+                        };
+                        ui.painter()
+                            .rect_filled(rr, egui::CornerRadius::same(7), rbg);
+                        ui.painter().rect_stroke(
+                            rr,
+                            egui::CornerRadius::same(7),
+                            egui::Stroke::new(1.0, egui::Color32::from_rgb(0x45, 0x4A, 0x5C)),
+                            egui::StrokeKind::Inside,
+                        );
+                        ui.painter().text(
+                            rr.center(),
+                            egui::Align2::CENTER_CENTER,
+                            "Reject",
+                            theme::medium(13.0),
+                            theme::TOPBAR_TEXT,
+                        );
+                        if rresp.clicked() {
+                            decision = Some(false);
+                        }
+                    });
                 });
             });
 
@@ -724,6 +916,22 @@ impl eframe::App for RustmiusApp {
         paint_backdrop(ctx, ctx.content_rect());
 
         // ---- Title bar
+        for t in &self.tabs {
+            let peers_key = egui::Id::unique(("titlebar_share_peers", t.id));
+            let peers: Vec<(String, Option<String>)> = t
+                .share_host
+                .as_ref()
+                .map(|h| {
+                    h.peers()
+                        .into_iter()
+                        .map(|p| (p.nickname, p.github_username))
+                        .collect()
+                })
+                .unwrap_or_default();
+            ctx.data_mut(|d| {
+                d.insert_temp(peers_key, peers);
+            });
+        }
         let sessions: Vec<(Uuid, OsKind, String)> = self
             .tabs
             .iter()
