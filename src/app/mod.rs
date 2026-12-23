@@ -832,11 +832,11 @@ impl RustmiusApp {
                                 os_updates.push((tab.host_id, os));
                             }
                             SshEvent::Output(bytes) => {
-                                tab.raw_history.extend_from_slice(&bytes);
-                                if tab.raw_history.len() > 64 * 1024 {
-                                    let excess = tab.raw_history.len() - 64 * 1024;
-                                    tab.raw_history.drain(..excess);
-                                }
+                                crate::core::multiplayer::push_ring_capped(
+                                    &mut tab.raw_history,
+                                    &bytes,
+                                    64 * 1024,
+                                );
                                 if let Some(host) = &tab.share_host {
                                     host.broadcast_output(&bytes);
                                 }
@@ -922,11 +922,11 @@ impl RustmiusApp {
                                 tab.logs.push("Serial port opened.".to_string());
                             }
                             SerialEvent::Output(bytes) => {
-                                tab.raw_history.extend_from_slice(&bytes);
-                                if tab.raw_history.len() > 64 * 1024 {
-                                    let excess = tab.raw_history.len() - 64 * 1024;
-                                    tab.raw_history.drain(..excess);
-                                }
+                                crate::core::multiplayer::push_ring_capped(
+                                    &mut tab.raw_history,
+                                    &bytes,
+                                    64 * 1024,
+                                );
                                 if let Some(host) = &tab.share_host {
                                     host.broadcast_output(&bytes);
                                 }

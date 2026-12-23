@@ -224,13 +224,63 @@ pub async fn read_frame<R: AsyncReadExt + Unpin>(r: &mut R) -> Result<Option<Wir
     }
 }
 
-fn push_ring(buf: &Arc<Mutex<Vec<u8>>>, data: &[u8]) {
-    let mut guard = buf.lock().unwrap_or_else(|e| e.into_inner());
-    guard.extend_from_slice(data);
-    if guard.len() > RING_BUFFER_MAX_BYTES {
-        let excess = guard.len() - RING_BUFFER_MAX_BYTES;
-        guard.drain(..excess);
+fn is_csi_param_or_intermediate(b: u8) -> bool {
+    (0x20..=0x3F).contains(&b)
+}
+
+fn is_csi_final(b: u8) -> bool {
+    (0x40..=0x7E).contains(&b)
+}
+
+/// Appends `data` to `buf` and trims older bytes so `buf.len()` stays within
+/// `max_bytes` (or slightly shorter when avoiding splitting a UTF-8 character
+/// or short ANSI CSI sequence).
+pub fn push_ring_capped(buf: &mut Vec<u8>, data: &[u8], max_bytes: usize) {
+    buf.extend_from_slice(data);
+    if buf.len() <= max_bytes {
+        return;
     }
+    let mut cut = buf.len() - max_bytes;
+    // Never start inside a multi-byte UTF-8 character (skip continuation bytes 10xxxxxx).
+    while cut < buf.len() && (buf[cut] & 0b1100_0000) == 0b1000_0000 {
+        cut += 1;
+    }
+    // Avoid starting inside a short ANSI CSI sequence (ESC '[' <params> <0x40..=0x7E>).
+    const ESC_LOOKBACK: usize = 16;
+    const ESC_ADVANCE_LIMIT: usize = 16;
+    let search_start = cut.saturating_sub(ESC_LOOKBACK);
+    if let Some(rel) = buf[search_start..cut].iter().rposition(|&b| b == 0x1b) {
+        let esc_idx = search_start + rel;
+        if esc_idx + 1 < buf.len() && buf[esc_idx + 1] == b'[' {
+            let params_start = esc_idx + 2;
+            let params_valid = params_start >= cut
+                || buf[params_start..cut]
+                    .iter()
+                    .all(|&b| is_csi_param_or_intermediate(b));
+            if params_valid {
+                let scan_start = cut.max(params_start);
+                let scan_end = (scan_start + ESC_ADVANCE_LIMIT).min(buf.len());
+                for idx in scan_start..scan_end {
+                    let b = buf[idx];
+                    if is_csi_final(b) {
+                        cut = idx + 1;
+                        while cut < buf.len() && (buf[cut] & 0b1100_0000) == 0b1000_0000 {
+                            cut += 1;
+                        }
+                        break;
+                    }
+                    if !is_csi_param_or_intermediate(b) {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    buf.drain(..cut);
+}
+
+fn push_ring(buf: &mut Vec<u8>, data: &[u8]) {
+    push_ring_capped(buf, data, RING_BUFFER_MAX_BYTES);
 }
 
 fn url_encode_component(input: &str) -> String {
@@ -275,13 +325,17 @@ pub struct PeerInfo {
     pub mode: ShareMode,
 }
 
+struct RingBroadcast {
+    buf: Vec<u8>,
+    output_tx: broadcast::Sender<Vec<u8>>,
+}
+
 /// Handle held by the host session tab while P2P sharing is active.
 pub struct ShareHost {
     pub share_url: String,
     pub mode: ShareMode,
     default_mode: Arc<Mutex<ShareMode>>,
-    output_tx: broadcast::Sender<Vec<u8>>,
-    ring: Arc<Mutex<Vec<u8>>>,
+    ring: Arc<Mutex<RingBroadcast>>,
     #[allow(dead_code)]
     peer_count: Arc<AtomicUsize>,
     peers: Arc<Mutex<Vec<PeerInfo>>>,
@@ -324,8 +378,9 @@ impl ShareHost {
         if data.is_empty() {
             return;
         }
-        push_ring(&self.ring, data);
-        let _ = self.output_tx.send(data.to_vec());
+        let mut guard = self.ring.lock().unwrap_or_else(|e| e.into_inner());
+        push_ring(&mut guard.buf, data);
+        let _ = guard.output_tx.send(data.to_vec());
     }
 
     pub fn stop(&self) {
@@ -398,6 +453,95 @@ impl Drop for PendingJoinGuard {
     }
 }
 
+fn matches_host_identity(
+    nickname: &str,
+    github_username: &Option<String>,
+    host_nickname: &str,
+    host_github: &Option<String>,
+) -> bool {
+    let nick_match =
+        !host_nickname.trim().is_empty() && nickname.eq_ignore_ascii_case(host_nickname.trim());
+    let github_match = match (github_username, host_github) {
+        (Some(a), Some(b)) => !b.trim().is_empty() && a.trim().eq_ignore_ascii_case(b.trim()),
+        _ => false,
+    };
+    nick_match || github_match
+}
+
+fn peer_collision(nickname: &str, github_username: &Option<String>, peers: &[PeerInfo]) -> bool {
+    peers.iter().any(|p| {
+        p.nickname.eq_ignore_ascii_case(nickname)
+            || match (&p.github_username, github_username) {
+                (Some(a), Some(b)) => {
+                    !b.trim().is_empty() && a.trim().eq_ignore_ascii_case(b.trim())
+                }
+                _ => false,
+            }
+    })
+}
+
+fn resolve_guest_nickname(
+    hello_nickname: &str,
+    host_nickname: &str,
+    peers: &[PeerInfo],
+) -> String {
+    let cleaned: String = hello_nickname
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(64)
+        .collect();
+    let trimmed = cleaned.trim();
+    if !trimmed.is_empty() {
+        return trimmed.to_string();
+    }
+    let is_taken = |candidate: &str| {
+        (!host_nickname.trim().is_empty() && candidate.eq_ignore_ascii_case(host_nickname.trim()))
+            || peers
+                .iter()
+                .any(|p| p.nickname.eq_ignore_ascii_case(candidate))
+    };
+    if !is_taken("Guest") {
+        return "Guest".to_string();
+    }
+    let mut n = 2usize;
+    loop {
+        let candidate = format!("Guest {n}");
+        if !is_taken(&candidate) {
+            return candidate;
+        }
+        n += 1;
+    }
+}
+
+struct PeerGuard {
+    id: Uuid,
+    peers: Arc<AtomicUsize>,
+    peer_list: Arc<Mutex<Vec<PeerInfo>>>,
+    room_tx: broadcast::Sender<WireMsg>,
+    host_nickname: String,
+    host_github: Option<String>,
+    ctx: egui::Context,
+}
+
+impl Drop for PeerGuard {
+    fn drop(&mut self) {
+        self.peers.fetch_sub(1, Ordering::Relaxed);
+        self.peer_list
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|p| p.id != self.id);
+        let _ = self.room_tx.send(build_room_state_msg(
+            &self.host_nickname,
+            &self.host_github,
+            &self.peer_list,
+        ));
+        self.ctx.request_repaint();
+    }
+}
+
 fn build_room_state_msg(
     host_nickname: &str,
     host_github: &Option<String>,
@@ -458,13 +602,15 @@ pub async fn start_host(
     let host_github = host_github.and_then(|g| sanitize_github_username(&g));
     let (output_tx, _) = broadcast::channel::<Vec<u8>>(256);
     let (room_tx, _) = broadcast::channel::<WireMsg>(32);
-    let ring = Arc::new(Mutex::new(Vec::new()));
+    let ring = Arc::new(Mutex::new(RingBroadcast {
+        buf: Vec::new(),
+        output_tx,
+    }));
     let peer_count = Arc::new(AtomicUsize::new(0));
     let peers = Arc::new(Mutex::new(Vec::<PeerInfo>::new()));
     let pending_joins = Arc::new(Mutex::new(Vec::<PendingJoinKey>::new()));
     let default_mode = Arc::new(Mutex::new(mode));
 
-    let accept_output_tx = output_tx.clone();
     let accept_room_tx = room_tx.clone();
     let accept_ring = ring.clone();
     let accept_peers = peer_count.clone();
@@ -486,7 +632,6 @@ pub async fn start_host(
             let title = title.clone();
             let host_nickname = host_nickname.clone();
             let host_github = host_github.clone();
-            let tx = accept_output_tx.clone();
             let room_tx = accept_room_tx.clone();
             let ring = accept_ring.clone();
             let peers = accept_peers.clone();
@@ -540,18 +685,29 @@ pub async fn start_host(
                     return;
                 }
 
-                let display_name = sanitize_nickname(&hello_nickname);
                 let hello_github = hello_github.and_then(|g| sanitize_github_username(&g));
-                let already_connected = {
+                let (display_name, impersonates_host, already_connected) = {
                     let list = peer_list.lock().unwrap_or_else(|e| e.into_inner());
-                    list.iter().any(|p| {
-                        p.nickname.eq_ignore_ascii_case(&display_name)
-                            || match (&p.github_username, &hello_github) {
-                                (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
-                                _ => false,
-                            }
-                    })
+                    let name = resolve_guest_nickname(&hello_nickname, &host_nickname, &list);
+                    let impersonates =
+                        matches_host_identity(&name, &hello_github, &host_nickname, &host_github);
+                    let exists = peer_collision(&name, &hello_github, &list);
+                    (name, impersonates, exists)
                 };
+                if impersonates_host {
+                    let _ = write_frame(
+                        &mut send,
+                        &WireMsg::Welcome {
+                            protocol_version: PROTOCOL_VERSION,
+                            ok: false,
+                            mode,
+                            title,
+                            reason: Some("cannot use host identity".into()),
+                        },
+                    )
+                    .await;
+                    return;
+                }
                 if already_connected {
                     let _ = write_frame(
                         &mut send,
@@ -664,6 +820,60 @@ pub async fn start_host(
                     return;
                 }
 
+                // Atomically re-check identity/collision and register the peer
+                // before sending Welcome so no TOCTOU race can admit duplicates.
+                let register_result: Result<PeerInfo, &'static str> = {
+                    let default_guard = default_mode_ref.lock().unwrap_or_else(|e| e.into_inner());
+                    let mut list = peer_list.lock().unwrap_or_else(|e| e.into_inner());
+                    if matches_host_identity(
+                        &display_name,
+                        &hello_github,
+                        &host_nickname,
+                        &host_github,
+                    ) {
+                        Err("cannot use host identity")
+                    } else if peer_collision(&display_name, &hello_github, &list) {
+                        Err("already connected")
+                    } else {
+                        let info = PeerInfo {
+                            id: Uuid::new_v4(),
+                            nickname: display_name.clone(),
+                            github_username: hello_github.clone(),
+                            mode: *default_guard,
+                        };
+                        peers.fetch_add(1, Ordering::Relaxed);
+                        list.push(info.clone());
+                        Ok(info)
+                    }
+                };
+                let peer_info = match register_result {
+                    Ok(info) => info,
+                    Err(reason) => {
+                        let _ = write_frame(
+                            &mut send,
+                            &WireMsg::Welcome {
+                                protocol_version: PROTOCOL_VERSION,
+                                ok: false,
+                                mode,
+                                title,
+                                reason: Some(reason.into()),
+                            },
+                        )
+                        .await;
+                        return;
+                    }
+                };
+                let _peer_guard = PeerGuard {
+                    id: peer_info.id,
+                    peers: peers.clone(),
+                    peer_list: peer_list.clone(),
+                    room_tx: room_tx.clone(),
+                    host_nickname: host_nickname.clone(),
+                    host_github: host_github.clone(),
+                    ctx: ctx.clone(),
+                };
+                pending_guard.remove_now();
+
                 if write_frame(
                     &mut send,
                     &WireMsg::Welcome {
@@ -680,8 +890,16 @@ pub async fn start_host(
                     return;
                 }
 
+                // Subscribe BEFORE cloning the ring snapshot so there is zero gap or duplication.
+                let (mut rx, mut room_rx, snapshot) = {
+                    let guard = ring.lock().unwrap_or_else(|e| e.into_inner());
+                    let rx = guard.output_tx.subscribe();
+                    let room_rx = room_tx.subscribe();
+                    let snapshot = guard.buf.clone();
+                    (rx, room_rx, snapshot)
+                };
+
                 // Send recent terminal output so the guest sees current screen state.
-                let snapshot = ring.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 if !snapshot.is_empty()
                     && write_frame(&mut send, &WireMsg::Data(snapshot))
                         .await
@@ -690,21 +908,6 @@ pub async fn start_host(
                     return;
                 }
 
-                let current_mode = *default_mode_ref.lock().unwrap_or_else(|e| e.into_inner());
-                let peer_info = PeerInfo {
-                    id: Uuid::new_v4(),
-                    nickname: display_name.clone(),
-                    github_username: hello_github.clone(),
-                    mode: current_mode,
-                };
-                let mut rx = tx.subscribe();
-                let mut room_rx = room_tx.subscribe();
-                peers.fetch_add(1, Ordering::Relaxed);
-                peer_list
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .push(peer_info.clone());
-                pending_guard.remove_now();
                 let _ = room_tx.send(build_room_state_msg(
                     &host_nickname,
                     &host_github,
@@ -712,6 +915,7 @@ pub async fn start_host(
                 ));
                 ctx.request_repaint();
 
+                let ring_for_send = ring.clone();
                 let send_task = tokio::spawn(async move {
                     loop {
                         tokio::select! {
@@ -722,7 +926,23 @@ pub async fn start_host(
                                             break;
                                         }
                                     }
-                                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                                    Err(broadcast::error::RecvError::Lagged(n)) => {
+                                        tracing::warn!(
+                                            "multiplayer peer lagged by {n} messages; resending ring snapshot"
+                                        );
+                                        let snapshot = ring_for_send
+                                            .lock()
+                                            .unwrap_or_else(|e| e.into_inner())
+                                            .buf
+                                            .clone();
+                                        if !snapshot.is_empty()
+                                            && write_frame(&mut send, &WireMsg::Data(snapshot))
+                                                .await
+                                                .is_err()
+                                        {
+                                            break;
+                                        }
+                                    }
                                     Err(broadcast::error::RecvError::Closed) => break,
                                 }
                             }
@@ -762,17 +982,7 @@ pub async fn start_host(
                 }
 
                 send_task.abort();
-                peers.fetch_sub(1, Ordering::Relaxed);
-                peer_list
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .retain(|p| p.id != peer_info.id);
-                let _ = room_tx.send(build_room_state_msg(
-                    &host_nickname,
-                    &host_github,
-                    &peer_list,
-                ));
-                ctx.request_repaint();
+                drop(_peer_guard);
             });
         }
     });
@@ -781,7 +991,6 @@ pub async fn start_host(
         share_url,
         mode,
         default_mode,
-        output_tx,
         ring,
         peer_count,
         peers,
@@ -1144,13 +1353,110 @@ mod tests {
 
     #[test]
     fn ring_buffer_caps_at_limit() {
-        let buf = Arc::new(Mutex::new(Vec::new()));
+        let mut buf = Vec::new();
         let chunk = vec![b'a'; RING_BUFFER_MAX_BYTES + 128];
-        push_ring(&buf, &chunk);
-        push_ring(&buf, b"TAIL");
-        let guard = buf.lock().unwrap();
-        assert_eq!(guard.len(), RING_BUFFER_MAX_BYTES);
-        assert!(guard.ends_with(b"TAIL"));
+        push_ring(&mut buf, &chunk);
+        push_ring(&mut buf, b"TAIL");
+        assert_eq!(buf.len(), RING_BUFFER_MAX_BYTES);
+        assert!(buf.ends_with(b"TAIL"));
+    }
+
+    #[test]
+    fn ring_buffer_preserves_utf8_boundaries() {
+        // 2-byte 'é' boundary
+        let mut buf = Vec::new();
+        let pattern_2 = "é".repeat(40); // 80 bytes
+        push_ring_capped(&mut buf, pattern_2.as_bytes(), 11);
+        let s = std::str::from_utf8(&buf).expect("valid UTF-8 after 2-byte trim");
+        assert_eq!(s, "ééééé");
+        assert!(buf.len() <= 11);
+
+        // 4-byte '🦀' boundary across several caps
+        for cap in 1..=20 {
+            let mut b = Vec::new();
+            let pattern_4 = "🦀é🦀".repeat(5);
+            push_ring_capped(&mut b, pattern_4.as_bytes(), cap);
+            std::str::from_utf8(&b).expect("valid UTF-8 after 4-byte trim");
+            assert!(b.len() <= cap);
+        }
+
+        // ANSI CSI sequence should not be split at the start
+        let mut ansi_buf = Vec::new();
+        push_ring_capped(&mut ansi_buf, b"abcdef\x1b[32mhello", 8);
+        assert_eq!(&ansi_buf, b"hello");
+
+        // Cut landing right on '[' after ESC
+        let mut esc_buf = Vec::new();
+        push_ring_capped(&mut esc_buf, b"abcdef\x1b[31mworld", 9);
+        assert_eq!(&esc_buf, b"world");
+
+        // Cut landing directly on ESC preserves the complete sequence
+        let mut full_esc_buf = Vec::new();
+        push_ring_capped(&mut full_esc_buf, b"abcdef\x1b[32mhello", 10);
+        assert_eq!(&full_esc_buf, b"\x1b[32mhello");
+    }
+
+    #[test]
+    fn host_impersonation_and_anonymous_guest_numbering() {
+        let make_peer = |nickname: &str, github: Option<&str>| PeerInfo {
+            id: Uuid::new_v4(),
+            nickname: nickname.to_string(),
+            github_username: github.map(str::to_string),
+            mode: ShareMode::Ro,
+        };
+
+        let host_nick = "Alice";
+        let host_gh = Some("octocat".to_string());
+
+        // Host impersonation by nickname (case-insensitive)
+        assert!(matches_host_identity("alice", &None, host_nick, &host_gh));
+        assert!(matches_host_identity("ALICE", &None, host_nick, &host_gh));
+        // Host impersonation by GitHub username (case-insensitive)
+        assert!(matches_host_identity(
+            "Bob",
+            &Some("OctoCat".to_string()),
+            host_nick,
+            &host_gh
+        ));
+        // Distinct guest is allowed
+        assert!(!matches_host_identity(
+            "Bob",
+            &Some("bobgh".to_string()),
+            host_nick,
+            &host_gh
+        ));
+        // Empty host nickname does not falsely match
+        assert!(!matches_host_identity("Guest", &None, "", &None));
+
+        // Anonymous guest auto-numbering: "Guest", "Guest 2", "Guest 3"
+        let mut peers = Vec::new();
+        let g1 = resolve_guest_nickname("", host_nick, &peers);
+        assert_eq!(g1, "Guest");
+        peers.push(make_peer(&g1, None));
+
+        let g2 = resolve_guest_nickname("   ", host_nick, &peers);
+        assert_eq!(g2, "Guest 2");
+        peers.push(make_peer(&g2, None));
+
+        let g3 = resolve_guest_nickname("", host_nick, &peers);
+        assert_eq!(g3, "Guest 3");
+        peers.push(make_peer(&g3, None));
+
+        // If host is named "Guest", first anonymous guest skips to "Guest 2"
+        assert_eq!(resolve_guest_nickname("", "Guest", &[]), "Guest 2");
+
+        // Named guest preserves trimmed nickname
+        assert_eq!(resolve_guest_nickname("  Bob  ", host_nick, &peers), "Bob");
+
+        // Peer collision check (case-insensitive nick and GitHub)
+        peers.push(make_peer("Charlie", Some("charliegh")));
+        assert!(peer_collision("charlie", &None, &peers));
+        assert!(peer_collision(
+            "Other",
+            &Some("CHARLIEGH".to_string()),
+            &peers
+        ));
+        assert!(!peer_collision("Dave", &Some("davegh".to_string()), &peers));
     }
 
     #[test]
