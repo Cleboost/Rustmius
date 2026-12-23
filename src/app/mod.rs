@@ -816,15 +816,19 @@ impl RustmiusApp {
                                 for term_evt in tab.terminal.drain_events() {
                                     match term_evt {
                                         TermEvent::PtyWrite(reply) => {
-                                            let _ = ssh
-                                                .cmd_tx
-                                                .send(SshCommand::Data(reply.into_bytes()));
+                                            if !tab.is_guest {
+                                                let _ = ssh
+                                                    .cmd_tx
+                                                    .send(SshCommand::Data(reply.into_bytes()));
+                                            }
                                         }
                                         TermEvent::Title(title) => {
                                             tab.title = title;
                                         }
                                         TermEvent::ClipboardStore(text) => {
-                                            ctx.copy_text(text);
+                                            if !tab.is_guest {
+                                                ctx.copy_text(text);
+                                            }
                                         }
                                     }
                                 }
