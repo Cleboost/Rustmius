@@ -386,15 +386,15 @@ pub fn render_titlebar(
                 );
             }
             share_clicked = sresp_clicked;
-            if share_clicked
-                && let Some(sid) = session_id {
-                    open_share_session = if is_share_open { None } else { Some(sid) };
-                    share_toggled_this_frame = true;
-                }
+            if share_clicked && let Some(sid) = session_id {
+                open_share_session = if is_share_open { None } else { Some(sid) };
+                share_toggled_this_frame = true;
+            }
             if let Some(sid) = session_id
-                && open_share_session == Some(sid) {
-                    share_anchor = Some((sid, pos2(r.right(), r.bottom() + 6.0), title.to_owned()));
-                }
+                && open_share_session == Some(sid)
+            {
+                share_anchor = Some((sid, pos2(r.right(), r.bottom() + 6.0), title.to_owned()));
+            }
         }
         let clicked = resp_clicked && !close_clicked && !share_clicked;
         x += width + 4.0;
