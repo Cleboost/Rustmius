@@ -5,7 +5,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use iroh::{Endpoint, EndpointAddr, endpoint::presets};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -246,13 +246,98 @@ pub async fn read_frame<R: AsyncReadExt + Unpin>(r: &mut R) -> Result<Option<Wir
     let tag = tag_buf[0];
     let mut rest = vec![0u8; len - 1];
     r.read_exact(&mut rest).await?;
+    decode_frame_payload(tag, rest).map(Some)
+}
+
+fn decode_frame_payload(tag: u8, rest: Vec<u8>) -> Result<WireMsg> {
     match tag {
-        FRAME_TAG_DATA => Ok(Some(WireMsg::Data(rest))),
+        FRAME_TAG_DATA => Ok(WireMsg::Data(rest)),
         FRAME_TAG_JSON => {
             let msg = serde_json::from_slice(&rest).context("deserialize WireMsg")?;
-            Ok(Some(msg))
+            Ok(msg)
         }
         _ => Err(anyhow!("unknown wire frame tag: {tag:#x}")),
+    }
+}
+
+enum FrameReadStage {
+    Header { buf: [u8; 5], filled: usize },
+    Payload { tag: u8, buf: Vec<u8>, filled: usize },
+}
+
+/// Cancel-safe frame reader for use inside `tokio::select!`.
+struct FrameReader {
+    stage: FrameReadStage,
+}
+
+impl FrameReader {
+    fn new() -> Self {
+        Self {
+            stage: FrameReadStage::Header {
+                buf: [0u8; 5],
+                filled: 0,
+            },
+        }
+    }
+
+    async fn read_frame<R: AsyncReadExt + Unpin>(&mut self, r: &mut R) -> Result<Option<WireMsg>> {
+        loop {
+            match &mut self.stage {
+                FrameReadStage::Header { buf, filled } => {
+                    let target = if *filled < 4 { 4 } else { 5 };
+                    let n = r.read(&mut buf[*filled..target]).await?;
+                    if n == 0 {
+                        return if *filled == 0 {
+                            Ok(None)
+                        } else {
+                            Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into())
+                        };
+                    }
+                    *filled += n;
+                    if *filled == 4 {
+                        let len = u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]) as usize;
+                        if len == 0 {
+                            return Err(anyhow!("incoming frame has zero length"));
+                        }
+                        if len > MAX_FRAME_LEN {
+                            return Err(anyhow!("incoming frame too large: {len} bytes"));
+                        }
+                    } else if *filled == 5 {
+                        let len = u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]]) as usize;
+                        let tag = buf[4];
+                        let payload_len = len - 1;
+                        if payload_len == 0 {
+                            self.stage = FrameReadStage::Header {
+                                buf: [0u8; 5],
+                                filled: 0,
+                            };
+                            return decode_frame_payload(tag, Vec::new()).map(Some);
+                        }
+                        self.stage = FrameReadStage::Payload {
+                            tag,
+                            buf: vec![0u8; payload_len],
+                            filled: 0,
+                        };
+                    }
+                }
+                FrameReadStage::Payload { tag, buf, filled } => {
+                    let n = r.read(&mut buf[*filled..]).await?;
+                    if n == 0 {
+                        return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+                    }
+                    *filled += n;
+                    if *filled == buf.len() {
+                        let tag = *tag;
+                        let payload = std::mem::take(buf);
+                        self.stage = FrameReadStage::Header {
+                            buf: [0u8; 5],
+                            filled: 0,
+                        };
+                        return decode_frame_payload(tag, payload).map(Some);
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -363,6 +448,57 @@ struct RingBroadcast {
 }
 
 type KickMap = Arc<Mutex<HashMap<Uuid, oneshot::Sender<()>>>>;
+type PeerTaskMap = Arc<Mutex<HashMap<Uuid, tokio::task::AbortHandle>>>;
+
+struct AbortOnDrop(Option<tokio::task::AbortHandle>);
+
+impl AbortOnDrop {
+    fn new(handle: tokio::task::AbortHandle) -> Self {
+        Self(Some(handle))
+    }
+
+    fn abort_now(&mut self) {
+        if let Some(handle) = self.0.take() {
+            handle.abort();
+        }
+    }
+}
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.abort_now();
+    }
+}
+
+fn abort_peer_tasks(peer_tasks: &PeerTaskMap) -> usize {
+    let handles: Vec<tokio::task::AbortHandle> = peer_tasks
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .drain()
+        .map(|(_, h)| h)
+        .collect();
+    let count = handles.len();
+    for handle in handles {
+        handle.abort();
+    }
+    count
+}
+
+async fn wait_shutdown(rx: &mut watch::Receiver<bool>) {
+    while !*rx.borrow_and_update() {
+        if rx.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
+async fn wait_close_cmd(cmd_rx: &mut mpsc::UnboundedReceiver<SshCommand>) {
+    while let Some(cmd) = cmd_rx.recv().await {
+        if matches!(cmd, SshCommand::Close) {
+            return;
+        }
+    }
+}
 
 fn apply_default_mode(
     ticket: &mut ShareTicket,
@@ -410,6 +546,9 @@ pub struct ShareHost {
     peers: Arc<Mutex<Vec<PeerInfo>>>,
     peer_mode_txs: Arc<Mutex<HashMap<Uuid, mpsc::UnboundedSender<ShareMode>>>>,
     kick_txs: KickMap,
+    peer_tasks: PeerTaskMap,
+    shutdown_tx: watch::Sender<bool>,
+    closing: Arc<AtomicBool>,
     host_nickname: String,
     host_github: Option<String>,
     endpoint: Endpoint,
@@ -498,11 +637,46 @@ impl ShareHost {
     }
 
     pub fn stop(&self) {
+        let _ = self.shutdown_tx.send(true);
         self.abort_handle.abort();
-        let ep = self.endpoint.clone();
-        self.rt.spawn(async move {
-            ep.close().await;
-        });
+        abort_peer_tasks(&self.peer_tasks);
+        if !self.closing.swap(true, Ordering::AcqRel) {
+            let ep = self.endpoint.clone();
+            self.rt.spawn(async move {
+                ep.close().await;
+            });
+        }
+    }
+
+    pub async fn shutdown(&self) {
+        self.stop_and_wait(Duration::from_millis(500)).await;
+    }
+
+    pub async fn stop_and_wait(&self, timeout: Duration) {
+        let start = tokio::time::Instant::now();
+        let _ = self.shutdown_tx.send(true);
+        self.abort_handle.abort();
+        let peer_flush_budget = timeout / 2;
+        let _ = tokio::time::timeout(peer_flush_budget, async {
+            let mut interval = tokio::time::interval(Duration::from_millis(10));
+            loop {
+                let empty = self
+                    .peer_tasks
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .is_empty();
+                if empty {
+                    break;
+                }
+                interval.tick().await;
+            }
+        })
+        .await;
+        abort_peer_tasks(&self.peer_tasks);
+        if !self.closing.swap(true, Ordering::AcqRel) {
+            let remaining = timeout.saturating_sub(start.elapsed());
+            let _ = tokio::time::timeout(remaining, self.endpoint.close()).await;
+        }
     }
 }
 
@@ -514,6 +688,7 @@ impl Drop for ShareHost {
 
 /// Pending incoming guest connection waiting for host approval.
 pub struct JoinRequest {
+    pub tab_id: Uuid,
     pub session_title: String,
     pub nickname: String,
     pub github_username: Option<String>,
@@ -630,8 +805,27 @@ fn resolve_guest_nickname(
     }
 }
 
+struct PeerTaskGuard {
+    task_id: Uuid,
+    peer_tasks: PeerTaskMap,
+    active: bool,
+}
+
+impl Drop for PeerTaskGuard {
+    fn drop(&mut self) {
+        if self.active {
+            self.peer_tasks
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&self.task_id);
+        }
+    }
+}
+
 struct PeerGuard {
     id: Uuid,
+    task_id: Uuid,
+    peer_tasks: PeerTaskMap,
     peers: Arc<AtomicUsize>,
     peer_list: Arc<Mutex<Vec<PeerInfo>>>,
     peer_mode_txs: Arc<Mutex<HashMap<Uuid, mpsc::UnboundedSender<ShareMode>>>>,
@@ -644,6 +838,10 @@ struct PeerGuard {
 
 impl Drop for PeerGuard {
     fn drop(&mut self) {
+        self.peer_tasks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.task_id);
         self.peers.fetch_sub(1, Ordering::Relaxed);
         self.peer_list
             .lock()
@@ -690,7 +888,9 @@ fn build_room_state_msg(
 }
 
 /// Starts an iroh P2P share host bound to an existing SSH session's `cmd_tx`.
+#[allow(clippy::too_many_arguments)]
 pub async fn start_host(
+    tab_id: Uuid,
     title: String,
     mode: ShareMode,
     host_nickname: String,
@@ -739,6 +939,9 @@ pub async fn start_host(
     let peer_mode_txs: Arc<Mutex<HashMap<Uuid, mpsc::UnboundedSender<ShareMode>>>> =
         Arc::new(Mutex::new(HashMap::new()));
     let kick_txs: KickMap = Arc::new(Mutex::new(HashMap::new()));
+    let peer_tasks: PeerTaskMap = Arc::new(Mutex::new(HashMap::new()));
+    let (shutdown_tx, mut accept_shutdown_rx) = watch::channel(false);
+    let closing = Arc::new(AtomicBool::new(false));
     let pending_joins = Arc::new(Mutex::new(Vec::<PendingJoinKey>::new()));
     let default_mode = Arc::new(Mutex::new(mode));
     let term_size = Arc::new(Mutex::new(clamp_resize(initial_cols, initial_rows)));
@@ -749,6 +952,7 @@ pub async fn start_host(
     let accept_peer_list = peers.clone();
     let accept_peer_mode_txs = peer_mode_txs.clone();
     let accept_kick_txs = kick_txs.clone();
+    let accept_peer_tasks = peer_tasks.clone();
     let accept_pending_joins = pending_joins.clone();
     let accept_default_mode = default_mode.clone();
     let accept_host_nickname = host_nickname.clone();
@@ -758,13 +962,23 @@ pub async fn start_host(
     let ticket_for_host = ticket.clone();
 
     let handle = tokio::spawn(async move {
-        while let Some(incoming) = endpoint.accept().await {
-            let conn = match incoming.await {
-                Ok(c) => c,
-                Err(e) => {
-                    tracing::warn!("multiplayer incoming connection failed: {e:#}");
-                    continue;
-                }
+        loop {
+            let incoming = tokio::select! {
+                _ = wait_shutdown(&mut accept_shutdown_rx) => break,
+                res = endpoint.accept() => match res {
+                    Some(incoming) => incoming,
+                    None => break,
+                },
+            };
+            let conn = tokio::select! {
+                _ = wait_shutdown(&mut accept_shutdown_rx) => break,
+                res = incoming => match res {
+                    Ok(c) => c,
+                    Err(e) => {
+                        tracing::warn!("multiplayer incoming connection failed: {e:#}");
+                        continue;
+                    }
+                },
             };
             let secret = secret.clone();
             let title = title.clone();
@@ -776,6 +990,8 @@ pub async fn start_host(
             let peer_list = accept_peer_list.clone();
             let peer_mode_txs = accept_peer_mode_txs.clone();
             let kick_txs = accept_kick_txs.clone();
+            let peer_tasks = accept_peer_tasks.clone();
+            let mut shutdown_rx_task = accept_shutdown_rx.clone();
             let pending_joins = accept_pending_joins.clone();
             let default_mode_ref = accept_default_mode.clone();
             let term_size = accept_term_size.clone();
@@ -783,9 +999,20 @@ pub async fn start_host(
             let join_tx = join_req_tx.clone();
             let ctx = ctx.clone();
 
-            tokio::spawn(async move {
-                let (mut send, mut recv) =
-                    match tokio::time::timeout(HANDSHAKE_TIMEOUT, conn.accept_bi()).await {
+            let task_id = Uuid::new_v4();
+            let mut tasks_guard = accept_peer_tasks.lock().unwrap_or_else(|e| e.into_inner());
+            if *accept_shutdown_rx.borrow() {
+                break;
+            }
+            let task_handle = tokio::spawn(async move {
+                let mut task_guard = PeerTaskGuard {
+                    task_id,
+                    peer_tasks: peer_tasks.clone(),
+                    active: true,
+                };
+                let (mut send, mut recv) = tokio::select! {
+                    _ = wait_shutdown(&mut shutdown_rx_task) => return,
+                    res = tokio::time::timeout(HANDSHAKE_TIMEOUT, conn.accept_bi()) => match res {
                         Ok(Ok(s)) => s,
                         Ok(Err(e)) => {
                             tracing::warn!("multiplayer accept_bi failed: {e:#}");
@@ -795,10 +1022,12 @@ pub async fn start_host(
                             tracing::warn!("multiplayer accept_bi timed out");
                             return;
                         }
-                    };
+                    },
+                };
 
-                let (hello_secret, hello_nickname, hello_github) =
-                    match tokio::time::timeout(HANDSHAKE_TIMEOUT, read_frame(&mut recv)).await {
+                let (hello_secret, hello_nickname, hello_github) = tokio::select! {
+                    _ = wait_shutdown(&mut shutdown_rx_task) => return,
+                    res = tokio::time::timeout(HANDSHAKE_TIMEOUT, read_frame(&mut recv)) => match res {
                         Ok(Ok(Some(WireMsg::Hello {
                             secret: s,
                             nickname,
@@ -810,7 +1039,8 @@ pub async fn start_host(
                             tracing::warn!("multiplayer hello read timed out");
                             return;
                         }
-                    };
+                    },
+                };
                 if !constant_time_eq(&hello_secret, &secret) {
                     let current_mode = *default_mode_ref.lock().unwrap_or_else(|e| e.into_inner());
                     let _ = write_frame(
@@ -901,6 +1131,7 @@ pub async fn start_host(
                 let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
                 if join_tx
                     .send(JoinRequest {
+                        tab_id,
                         session_title: title.clone(),
                         nickname: display_name.clone(),
                         github_username: hello_github.clone(),
@@ -912,6 +1143,10 @@ pub async fn start_host(
                 }
                 ctx.request_repaint();
                 let accepted = tokio::select! {
+                    _ = wait_shutdown(&mut shutdown_rx_task) => {
+                        pending_guard.remove_now();
+                        return;
+                    }
                     res = reply_rx => res.unwrap_or(false),
                     _ = tokio::time::sleep(APPROVAL_TIMEOUT) => {
                         pending_guard.remove_now();
@@ -1030,8 +1265,14 @@ pub async fn start_host(
                         return;
                     }
                 };
+                if *shutdown_rx_task.borrow() {
+                    return;
+                }
+                task_guard.active = false;
                 let _peer_guard = PeerGuard {
                     id: peer_info.id,
+                    task_id,
+                    peer_tasks: peer_tasks.clone(),
                     peers: peers.clone(),
                     peer_list: peer_list.clone(),
                     peer_mode_txs: peer_mode_txs.clone(),
@@ -1045,11 +1286,13 @@ pub async fn start_host(
 
                 let (kicked_tx, mut kicked_rx_recv) = watch::channel(false);
                 let mut kicked_rx_send = kicked_rx_recv.clone();
+                let mut shutdown_rx_send = shutdown_rx_task.clone();
                 let kick_bridge = tokio::spawn(async move {
                     if kick_rx.await.is_ok() {
                         let _ = kicked_tx.send(true);
                     }
                 });
+                let mut kick_abort = AbortOnDrop::new(kick_bridge.abort_handle());
 
                 if write_frame(
                     &mut send,
@@ -1112,6 +1355,7 @@ pub async fn start_host(
                     loop {
                         tokio::select! {
                             _ = wait_kicked(&mut kicked_rx_send) => break,
+                            _ = wait_shutdown(&mut shutdown_rx_send) => break,
                             chunk = rx.recv() => {
                                 match chunk {
                                     Ok(data) => {
@@ -1164,12 +1408,18 @@ pub async fn start_host(
                     }
                     let _ = write_frame(&mut send, &WireMsg::Close).await;
                 });
+                let mut send_abort = AbortOnDrop::new(send_task.abort_handle());
 
                 let mut kicked = false;
+                let mut shutting_down = false;
                 loop {
                     let msg = tokio::select! {
                         _ = wait_kicked(&mut kicked_rx_recv) => {
                             kicked = true;
+                            break;
+                        }
+                        _ = wait_shutdown(&mut shutdown_rx_task) => {
+                            shutting_down = true;
                             break;
                         }
                         res = read_frame(&mut recv) => {
@@ -1196,14 +1446,20 @@ pub async fn start_host(
                     }
                 }
 
-                if kicked {
-                    let _ = tokio::time::timeout(Duration::from_secs(2), send_task).await;
-                } else {
-                    send_task.abort();
+                if kicked || shutting_down {
+                    let wait_dur = if shutting_down {
+                        Duration::from_millis(200)
+                    } else {
+                        Duration::from_secs(2)
+                    };
+                    let _ = tokio::time::timeout(wait_dur, send_task).await;
                 }
-                kick_bridge.abort();
+                send_abort.abort_now();
+                kick_abort.abort_now();
                 drop(_peer_guard);
             });
+            tasks_guard.insert(task_id, task_handle.abort_handle());
+            drop(tasks_guard);
         }
     });
 
@@ -1219,12 +1475,148 @@ pub async fn start_host(
         peers,
         peer_mode_txs,
         kick_txs,
+        peer_tasks,
+        shutdown_tx,
+        closing,
         host_nickname,
         host_github,
         endpoint: endpoint_for_host,
         rt: tokio::runtime::Handle::current(),
         abort_handle: handle.abort_handle(),
     })
+}
+
+async fn run_guest_loop<R, W>(
+    mut recv: R,
+    mut send: W,
+    cmd_rx: &mut mpsc::UnboundedReceiver<SshCommand>,
+    evt_tx: &mpsc::Sender<SshEvent>,
+    room_state: &Arc<Mutex<Option<RoomState>>>,
+    welcome_mode: ShareMode,
+    ctx: &egui::Context,
+) where
+    R: AsyncReadExt + Unpin,
+    W: AsyncWriteExt + Unpin,
+{
+    let mut reader = FrameReader::new();
+    let mut emit_closed = false;
+    loop {
+        tokio::select! {
+            frame = reader.read_frame(&mut recv) => {
+                match frame {
+                    Ok(Some(msg)) => match msg {
+                        WireMsg::Data(bytes) => {
+                            if evt_tx.send(SshEvent::Output(bytes)).await.is_err() {
+                                break;
+                            }
+                            ctx.request_repaint();
+                        }
+                        WireMsg::Resize { cols, rows } => {
+                            if let Some((cols, rows)) = validate_resize(cols, rows) {
+                                let mut guard =
+                                    room_state.lock().unwrap_or_else(|e| e.into_inner());
+                                match guard.as_mut() {
+                                    Some(rs) => rs.host_term_size = Some((cols, rows)),
+                                    None => {
+                                        *guard = Some(RoomState {
+                                            host_nickname: String::new(),
+                                            host_github: None,
+                                            peers: Vec::new(),
+                                            my_mode: welcome_mode,
+                                            host_term_size: Some((cols, rows)),
+                                        });
+                                    }
+                                }
+                                drop(guard);
+                                ctx.request_repaint();
+                            }
+                        }
+                        WireMsg::RoomState {
+                            host_nickname,
+                            host_github,
+                            peers,
+                        } => {
+                            let mut guard =
+                                room_state.lock().unwrap_or_else(|e| e.into_inner());
+                            let my_mode = guard
+                                .as_ref()
+                                .map(|rs| rs.my_mode)
+                                .unwrap_or(welcome_mode);
+                            let host_term_size =
+                                guard.as_ref().and_then(|rs| rs.host_term_size);
+                            *guard = Some(RoomState {
+                                host_nickname,
+                                host_github,
+                                peers,
+                                my_mode,
+                                host_term_size,
+                            });
+                            drop(guard);
+                            ctx.request_repaint();
+                        }
+                        WireMsg::ModeChanged { mode } => {
+                            let mut guard =
+                                room_state.lock().unwrap_or_else(|e| e.into_inner());
+                            if let Some(rs) = guard.as_mut() {
+                                rs.my_mode = mode;
+                            } else {
+                                *guard = Some(RoomState {
+                                    host_nickname: String::new(),
+                                    host_github: None,
+                                    peers: Vec::new(),
+                                    my_mode: mode,
+                                    host_term_size: None,
+                                });
+                            }
+                            drop(guard);
+                            ctx.request_repaint();
+                        }
+                        WireMsg::Close => {
+                            emit_closed = true;
+                            break;
+                        }
+                        _ => {}
+                    },
+                    Ok(None) | Err(_) => {
+                        emit_closed = true;
+                        break;
+                    }
+                }
+            }
+            cmd = cmd_rx.recv() => {
+                match cmd {
+                    Some(SshCommand::Data(bytes)) => {
+                        let is_rw = room_state
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .as_ref()
+                            .is_some_and(|rs| rs.my_mode == ShareMode::Rw);
+                        if !is_rw {
+                            continue;
+                        }
+                        if write_frame(&mut send, &WireMsg::Data(bytes)).await.is_err() {
+                            emit_closed = true;
+                            break;
+                        }
+                    }
+                    // Host is authoritative for PTY dimensions; never send guest Resize upstream.
+                    Some(SshCommand::Resize { .. }) => continue,
+                    Some(SshCommand::Close) | None => {
+                        let _ = tokio::time::timeout(
+                            Duration::from_millis(300),
+                            write_frame(&mut send, &WireMsg::Close),
+                        )
+                        .await;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    if emit_closed {
+        let _ = evt_tx.send(SshEvent::Closed).await;
+        ctx.request_repaint();
+    }
 }
 
 /// Spawns a guest `SshSession` backed by an iroh P2P connection instead of SSH.
@@ -1243,54 +1635,71 @@ pub fn spawn_guest_session(
     let room_state_task = room_state.clone();
 
     let handle = rt.spawn(async move {
-        let endpoint = match Endpoint::bind(presets::N0).await {
-            Ok(e) => e,
-            Err(e) => {
-                let _ = evt_tx
-                    .send(SshEvent::Error(format!("iroh bind failed: {e:#}")))
-                    .await;
-                ctx.request_repaint();
-                return;
-            }
-        };
-
-        let conn = match endpoint.connect(ticket.addr, MULTIPLAYER_ALPN).await {
-            Ok(c) => c,
-            Err(e) => {
-                let _ = evt_tx
-                    .send(SshEvent::Error(format!("connect failed: {e:#}")))
-                    .await;
-                ctx.request_repaint();
-                endpoint.close().await;
-                return;
-            }
-        };
-
-        let (mut send, mut recv) = match conn.open_bi().await {
-            Ok(s) => s,
-            Err(e) => {
-                let _ = evt_tx
-                    .send(SshEvent::Error(format!("open stream failed: {e:#}")))
-                    .await;
-                ctx.request_repaint();
-                endpoint.close().await;
-                return;
-            }
-        };
-
-        if write_frame(
-            &mut send,
-            &WireMsg::Hello {
-                protocol_version: PROTOCOL_VERSION,
-                secret: ticket.secret,
-                title: ticket.title,
-                nickname,
-                github_username,
+        let endpoint = tokio::select! {
+            _ = wait_close_cmd(&mut cmd_rx) => return,
+            res = Endpoint::bind(presets::N0) => match res {
+                Ok(e) => e,
+                Err(e) => {
+                    let _ = evt_tx
+                        .send(SshEvent::Error(format!("iroh bind failed: {e:#}")))
+                        .await;
+                    ctx.request_repaint();
+                    return;
+                }
             },
-        )
-        .await
-        .is_err()
-        {
+        };
+
+        let conn = tokio::select! {
+            _ = wait_close_cmd(&mut cmd_rx) => {
+                endpoint.close().await;
+                return;
+            }
+            res = endpoint.connect(ticket.addr, MULTIPLAYER_ALPN) => match res {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = evt_tx
+                        .send(SshEvent::Error(format!("connect failed: {e:#}")))
+                        .await;
+                    ctx.request_repaint();
+                    endpoint.close().await;
+                    return;
+                }
+            },
+        };
+
+        let (mut send, mut recv) = tokio::select! {
+            _ = wait_close_cmd(&mut cmd_rx) => {
+                endpoint.close().await;
+                return;
+            }
+            res = conn.open_bi() => match res {
+                Ok(s) => s,
+                Err(e) => {
+                    let _ = evt_tx
+                        .send(SshEvent::Error(format!("open stream failed: {e:#}")))
+                        .await;
+                    ctx.request_repaint();
+                    endpoint.close().await;
+                    return;
+                }
+            },
+        };
+
+        let hello = WireMsg::Hello {
+            protocol_version: PROTOCOL_VERSION,
+            secret: ticket.secret,
+            title: ticket.title,
+            nickname,
+            github_username,
+        };
+        let hello_res = tokio::select! {
+            _ = wait_close_cmd(&mut cmd_rx) => {
+                endpoint.close().await;
+                return;
+            }
+            res = write_frame(&mut send, &hello) => res,
+        };
+        if hello_res.is_err() {
             let _ = evt_tx
                 .send(SshEvent::Error("failed to send hello".into()))
                 .await;
@@ -1299,7 +1708,19 @@ pub fn spawn_guest_session(
             return;
         }
 
-        let welcome_mode = match read_frame(&mut recv).await {
+        let welcome_res = tokio::select! {
+            _ = wait_close_cmd(&mut cmd_rx) => {
+                let _ = tokio::time::timeout(
+                    Duration::from_millis(300),
+                    write_frame(&mut send, &WireMsg::Close),
+                )
+                .await;
+                endpoint.close().await;
+                return;
+            }
+            res = read_frame(&mut recv) => res,
+        };
+        let welcome_mode = match welcome_res {
             Ok(Some(WireMsg::Welcome { ok: true, mode, .. })) => {
                 *room_state_task.lock().unwrap_or_else(|e| e.into_inner()) = Some(RoomState {
                     host_nickname: String::new(),
@@ -1334,105 +1755,16 @@ pub fn spawn_guest_session(
             }
         };
 
-        let room_state_send = room_state_task.clone();
-        let evt_tx_out = evt_tx.clone();
-        let ctx_out = ctx.clone();
-        let recv_task = tokio::spawn(async move {
-            while let Ok(Some(msg)) = read_frame(&mut recv).await {
-                match msg {
-                    WireMsg::Data(bytes) => {
-                        if evt_tx_out.send(SshEvent::Output(bytes)).await.is_err() {
-                            break;
-                        }
-                        ctx_out.request_repaint();
-                    }
-                    WireMsg::Resize { cols, rows } => {
-                        if let Some((cols, rows)) = validate_resize(cols, rows) {
-                            let mut guard =
-                                room_state_task.lock().unwrap_or_else(|e| e.into_inner());
-                            match guard.as_mut() {
-                                Some(rs) => rs.host_term_size = Some((cols, rows)),
-                                None => {
-                                    *guard = Some(RoomState {
-                                        host_nickname: String::new(),
-                                        host_github: None,
-                                        peers: Vec::new(),
-                                        my_mode: welcome_mode,
-                                        host_term_size: Some((cols, rows)),
-                                    });
-                                }
-                            }
-                            ctx_out.request_repaint();
-                        }
-                    }
-                    WireMsg::RoomState {
-                        host_nickname,
-                        host_github,
-                        peers,
-                    } => {
-                        let mut guard = room_state_task.lock().unwrap_or_else(|e| e.into_inner());
-                        let my_mode = guard.as_ref().map(|rs| rs.my_mode).unwrap_or(welcome_mode);
-                        let host_term_size = guard.as_ref().and_then(|rs| rs.host_term_size);
-                        *guard = Some(RoomState {
-                            host_nickname,
-                            host_github,
-                            peers,
-                            my_mode,
-                            host_term_size,
-                        });
-                        drop(guard);
-                        ctx_out.request_repaint();
-                    }
-                    WireMsg::ModeChanged { mode } => {
-                        let mut guard = room_state_task.lock().unwrap_or_else(|e| e.into_inner());
-                        if let Some(rs) = guard.as_mut() {
-                            rs.my_mode = mode;
-                        } else {
-                            *guard = Some(RoomState {
-                                host_nickname: String::new(),
-                                host_github: None,
-                                peers: Vec::new(),
-                                my_mode: mode,
-                                host_term_size: None,
-                            });
-                        }
-                        drop(guard);
-                        ctx_out.request_repaint();
-                    }
-                    WireMsg::Close => break,
-                    _ => {}
-                }
-            }
-            let _ = evt_tx_out.send(SshEvent::Closed).await;
-            ctx_out.request_repaint();
-        });
-
-        while let Some(cmd) = cmd_rx.recv().await {
-            let msg = match cmd {
-                SshCommand::Data(bytes) => {
-                    let is_rw = room_state_send
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .as_ref()
-                        .is_some_and(|rs| rs.my_mode == ShareMode::Rw);
-                    if !is_rw {
-                        continue;
-                    }
-                    WireMsg::Data(bytes)
-                }
-                // Host is authoritative for PTY dimensions; never send guest Resize upstream.
-                SshCommand::Resize { .. } => continue,
-                SshCommand::Close => {
-                    let _ = write_frame(&mut send, &WireMsg::Close).await;
-                    break;
-                }
-            };
-            if write_frame(&mut send, &msg).await.is_err() {
-                break;
-            }
-        }
-
-        recv_task.abort();
+        run_guest_loop(
+            recv,
+            send,
+            &mut cmd_rx,
+            &evt_tx,
+            &room_state_task,
+            welcome_mode,
+            &ctx,
+        )
+        .await;
         endpoint.close().await;
     });
 
@@ -1964,5 +2296,232 @@ mod tests {
             (MAX_TERM_COLS, MAX_TERM_ROWS)
         );
         assert_eq!(clamp_resize(120, 40), (120, 40));
+    }
+
+    #[tokio::test]
+    async fn peer_tasks_abort_and_clear_all_tracked_handles() {
+        let peer_tasks: PeerTaskMap = Arc::new(Mutex::new(HashMap::new()));
+        let t1 = tokio::spawn(std::future::pending::<()>());
+        let t2 = tokio::spawn(std::future::pending::<()>());
+        let id1 = Uuid::new_v4();
+        let id2 = Uuid::new_v4();
+        {
+            let mut map = peer_tasks.lock().unwrap();
+            map.insert(id1, t1.abort_handle());
+            map.insert(id2, t2.abort_handle());
+        }
+
+        assert_eq!(abort_peer_tasks(&peer_tasks), 2);
+        assert!(peer_tasks.lock().unwrap().is_empty());
+        assert!(t1.await.unwrap_err().is_cancelled());
+        assert!(t2.await.unwrap_err().is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn abort_on_drop_aborts_child_task() {
+        let child = tokio::spawn(std::future::pending::<()>());
+        let guard = AbortOnDrop::new(child.abort_handle());
+        drop(guard);
+        assert!(child.await.unwrap_err().is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn peer_guard_drop_removes_task_handle_and_peer_state() {
+        let peer_tasks: PeerTaskMap = Arc::new(Mutex::new(HashMap::new()));
+        let task = tokio::spawn(std::future::pending::<()>());
+        let task_id = Uuid::new_v4();
+        let peer_id = Uuid::new_v4();
+        peer_tasks
+            .lock()
+            .unwrap()
+            .insert(task_id, task.abort_handle());
+        let peers = Arc::new(AtomicUsize::new(1));
+        let peer_list = Arc::new(Mutex::new(vec![PeerInfo {
+            id: peer_id,
+            nickname: "Alice".into(),
+            github_username: None,
+            mode: ShareMode::Rw,
+        }]));
+        let peer_mode_txs = Arc::new(Mutex::new(HashMap::new()));
+        let (mode_tx, _mode_rx) = mpsc::unbounded_channel();
+        peer_mode_txs.lock().unwrap().insert(peer_id, mode_tx);
+        let kick_txs: KickMap = Arc::new(Mutex::new(HashMap::new()));
+        let (kick_tx, _kick_rx) = oneshot::channel();
+        kick_txs.lock().unwrap().insert(peer_id, kick_tx);
+        let (room_tx, _room_rx) = broadcast::channel(4);
+
+        let guard = PeerGuard {
+            id: peer_id,
+            task_id,
+            peer_tasks: peer_tasks.clone(),
+            peers: peers.clone(),
+            peer_list: peer_list.clone(),
+            peer_mode_txs: peer_mode_txs.clone(),
+            kick_txs: kick_txs.clone(),
+            room_tx,
+            host_nickname: "Host".into(),
+            host_github: None,
+            ctx: egui::Context::default(),
+        };
+        drop(guard);
+
+        assert!(!peer_tasks.lock().unwrap().contains_key(&task_id));
+        assert_eq!(peers.load(Ordering::Relaxed), 0);
+        assert!(peer_list.lock().unwrap().is_empty());
+        assert!(!peer_mode_txs.lock().unwrap().contains_key(&peer_id));
+        assert!(!kick_txs.lock().unwrap().contains_key(&peer_id));
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn guest_loop_exits_on_host_close_and_emits_closed() {
+        let (guest_io, mut host_io) = tokio::io::duplex(4096);
+        let (guest_recv, guest_send) = tokio::io::split(guest_io);
+        let (_cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
+        let (evt_tx, mut evt_rx) = mpsc::channel(16);
+        let room_state = Arc::new(Mutex::new(None));
+        let ctx = egui::Context::default();
+
+        write_frame(&mut host_io, &WireMsg::Data(b"hello".to_vec()))
+            .await
+            .unwrap();
+        write_frame(&mut host_io, &WireMsg::Close).await.unwrap();
+
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            run_guest_loop(
+                guest_recv,
+                guest_send,
+                &mut cmd_rx,
+                &evt_tx,
+                &room_state,
+                ShareMode::Rw,
+                &ctx,
+            ),
+        )
+        .await
+        .expect("guest loop must exit immediately on WireMsg::Close");
+
+        match evt_rx.recv().await {
+            Some(SshEvent::Output(bytes)) => assert_eq!(bytes, b"hello"),
+            other => panic!("expected Output, got {other:?}"),
+        }
+        assert!(matches!(evt_rx.recv().await, Some(SshEvent::Closed)));
+    }
+
+    #[tokio::test]
+    async fn guest_loop_exits_on_eof_and_emits_closed() {
+        let (guest_io, host_io) = tokio::io::duplex(1024);
+        let (guest_recv, guest_send) = tokio::io::split(guest_io);
+        let (_cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
+        let (evt_tx, mut evt_rx) = mpsc::channel(16);
+        let room_state = Arc::new(Mutex::new(None));
+        let ctx = egui::Context::default();
+        drop(host_io);
+
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            run_guest_loop(
+                guest_recv,
+                guest_send,
+                &mut cmd_rx,
+                &evt_tx,
+                &room_state,
+                ShareMode::Ro,
+                &ctx,
+            ),
+        )
+        .await
+        .expect("guest loop must exit immediately on EOF");
+
+        assert!(matches!(evt_rx.recv().await, Some(SshEvent::Closed)));
+    }
+
+    #[tokio::test]
+    async fn guest_loop_exits_on_close_cmd_and_drop_sending_wire_close() {
+        for send_explicit_close in [true, false] {
+            let (guest_io, mut host_io) = tokio::io::duplex(1024);
+            let (guest_recv, guest_send) = tokio::io::split(guest_io);
+            let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
+            let (evt_tx, _evt_rx) = mpsc::channel(16);
+            let room_state = Arc::new(Mutex::new(None));
+            let ctx = egui::Context::default();
+
+            if send_explicit_close {
+                cmd_tx.send(SshCommand::Close).unwrap();
+            } else {
+                drop(cmd_tx);
+            }
+
+            tokio::time::timeout(
+                Duration::from_secs(2),
+                run_guest_loop(
+                    guest_recv,
+                    guest_send,
+                    &mut cmd_rx,
+                    &evt_tx,
+                    &room_state,
+                    ShareMode::Ro,
+                    &ctx,
+                ),
+            )
+            .await
+            .expect("guest loop must exit on Close/drop");
+
+            let msg = read_frame(&mut host_io).await.unwrap();
+            assert_eq!(msg, Some(WireMsg::Close));
+        }
+    }
+
+    #[tokio::test]
+    async fn frame_reader_is_cancel_safe_across_partial_reads() {
+        let (mut reader_io, mut writer_io) = tokio::io::duplex(1024);
+        let msg = WireMsg::Data(b"chunked-terminal-output".to_vec());
+        let mut wire = Vec::new();
+        write_frame(&mut wire, &msg).await.unwrap();
+
+        let (tick_tx, mut tick_rx) = mpsc::unbounded_channel::<()>();
+        let writer = tokio::spawn(async move {
+            for b in wire {
+                writer_io.write_all(&[b]).await.unwrap();
+                writer_io.flush().await.unwrap();
+                let _ = tick_tx.send(());
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        });
+
+        let mut reader = FrameReader::new();
+        let mut ticks = 0usize;
+        let decoded = loop {
+            tokio::select! {
+                _ = tick_rx.recv() => {
+                    ticks += 1;
+                }
+                res = reader.read_frame(&mut reader_io) => {
+                    break res.unwrap().unwrap();
+                }
+            }
+        };
+        writer.await.unwrap();
+        assert_eq!(decoded, msg);
+        assert!(ticks > 0);
+    }
+
+    #[tokio::test]
+    async fn wait_close_cmd_ignores_data_and_exits_on_close_or_drop() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        tx.send(SshCommand::Data(b"abc".to_vec())).unwrap();
+        tx.send(SshCommand::Resize { cols: 80, rows: 24 }).unwrap();
+        tx.send(SshCommand::Close).unwrap();
+        tokio::time::timeout(Duration::from_secs(1), wait_close_cmd(&mut rx))
+            .await
+            .expect("must exit on Close");
+
+        let (tx2, mut rx2) = mpsc::unbounded_channel();
+        tx2.send(SshCommand::Data(b"xyz".to_vec())).unwrap();
+        drop(tx2);
+        tokio::time::timeout(Duration::from_secs(1), wait_close_cmd(&mut rx2))
+            .await
+            .expect("must exit on drop");
     }
 }

@@ -623,6 +623,7 @@ impl RustmiusApp {
         let ctx_clone = ctx.clone();
         self.rt.spawn(async move {
             let result = crate::core::multiplayer::start_host(
+                id,
                 title,
                 initial_mode,
                 host_nickname,
@@ -819,9 +820,13 @@ impl RustmiusApp {
             let removed = self.tabs.remove(pos);
             self.pending_host_keys.retain(|p| p.tab_id != id);
             self.pending_credentials.retain(|c| c.tab_id != id);
+            self.pending_join_requests.retain(|r| r.tab_id != id);
+            if let Some(host) = removed.share_host {
+                host.stop();
+            }
             match removed.transport {
                 SessionTransport::Ssh(ssh) => {
-                    if removed.state.is_connected() {
+                    if removed.is_guest || removed.state.is_connected() {
                         let _ = ssh.cmd_tx.send(SshCommand::Close);
                     } else {
                         ssh.abort();
@@ -838,6 +843,53 @@ impl RustmiusApp {
                     .map(|t| ActiveTab::Session(t.id))
                     .unwrap_or(ActiveTab::Vaults);
             }
+        }
+    }
+
+    fn shutdown_on_exit(&mut self) {
+        self.pending_join_requests.clear();
+        let mut hosts = Vec::new();
+        let mut guest_handles = Vec::new();
+        for tab in self.tabs.drain(..) {
+            if let Some(host) = tab.share_host {
+                hosts.push(host);
+            }
+            match tab.transport {
+                SessionTransport::Ssh(ssh) => {
+                    if tab.is_guest {
+                        let _ = ssh.cmd_tx.send(SshCommand::Close);
+                        guest_handles.push(ssh.abort_handle);
+                    } else if tab.state.is_connected() {
+                        let _ = ssh.cmd_tx.send(SshCommand::Close);
+                    } else {
+                        ssh.abort();
+                    }
+                }
+                SessionTransport::Serial { session, .. } => {
+                    session.close();
+                }
+            }
+        }
+        if !hosts.is_empty() || !guest_handles.is_empty() {
+            let _ = self.rt.block_on(tokio::time::timeout(
+                std::time::Duration::from_millis(500),
+                async move {
+                    let mut tasks = tokio::task::JoinSet::new();
+                    for host in hosts {
+                        tasks.spawn(async move {
+                            host.shutdown().await;
+                        });
+                    }
+                    while tasks.join_next().await.is_some() {}
+                    if !guest_handles.is_empty() {
+                        let mut interval =
+                            tokio::time::interval(std::time::Duration::from_millis(10));
+                        while guest_handles.iter().any(|h| !h.is_finished()) {
+                            interval.tick().await;
+                        }
+                    }
+                },
+            ));
         }
     }
 
@@ -894,6 +946,14 @@ impl RustmiusApp {
                             }
                             SshEvent::Error(err) => {
                                 tab.state.on_disconnected();
+                                if !tab.is_guest {
+                                    teardown_tab_share(
+                                        tab.id,
+                                        &mut tab.share_host,
+                                        &mut tab.share_starting,
+                                        &mut self.pending_join_requests,
+                                    );
+                                }
                                 tab.logs.push(format!("Error: {err}"));
                                 tab.terminal.feed_bytes(
                                     format!(
@@ -905,6 +965,14 @@ impl RustmiusApp {
                             }
                             SshEvent::Closed => {
                                 tab.state.on_disconnected();
+                                if !tab.is_guest {
+                                    teardown_tab_share(
+                                        tab.id,
+                                        &mut tab.share_host,
+                                        &mut tab.share_starting,
+                                        &mut self.pending_join_requests,
+                                    );
+                                }
                                 tab.logs.push("Session closed.".to_string());
                                 tab.terminal.feed_bytes(
                                     format!(
@@ -975,6 +1043,12 @@ impl RustmiusApp {
                             }
                             SerialEvent::Error(err) => {
                                 tab.state.on_disconnected();
+                                teardown_tab_share(
+                                    tab.id,
+                                    &mut tab.share_host,
+                                    &mut tab.share_starting,
+                                    &mut self.pending_join_requests,
+                                );
                                 tab.logs.push(format!("Error: {err}"));
                                 tab.terminal.feed_bytes(
                                     format!("\r\n\x1b[31m[Serial] {err}\x1b[0m\r\n").as_bytes(),
@@ -982,6 +1056,12 @@ impl RustmiusApp {
                             }
                             SerialEvent::Closed => {
                                 tab.state.on_disconnected();
+                                teardown_tab_share(
+                                    tab.id,
+                                    &mut tab.share_host,
+                                    &mut tab.share_starting,
+                                    &mut self.pending_join_requests,
+                                );
                             }
                         }
                     }
@@ -1103,6 +1183,19 @@ fn handle_window_resize(ctx: &egui::Context) {
             ctx.send_viewport_cmd(ViewportCommand::BeginResize(d));
         }
     }
+}
+
+fn teardown_tab_share(
+    tab_id: Uuid,
+    share_host: &mut Option<crate::core::multiplayer::ShareHost>,
+    share_starting: &mut bool,
+    pending_join_requests: &mut std::collections::VecDeque<crate::core::multiplayer::JoinRequest>,
+) {
+    if let Some(host) = share_host.take() {
+        host.stop();
+    }
+    *share_starting = false;
+    pending_join_requests.retain(|r| r.tab_id != tab_id);
 }
 
 fn placeholder(ui: &mut egui::Ui, text: &str) {
@@ -1689,6 +1782,16 @@ impl eframe::App for RustmiusApp {
         self.handle_sync_action(sync_action, ctx);
         handle_window_resize(ctx);
     }
+
+    #[cfg(not(target_os = "macos"))]
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.shutdown_on_exit();
+    }
+
+    #[cfg(target_os = "macos")]
+    fn on_exit(&mut self) {
+        self.shutdown_on_exit();
+    }
 }
 
 #[cfg(test)]
@@ -1843,5 +1946,44 @@ mod tests {
         state.on_disconnected();
         assert!(!state.is_connected());
         assert!(state.shows_terminal());
+    }
+
+    #[test]
+    fn teardown_tab_share_purges_only_matching_join_requests_and_clears_starting() {
+        let tab1 = Uuid::new_v4();
+        let tab2 = Uuid::new_v4();
+        let (tx1, mut rx1) = tokio::sync::oneshot::channel();
+        let (tx2, mut rx2) = tokio::sync::oneshot::channel();
+        let mut pending = VecDeque::new();
+        pending.push_back(crate::core::multiplayer::JoinRequest {
+            tab_id: tab1,
+            session_title: "tab1".into(),
+            nickname: "Alice".into(),
+            github_username: None,
+            reply: tx1,
+        });
+        pending.push_back(crate::core::multiplayer::JoinRequest {
+            tab_id: tab2,
+            session_title: "tab2".into(),
+            nickname: "Bob".into(),
+            github_username: None,
+            reply: tx2,
+        });
+        let mut share_host = None;
+        let mut share_starting = true;
+
+        super::teardown_tab_share(tab1, &mut share_host, &mut share_starting, &mut pending);
+
+        assert!(!share_starting);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending.front().unwrap().tab_id, tab2);
+        assert!(matches!(
+            rx1.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+        ));
+        assert!(matches!(
+            rx2.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ));
     }
 }
