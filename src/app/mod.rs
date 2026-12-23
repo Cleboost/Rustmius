@@ -14,21 +14,21 @@ use crate::storage::store::{
     load_app_settings, load_plain_vault, save_app_settings, save_plain_vault,
 };
 use crate::storage::{Host, HostSource, OsKind, Vault};
-use crate::ui::background::paint_backdrop;
-use crate::ui::connecting::{ConnectingAction, render_connecting_screen};
-use crate::ui::host_grid::{
-    HostGridAction, HostSortMode, HostViewMode, render_host_grid, sort_hosts,
-};
-use crate::ui::host_modal::{HostModalAction, HostModalState, render_host_panel};
-use crate::ui::serial_modal::{SerialModalAction, SerialModalState, render_serial_panel};
-use crate::ui::settings_modal::{SettingsModalState, render_settings_modal};
-use crate::ui::sftp::{PaneViewInfo, SftpViewAction, render_sftp_view};
-use crate::ui::sidebar::{NavSection, render_sidebar};
-use crate::ui::terminal_view::{estimate_terminal_grid, render_terminal};
-use crate::ui::theme;
-use crate::ui::titlebar::{
+use crate::ui::layout::background::paint_backdrop;
+use crate::ui::layout::sidebar::{NavSection, render_sidebar};
+use crate::ui::layout::titlebar::{
     ActiveTab, GistSyncState, SessionTabView, TitlebarAction, render_titlebar,
 };
+use crate::ui::modals::settings::{SettingsModalState, render_settings_modal};
+use crate::ui::theme;
+use crate::ui::views::connecting::{ConnectingAction, render_connecting_screen};
+use crate::ui::views::hosts::{
+    HostGridAction, HostSortMode, HostViewMode, render_host_grid, sort_hosts,
+};
+use crate::ui::views::hosts::{HostModalAction, HostModalState, render_host_panel};
+use crate::ui::views::hosts::{SerialModalAction, SerialModalState, render_serial_panel};
+use crate::ui::views::sftp::{PaneViewInfo, SftpViewAction, render_sftp_view};
+use crate::ui::views::terminal::{estimate_terminal_grid, render_terminal};
 use anyhow::Context;
 use chrono::Utc;
 use egui::{Align2, CursorIcon, ResizeDirection, ViewportCommand};
@@ -144,7 +144,7 @@ pub struct RustmiusApp {
     sort_mode: HostSortMode,
     sort_menu_open: bool,
     new_host_menu_open: bool,
-    keychain_state: crate::ui::keychain::KeychainViewState,
+    keychain_state: crate::ui::views::keychain::KeychainViewState,
     titlebar_menu_open: bool,
     settings_modal: SettingsModalState,
     app_settings: AppSettings,
@@ -191,7 +191,7 @@ impl RustmiusApp {
         egui_extras::install_image_loaders(&cc.egui_ctx);
         theme::apply_termius_theme(&cc.egui_ctx);
         let rt = Runtime::new().context("Failed to start Tokio runtime")?;
-        crate::ui::avatar::store_runtime_handle(&cc.egui_ctx, rt.handle().clone());
+        crate::ui::media::avatar::store_runtime_handle(&cc.egui_ctx, rt.handle().clone());
         let (vault_path, sync_path, settings_path) = resolve_startup_paths()?;
         let app_settings = load_app_settings(&settings_path);
         app_settings.language.apply();
@@ -246,7 +246,7 @@ impl RustmiusApp {
             sort_mode: app_settings.host_sort_mode,
             sort_menu_open: false,
             new_host_menu_open: false,
-            keychain_state: crate::ui::keychain::KeychainViewState::default(),
+            keychain_state: crate::ui::views::keychain::KeychainViewState::default(),
             titlebar_menu_open: false,
             settings_modal: SettingsModalState::default(),
             app_settings,
@@ -412,170 +412,12 @@ impl RustmiusApp {
         let Some(front) = self.pending_join_requests.front() else {
             return;
         };
-        let nickname = front.nickname.clone();
-        let github_username = front.github_username.clone();
-        let session_title = front.session_title.clone();
-        let mut decision: Option<bool> = None;
-
-        // Dim backdrop
-        let screen = ctx.content_rect();
-        egui::Area::new(egui::Id::unique("join_request_backdrop"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(screen.min)
-            .show(ctx, |ui| {
-                let (_, _) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
-                ui.painter().rect_filled(
-                    screen,
-                    egui::CornerRadius::ZERO,
-                    egui::Color32::from_black_alpha(140),
-                );
-            });
-
-        egui::Area::new(egui::Id::unique("join_request_modal"))
-            .order(egui::Order::Tooltip)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-            .show(ctx, |ui| {
-                let frame = egui::Frame::NONE
-                    .fill(egui::Color32::from_rgb(0x23, 0x26, 0x31))
-                    .stroke(egui::Stroke::new(
-                        1.0,
-                        egui::Color32::from_rgb(0x36, 0x3A, 0x48),
-                    ))
-                    .corner_radius(egui::CornerRadius::same(12))
-                    .inner_margin(egui::Margin::same(18));
-                frame.show(ui, |ui| {
-                    ui.set_width(340.0);
-
-                    // Header
-                    ui.horizontal(|ui| {
-                        let (icon_r, _) =
-                            ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
-                        crate::ui::icons::paint(
-                            ui.painter(),
-                            icon_r.center(),
-                            crate::ui::icons::regular::SHARE_FAT,
-                            14.0,
-                            theme::TOPBAR_MUTED,
-                            crate::ui::icons::IconStyle::Regular,
-                        );
-                        ui.label(
-                            egui::RichText::new(&*t!("mp_join_request"))
-                                .font(theme::medium(14.0))
-                                .color(theme::TOPBAR_TEXT),
-                        );
-                    });
-
-                    ui.add_space(12.0);
-                    let div_y = ui.cursor().top();
-                    let div_rect = egui::Rect::from_min_max(
-                        egui::pos2(ui.max_rect().left(), div_y),
-                        egui::pos2(ui.max_rect().right(), div_y + 1.0),
-                    );
-                    ui.painter().rect_filled(
-                        div_rect,
-                        egui::CornerRadius::ZERO,
-                        egui::Color32::from_rgb(0x32, 0x36, 0x43),
-                    );
-                    ui.add_space(14.0);
-
-                    // Participant row: avatar + nickname + session title
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 12.0;
-                        let (av_r, _) =
-                            ui.allocate_exact_size(egui::vec2(42.0, 42.0), egui::Sense::hover());
-                        if let Some(gh) = &github_username {
-                            crate::ui::avatar::paint_github_avatar(
-                                ui,
-                                av_r,
-                                egui::CornerRadius::same(10),
-                                gh,
-                                &nickname,
-                                theme::medium(18.0),
-                            );
-                        } else {
-                            crate::ui::avatar::paint_avatar_fallback(
-                                ui,
-                                av_r,
-                                egui::CornerRadius::same(10),
-                                &nickname,
-                                theme::medium(18.0),
-                            );
-                        }
-
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 2.0;
-                            ui.label(
-                                egui::RichText::new(&nickname)
-                                    .font(theme::medium(15.0))
-                                    .color(theme::TOPBAR_TEXT),
-                            );
-                            ui.label(
-                                egui::RichText::new(&session_title)
-                                    .font(theme::medium(12.0))
-                                    .color(theme::TOPBAR_MUTED),
-                            );
-                        });
-                    });
-
-                    ui.add_space(18.0);
-
-                    // Action buttons
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-
-                        let (ar, aresp) =
-                            ui.allocate_exact_size(egui::vec2(88.0, 32.0), egui::Sense::click());
-                        let aresp = aresp.on_hover_cursor(egui::CursorIcon::PointingHand);
-                        let abg = if aresp.hovered() {
-                            egui::Color32::from_rgb(0x15, 0x80, 0x3D)
-                        } else {
-                            egui::Color32::from_rgb(0x16, 0xA3, 0x4A)
-                        };
-                        ui.painter()
-                            .rect_filled(ar, egui::CornerRadius::same(7), abg);
-                        ui.painter().text(
-                            ar.center(),
-                            egui::Align2::CENTER_CENTER,
-                            &*t!("mp_accept"),
-                            theme::medium(13.0),
-                            egui::Color32::WHITE,
-                        );
-                        if aresp.clicked() {
-                            decision = Some(true);
-                        }
-
-                        let (rr, rresp) =
-                            ui.allocate_exact_size(egui::vec2(88.0, 32.0), egui::Sense::click());
-                        let rresp = rresp.on_hover_cursor(egui::CursorIcon::PointingHand);
-                        let rbg = if rresp.hovered() {
-                            egui::Color32::from_rgb(0x3A, 0x3F, 0x4E)
-                        } else {
-                            egui::Color32::from_rgb(0x2E, 0x32, 0x3F)
-                        };
-                        ui.painter()
-                            .rect_filled(rr, egui::CornerRadius::same(7), rbg);
-                        ui.painter().rect_stroke(
-                            rr,
-                            egui::CornerRadius::same(7),
-                            egui::Stroke::new(1.0, egui::Color32::from_rgb(0x45, 0x4A, 0x5C)),
-                            egui::StrokeKind::Inside,
-                        );
-                        ui.painter().text(
-                            rr.center(),
-                            egui::Align2::CENTER_CENTER,
-                            &*t!("mp_reject"),
-                            theme::medium(13.0),
-                            theme::TOPBAR_TEXT,
-                        );
-                        if rresp.clicked() {
-                            decision = Some(false);
-                        }
-                    });
-                });
-            });
-
-        if let Some(accepted) = decision
-            && let Some(req) = self.pending_join_requests.pop_front()
+        if let Some(accepted) = crate::ui::modals::multiplayer::render_join_request_modal(
+            ctx,
+            &front.nickname,
+            front.github_username.as_deref(),
+            &front.session_title,
+        ) && let Some(req) = self.pending_join_requests.pop_front()
         {
             let _ = req.reply.send(accepted);
         }
@@ -688,61 +530,28 @@ impl RustmiusApp {
             .find(|h| h.id == delete_id)
             .map(|h| h.label.clone())
             .unwrap_or_default();
+        let msg = t!("host_delete_desc").replace("{name}", &host_name);
 
-        egui::Area::new(egui::Id::unique("host_delete_backdrop"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(egui::pos2(0.0, 0.0))
-            .show(ctx, |ui| {
-                let screen = ctx.content_rect();
-                ui.painter()
-                    .rect_filled(screen, 0.0, egui::Color32::from_black_alpha(110));
-            });
-
-        let mut close_modal = false;
-        let mut confirm_delete = false;
-        egui::Window::new(&*t!("host_delete_title"))
-            .collapsible(false)
-            .resizable(false)
-            .order(egui::Order::Tooltip)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-            .fixed_size(egui::vec2(320.0, 0.0))
-            .show(ctx, |ui| {
-                ui.add_space(4.0);
-                let msg = t!("host_delete_desc").replace("{name}", &host_name);
-                ui.label(
-                    egui::RichText::new(msg)
-                        .size(13.0)
-                        .color(theme::TEXT_SIDEBAR),
-                );
-                ui.add_space(14.0);
-                ui.horizontal(|ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let delete_btn = egui::Button::new(
-                            egui::RichText::new(&*t!("ctx_delete"))
-                                .color(egui::Color32::WHITE)
-                                .strong(),
-                        )
-                        .fill(egui::Color32::from_rgb(0xC6, 0x28, 0x28))
-                        .corner_radius(egui::CornerRadius::same(6));
-                        if ui.add(delete_btn).clicked() {
-                            confirm_delete = true;
-                            close_modal = true;
-                        }
-                        if ui.button(&*t!("host_delete_cancel")).clicked() {
-                            close_modal = true;
-                        }
-                    });
-                });
-            });
-
-        if confirm_delete {
-            self.vault.hosts.retain(|h| h.id != delete_id);
-            self.vault.deleted_hosts.insert(delete_id, Utc::now());
-            self.persist_vault(Some(ctx));
-            self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
-        }
-        if close_modal || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.pending_delete_host_id = None;
+        match crate::ui::components::modal::show_confirm_dialog(
+            ctx,
+            "host_delete_modal",
+            &t!("host_delete_title"),
+            &msg,
+            &t!("ctx_delete"),
+            &t!("host_delete_cancel"),
+            true,
+        ) {
+            crate::ui::components::modal::ConfirmResult::Confirm => {
+                self.vault.hosts.retain(|h| h.id != delete_id);
+                self.vault.deleted_hosts.insert(delete_id, Utc::now());
+                self.persist_vault(Some(ctx));
+                self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
+                self.pending_delete_host_id = None;
+            }
+            crate::ui::components::modal::ConfirmResult::Cancel => {
+                self.pending_delete_host_id = None;
+            }
+            crate::ui::components::modal::ConfirmResult::None => {}
         }
     }
 
@@ -750,60 +559,29 @@ impl RustmiusApp {
         if self.pending_multiplayer.is_empty() {
             return;
         }
-        let mut submit = false;
-        let mut cancel = false;
-        egui::Window::new(&*t!("mp_nickname_modal_title"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-            .show(ctx, |ui| {
-                ui.set_width(320.0);
-                ui.label(&*t!("mp_nickname_modal_desc"));
-                ui.add_space(10.0);
-                let resp = ui.add_sized(
-                    egui::vec2(300.0, 32.0),
-                    egui::TextEdit::singleline(&mut self.nickname_input)
-                        .hint_text(&*t!("mp_nickname_hint")),
-                );
-                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    submit = true;
+        match crate::ui::modals::multiplayer::render_nickname_modal(ctx, &mut self.nickname_input) {
+            crate::ui::components::modal::PromptResult::Cancel => {
+                self.pending_multiplayer.clear();
+            }
+            crate::ui::components::modal::PromptResult::Submit => {
+                let trimmed = self.nickname_input.trim();
+                if trimmed.is_empty() {
+                    return;
                 }
-                ui.add_space(12.0);
-                ui.horizontal(|ui| {
-                    let can_submit = !self.nickname_input.trim().is_empty();
-                    if ui
-                        .add_enabled(can_submit, egui::Button::new(&*t!("mp_continue")))
-                        .clicked()
-                    {
-                        submit = true;
-                    }
-                    if ui.button(&*t!("mp_cancel")).clicked() {
-                        cancel = true;
-                    }
-                });
-            });
-
-        if cancel {
-            self.pending_multiplayer.clear();
-            return;
-        }
-        if submit {
-            let trimmed = self.nickname_input.trim();
-            if trimmed.is_empty() {
-                return;
-            }
-            self.app_settings.multiplayer_nickname = Some(trimmed.to_owned());
-            if let Err(e) = save_app_settings(&self.settings_path, &self.app_settings) {
-                self.report_write_error("Failed to save settings", e);
-            }
-            while let Some(pending) = self.pending_multiplayer.pop_front() {
-                match pending {
-                    PendingMultiplayerAction::HostCopyLink(id) => self.copy_share_link(ctx, id),
-                    PendingMultiplayerAction::JoinTicket(ticket) => {
-                        self.open_shared_tab(ctx, ticket);
+                self.app_settings.multiplayer_nickname = Some(trimmed.to_owned());
+                if let Err(e) = save_app_settings(&self.settings_path, &self.app_settings) {
+                    self.report_write_error("Failed to save settings", e);
+                }
+                while let Some(pending) = self.pending_multiplayer.pop_front() {
+                    match pending {
+                        PendingMultiplayerAction::HostCopyLink(id) => self.copy_share_link(ctx, id),
+                        PendingMultiplayerAction::JoinTicket(ticket) => {
+                            self.open_shared_tab(ctx, ticket);
+                        }
                     }
                 }
             }
+            crate::ui::components::modal::PromptResult::None => {}
         }
     }
 
@@ -1076,6 +854,7 @@ impl RustmiusApp {
                                     tab_id: tab.id,
                                     prompt,
                                     input: String::new(),
+                                    show_secret: false,
                                     reply,
                                 });
                             }
@@ -1566,7 +1345,7 @@ impl eframe::App for RustmiusApp {
                     if self.nav != prev_nav {
                         self.panel_open = false;
                         self.keychain_state.panel_mode =
-                            crate::ui::keychain::KeychainPanelMode::None;
+                            crate::ui::views::keychain::KeychainPanelMode::None;
                     }
                 });
         }
@@ -1578,7 +1357,7 @@ impl eframe::App for RustmiusApp {
             egui::Id::unique("keychain_panel_anim"),
             !matches!(
                 self.keychain_state.panel_mode,
-                crate::ui::keychain::KeychainPanelMode::None
+                crate::ui::views::keychain::KeychainPanelMode::None
             ),
             0.18,
         );
@@ -1778,14 +1557,14 @@ impl eframe::App for RustmiusApp {
                         }
                     }
                     NavSection::Keychain => {
-                        let kc_action = crate::ui::keychain::render_keychain_view(
+                        let kc_action = crate::ui::views::keychain::render_keychain_view(
                             ui,
                             &self.vault.keys,
                             &mut self.keychain_state,
                         );
                         match kc_action {
-                            crate::ui::keychain::KeychainAction::None => {}
-                            crate::ui::keychain::KeychainAction::Generate {
+                            crate::ui::views::keychain::KeychainAction::None => {}
+                            crate::ui::views::keychain::KeychainAction::Generate {
                                 label,
                                 key_type,
                                 ecdsa_bits,
@@ -1805,11 +1584,11 @@ impl eframe::App for RustmiusApp {
                                     self.vault.keys.push(entry);
                                     self.keychain_state.selected_key_id = Some(id);
                                     self.keychain_state.panel_mode =
-                                        crate::ui::keychain::KeychainPanelMode::None;
+                                        crate::ui::views::keychain::KeychainPanelMode::None;
                                     self.persist_vault(Some(ctx));
                                 }
                                 Err(err) => {
-                                    if let crate::ui::keychain::KeychainPanelMode::GenerateKey(
+                                    if let crate::ui::views::keychain::KeychainPanelMode::GenerateKey(
                                         ref mut form,
                                     ) = self.keychain_state.panel_mode
                                     {
@@ -1817,7 +1596,7 @@ impl eframe::App for RustmiusApp {
                                     }
                                 }
                             },
-                            crate::ui::keychain::KeychainAction::Import {
+                            crate::ui::views::keychain::KeychainAction::Import {
                                 label,
                                 private_key_pem,
                                 passphrase,
@@ -1833,11 +1612,11 @@ impl eframe::App for RustmiusApp {
                                     self.vault.keys.push(entry);
                                     self.keychain_state.selected_key_id = Some(id);
                                     self.keychain_state.panel_mode =
-                                        crate::ui::keychain::KeychainPanelMode::None;
+                                        crate::ui::views::keychain::KeychainPanelMode::None;
                                     self.persist_vault(Some(ctx));
                                 }
                                 Err(err) => {
-                                    if let crate::ui::keychain::KeychainPanelMode::ImportKey(
+                                    if let crate::ui::views::keychain::KeychainPanelMode::ImportKey(
                                         ref mut form,
                                     ) = self.keychain_state.panel_mode
                                     {
@@ -1845,7 +1624,7 @@ impl eframe::App for RustmiusApp {
                                     }
                                 }
                             },
-                            crate::ui::keychain::KeychainAction::Rename { id, label } => {
+                            crate::ui::views::keychain::KeychainAction::Rename { id, label } => {
                                 if let Some(entry) = self.vault.keys.iter_mut().find(|k| k.id == id)
                                 {
                                     entry.label = label.trim().to_string();
@@ -1853,7 +1632,7 @@ impl eframe::App for RustmiusApp {
                                     self.persist_vault(Some(ctx));
                                 }
                             }
-                            crate::ui::keychain::KeychainAction::Delete(id) => {
+                            crate::ui::views::keychain::KeychainAction::Delete(id) => {
                                 self.vault.keys.retain(|k| k.id != id);
                                 self.vault.deleted_keys.insert(id, chrono::Utc::now());
                                 if self.keychain_state.selected_key_id == Some(id) {
@@ -1861,7 +1640,7 @@ impl eframe::App for RustmiusApp {
                                 }
                                 self.persist_vault(Some(ctx));
                             }
-                            crate::ui::keychain::KeychainAction::CopyPublicKey(pub_key) => {
+                            crate::ui::views::keychain::KeychainAction::CopyPublicKey(pub_key) => {
                                 ctx.copy_text(pub_key);
                             }
                         }
