@@ -223,7 +223,13 @@ pub fn render_terminal(
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, theme::TERM_BG);
 
-    let origin = Pos2::new(rect.min.x + PAD, rect.min.y + PAD);
+    let y_shift = if is_guest {
+        let (_, visible_rows) = compute_grid_size(avail, cell_w, cell_h);
+        rows.saturating_sub(visible_rows) as f32 * cell_h
+    } else {
+        0.0
+    };
+    let origin = Pos2::new(rect.min.x + PAD, rect.min.y + PAD - y_shift);
     let grid_rect = Rect::from_min_size(
         origin,
         Vec2::new(cols as f32 * cell_w, rows as f32 * cell_h),
