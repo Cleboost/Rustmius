@@ -572,6 +572,10 @@ impl RustmiusApp {
                     self.join_req_tx.clone(),
                 )) {
                     Ok(host) => {
+                        let snapshot = tab.terminal.visible_snapshot_bytes();
+                        if !snapshot.is_empty() {
+                            host.broadcast_output(&snapshot);
+                        }
                         ctx.copy_text(host.share_url.clone());
                         tab.logs.push(format!("Sharing enabled: {}", host.share_url));
                         tab.share_host = Some(host);
