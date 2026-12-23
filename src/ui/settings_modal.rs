@@ -17,6 +17,7 @@ pub enum SettingsTab {
     General,
     Terminal,
     SyncVault,
+    Multiplayer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -233,6 +234,12 @@ pub fn render_settings_modal(
                     SettingsTab::SyncVault,
                     &*t!("settings_sync_vault"),
                     regular::CLOUD,
+                    IconStyle::Regular,
+                ),
+                (
+                    SettingsTab::Multiplayer,
+                    "Multiplayer",
+                    regular::SHARE_FAT,
                     IconStyle::Regular,
                 ),
             ];
@@ -506,6 +513,85 @@ pub fn render_settings_modal(
                             sync_cfg,
                             settings.auto_unlock_password.is_some(),
                         );
+                    });
+                }
+                SettingsTab::Multiplayer => {
+                    egui::ScrollArea::vertical().show(&mut content_ui, |ui| {
+                        ui.label(
+                            egui::RichText::new("Multiplayer")
+                                .font(theme::medium(16.0))
+                                .color(theme::TOPBAR_TEXT),
+                        );
+                        ui.add_space(6.0);
+                        ui.label(
+                            egui::RichText::new(
+                                "Your nickname is shown to other participants when hosting or joining a shared terminal.",
+                            )
+                            .font(theme::medium(12.5))
+                            .color(theme::TEXT_MUTED),
+                        );
+                        ui.add_space(16.0);
+                        ui.label(
+                            egui::RichText::new("Nickname")
+                                .font(theme::medium(13.0))
+                                .color(theme::TOPBAR_TEXT),
+                        );
+                        ui.add_space(6.0);
+                        let mut nick = settings.multiplayer_nickname.clone().unwrap_or_default();
+                        let resp = ui.add_sized(
+                            vec2(280.0, 34.0),
+                            egui::TextEdit::singleline(&mut nick)
+                                .hint_text("e.g. Cleboost"),
+                        );
+                        if resp.changed() {
+                            let trimmed = nick.trim();
+                            settings.multiplayer_nickname = if trimmed.is_empty() {
+                                None
+                            } else {
+                                Some(trimmed.to_owned())
+                            };
+                            settings_changed = true;
+                        }
+                        ui.add_space(16.0);
+                        ui.label(
+                            egui::RichText::new("GitHub username (avatar)")
+                                .font(theme::medium(13.0))
+                                .color(theme::TOPBAR_TEXT),
+                        );
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new(
+                                "Optional. Used to display your GitHub profile picture to other participants.",
+                            )
+                            .font(theme::medium(12.0))
+                            .color(theme::TEXT_MUTED),
+                        );
+                        ui.add_space(6.0);
+                        let mut gh = settings.multiplayer_github.clone().unwrap_or_default();
+                        let gh_resp = ui.add_sized(
+                            vec2(280.0, 34.0),
+                            egui::TextEdit::singleline(&mut gh)
+                                .hint_text("e.g. Cleboost"),
+                        );
+                        if gh_resp.changed() {
+                            let trimmed = gh.trim().trim_start_matches('@');
+                            settings.multiplayer_github = if trimmed.is_empty() {
+                                None
+                            } else {
+                                Some(trimmed.to_owned())
+                            };
+                            settings_changed = true;
+                        }
+                        if let Some(user) = &settings.multiplayer_github {
+                            ui.add_space(4.0);
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "Avatar: https://github.com/{user}.png?size=64"
+                                ))
+                                .font(theme::medium(11.5))
+                                .color(theme::TEXT_MUTED),
+                            );
+                        }
                     });
                 }
             }

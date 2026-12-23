@@ -62,11 +62,20 @@ impl ShareTicket {
     }
 }
 
+pub fn github_avatar_url(username: &str) -> String {
+    let cleaned = username.trim().trim_start_matches('@');
+    format!("https://github.com/{cleaned}.png?size=64")
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WireMsg {
     Hello {
         secret: String,
         title: String,
+        #[serde(default)]
+        nickname: String,
+        #[serde(default)]
+        github_username: Option<String>,
     },
     Welcome {
         ok: bool,
@@ -146,6 +155,12 @@ pub fn parse_join_uri(uri: &str) -> Option<String> {
     None
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PeerInfo {
+    pub nickname: String,
+    pub github_username: Option<String>,
+}
+
 /// Handle held by the host session tab while P2P sharing is active.
 pub struct ShareHost {
     pub share_url: String,
@@ -153,12 +168,17 @@ pub struct ShareHost {
     output_tx: broadcast::Sender<Vec<u8>>,
     ring: Arc<Mutex<Vec<u8>>>,
     peer_count: Arc<AtomicUsize>,
+    peers: Arc<Mutex<Vec<PeerInfo>>>,
     abort_handle: tokio::task::AbortHandle,
 }
 
 impl ShareHost {
     pub fn peer_count(&self) -> usize {
         self.peer_count.load(Ordering::Relaxed)
+    }
+
+    pub fn peers(&self) -> Vec<PeerInfo> {
+        self.peers.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn broadcast_output(&self, data: &[u8]) {
@@ -180,11 +200,20 @@ impl Drop for ShareHost {
     }
 }
 
+/// Pending incoming guest connection waiting for host approval.
+pub struct JoinRequest {
+    pub session_title: String,
+    pub nickname: String,
+    pub github_username: Option<String>,
+    pub reply: tokio::sync::oneshot::Sender<bool>,
+}
+
 /// Starts an iroh P2P share host bound to an existing SSH session's `cmd_tx`.
 pub async fn start_host(
     title: String,
     mode: ShareMode,
     ssh_cmd_tx: mpsc::UnboundedSender<SshCommand>,
+    join_req_tx: mpsc::UnboundedSender<JoinRequest>,
 ) -> Result<ShareHost> {
     let endpoint = Endpoint::builder(presets::N0)
         .alpns(vec![MULTIPLAYER_ALPN.to_vec()])
@@ -205,10 +234,12 @@ pub async fn start_host(
     let (output_tx, _) = broadcast::channel::<Vec<u8>>(256);
     let ring = Arc::new(Mutex::new(Vec::new()));
     let peer_count = Arc::new(AtomicUsize::new(0));
+    let peers = Arc::new(Mutex::new(Vec::<PeerInfo>::new()));
 
     let accept_output_tx = output_tx.clone();
     let accept_ring = ring.clone();
     let accept_peers = peer_count.clone();
+    let accept_peer_list = peers.clone();
 
     let handle = tokio::spawn(async move {
         while let Some(incoming) = endpoint.accept().await {
@@ -224,7 +255,9 @@ pub async fn start_host(
             let tx = accept_output_tx.clone();
             let ring = accept_ring.clone();
             let peers = accept_peers.clone();
+            let peer_list = accept_peer_list.clone();
             let cmd_tx = ssh_cmd_tx.clone();
+            let join_tx = join_req_tx.clone();
 
             tokio::spawn(async move {
                 let (mut send, mut recv) = match conn.accept_bi().await {
@@ -235,11 +268,16 @@ pub async fn start_host(
                     }
                 };
 
-                let hello = match read_frame(&mut recv).await {
-                    Ok(Some(WireMsg::Hello { secret: s, .. })) => s,
+                let (hello_secret, hello_nickname, hello_github) = match read_frame(&mut recv).await {
+                    Ok(Some(WireMsg::Hello {
+                        secret: s,
+                        nickname,
+                        github_username,
+                        ..
+                    })) => (s, nickname, github_username),
                     _ => return,
                 };
-                if hello != secret {
+                if hello_secret != secret {
                     let _ = write_frame(
                         &mut send,
                         &WireMsg::Welcome {
@@ -247,6 +285,38 @@ pub async fn start_host(
                             mode,
                             title,
                             reason: Some("invalid secret".into()),
+                        },
+                    )
+                    .await;
+                    return;
+                }
+
+                let display_name = if hello_nickname.trim().is_empty() {
+                    "Guest".to_string()
+                } else {
+                    hello_nickname.trim().to_string()
+                };
+                let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+                if join_tx
+                    .send(JoinRequest {
+                        session_title: title.clone(),
+                        nickname: display_name.clone(),
+                        github_username: hello_github.clone(),
+                        reply: reply_tx,
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+                let accepted = reply_rx.await.unwrap_or(false);
+                if !accepted {
+                    let _ = write_frame(
+                        &mut send,
+                        &WireMsg::Welcome {
+                            ok: false,
+                            mode,
+                            title,
+                            reason: Some("rejected by host".into()),
                         },
                     )
                     .await;
@@ -278,7 +348,15 @@ pub async fn start_host(
                     return;
                 }
 
+                let peer_info = PeerInfo {
+                    nickname: display_name.clone(),
+                    github_username: hello_github.clone(),
+                };
                 peers.fetch_add(1, Ordering::Relaxed);
+                peer_list
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(peer_info.clone());
                 let mut rx = tx.subscribe();
 
                 let send_task = tokio::spawn(async move {
@@ -305,6 +383,10 @@ pub async fn start_host(
 
                 send_task.abort();
                 peers.fetch_sub(1, Ordering::Relaxed);
+                peer_list
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .retain(|p| p != &peer_info);
             });
         }
     });
@@ -315,6 +397,7 @@ pub async fn start_host(
         output_tx,
         ring,
         peer_count,
+        peers,
         abort_handle: handle.abort_handle(),
     })
 }
@@ -324,6 +407,8 @@ pub fn spawn_guest_session(
     rt: &tokio::runtime::Handle,
     ctx: egui::Context,
     ticket_str: String,
+    nickname: String,
+    github_username: Option<String>,
 ) -> Result<(String, SshSession)> {
     let ticket = ShareTicket::decode(&ticket_str)?;
     let title = ticket.title.clone();
@@ -369,6 +454,8 @@ pub fn spawn_guest_session(
             &WireMsg::Hello {
                 secret: ticket.secret,
                 title: ticket.title,
+                nickname,
+                github_username,
             },
         )
         .await
@@ -468,6 +555,8 @@ mod tests {
                 WireMsg::Hello {
                     secret: "abc123".into(),
                     title: "prod-server".into(),
+                    nickname: "Alice".into(),
+                    github_username: Some("octocat".into()),
                 },
                 WireMsg::Welcome {
                     ok: true,

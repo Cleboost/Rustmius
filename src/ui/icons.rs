@@ -64,6 +64,7 @@ pub mod regular {
     pub const ARROW_LINE_RIGHT: &str = "\u{ea0f}"; // arrow-bar-right
     pub const ARROW_SQUARE_OUT: &str = "\u{ea99}"; // external-link
     pub const BELL: &str = "\u{ea35}"; // bell
+    pub const BRAND_GITHUB: &str = "\u{ec1c}"; // brand-github
     pub const BRACKETS_CURLY: &str = "\u{ebcc}"; // braces
     pub const CALENDAR: &str = "\u{ea53}"; // calendar
     pub const CARET_DOWN: &str = "\u{ea5f}"; // chevron-down

@@ -34,6 +34,7 @@ pub enum TitlebarAction {
     Select(ActiveTab),
     CloseSession(Uuid),
     CopyShareLink(Uuid),
+    SaveGithubUsername(String),
 }
 
 pub struct SessionTabView<'a> {
@@ -504,6 +505,12 @@ pub fn render_titlebar(
         let copied_until = ctx.data(|d| d.get_temp::<f64>(copied_key)).unwrap_or(0.0);
         let just_copied = now < copied_until;
 
+        let gh_input_key = egui::Id::unique("titlebar_share_github_input");
+        let gh_input_current = ctx
+            .data(|d| d.get_temp::<String>(gh_input_key))
+            .unwrap_or_default();
+        let has_gh_input = !gh_input_current.trim().is_empty();
+
         let area_resp = egui::Area::new(egui::Id::unique("multiplayer_share_popover"))
             .order(egui::Order::Foreground)
             .fixed_pos(popup_pos)
@@ -536,11 +543,22 @@ pub fn render_titlebar(
                             let label = if just_copied { "Copied!" } else { "Copy link" };
                             let btn_size = vec2(96.0, 26.0);
                             let (br, bresp) = ui.allocate_exact_size(btn_size, Sense::click());
-                            let bresp = bresp.on_hover_cursor(egui::CursorIcon::PointingHand);
-                            let bg = if bresp.hovered() {
+                            let bresp = if has_gh_input {
+                                bresp.on_hover_cursor(egui::CursorIcon::PointingHand)
+                            } else {
+                                bresp.on_hover_cursor(egui::CursorIcon::NotAllowed)
+                            };
+                            let bg = if !has_gh_input {
+                                Color32::from_rgb(0x25, 0x28, 0x33)
+                            } else if bresp.hovered() {
                                 Color32::from_rgb(0x3A, 0x3F, 0x4E)
                             } else {
                                 Color32::from_rgb(0x2E, 0x32, 0x3F)
+                            };
+                            let fg = if has_gh_input {
+                                theme::TOPBAR_TEXT
+                            } else {
+                                Color32::from_rgb(0x5A, 0x5E, 0x6E)
                             };
                             ui.painter().rect_filled(br, CornerRadius::same(6), bg);
                             icons::paint(
@@ -552,7 +570,7 @@ pub fn render_titlebar(
                                     regular::COPY
                                 },
                                 12.5,
-                                theme::TOPBAR_TEXT,
+                                fg,
                                 IconStyle::Regular,
                             );
                             ui.painter().text(
@@ -560,9 +578,9 @@ pub fn render_titlebar(
                                 Align2::LEFT_CENTER,
                                 label,
                                 theme::medium(12.5),
-                                theme::TOPBAR_TEXT,
+                                fg,
                             );
-                            if bresp.clicked() {
+                            if has_gh_input && bresp.clicked() {
                                 action = TitlebarAction::CopyShareLink(sid);
                                 ctx.data_mut(|d| d.insert_temp(copied_key, now + 1.5));
                             }
@@ -579,6 +597,199 @@ pub fn render_titlebar(
                         .rect_filled(div_rect, CornerRadius::ZERO, Color32::from_rgb(0x32, 0x36, 0x43));
                     ui.add_space(16.0);
 
+                    ui.add_space(12.0);
+                    let gh_saved_name_key = egui::Id::unique("titlebar_share_github_saved_name");
+                    let saved_name = ctx
+                        .data(|d| d.get_temp::<String>(gh_saved_name_key))
+                        .unwrap_or_default();
+
+                    if !saved_name.is_empty() {
+                        // Participant row: rounded avatar badge + username
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 10.0;
+                            let (av_r, _) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::hover());
+                            let avatar_key = egui::Id::unique(("gh_avatar_tex", saved_name.clone()));
+                            let avatar_state: Option<Result<egui::TextureHandle, ()>> =
+                                ctx.data(|d| d.get_temp(avatar_key));
+                            match avatar_state {
+                                Some(Ok(tex)) => {
+                                    let img = egui::Image::new(&tex)
+                                        .fit_to_exact_size(vec2(26.0, 26.0))
+                                        .corner_radius(CornerRadius::same(7));
+                                    img.paint_at(ui, av_r);
+                                }
+                                None => {
+                                    // Mark as loading with Err(()) so we only spawn one fetch.
+                                    ctx.data_mut(|d| {
+                                        d.insert_temp::<Result<egui::TextureHandle, ()>>(
+                                            avatar_key,
+                                            Err(()),
+                                        );
+                                    });
+                                    let ctx_bg = ctx.clone();
+                                    let name_bg = saved_name.clone();
+                                    std::thread::spawn(move || {
+                                        let url = format!("https://github.com/{name_bg}.png?size=64");
+                                        let rt = tokio::runtime::Builder::new_current_thread()
+                                            .enable_all()
+                                            .build();
+                                        let Ok(rt) = rt else { return };
+                                        let bytes = rt.block_on(async {
+                                            reqwest::get(&url).await.ok()?.bytes().await.ok()
+                                        });
+                                        let Some(bytes) = bytes else { return };
+                                        let Ok(img) = image::load_from_memory(&bytes) else {
+                                            return;
+                                        };
+                                        let rgba = img.to_rgba8();
+                                        let size = [rgba.width() as usize, rgba.height() as usize];
+                                        let color_img = egui::ColorImage::from_rgba_unmultiplied(
+                                            size,
+                                            rgba.as_raw(),
+                                        );
+                                        let tex = ctx_bg.load_texture(
+                                            format!("gh_avatar_{name_bg}"),
+                                            color_img,
+                                            egui::TextureOptions::LINEAR,
+                                        );
+                                        ctx_bg.data_mut(|d| {
+                                            d.insert_temp::<Result<egui::TextureHandle, ()>>(
+                                                avatar_key,
+                                                Ok(tex),
+                                            );
+                                        });
+                                        ctx_bg.request_repaint();
+                                    });
+                                    ui.painter().rect_filled(
+                                        av_r,
+                                        CornerRadius::same(7),
+                                        Color32::from_rgb(0x2E, 0x3A, 0x52),
+                                    );
+                                    let initial = saved_name
+                                        .chars()
+                                        .next()
+                                        .map(|c| c.to_ascii_uppercase().to_string())
+                                        .unwrap_or_else(|| "?".to_string());
+                                    ui.painter().text(
+                                        av_r.center(),
+                                        Align2::CENTER_CENTER,
+                                        initial,
+                                        theme::medium(12.5),
+                                        Color32::WHITE,
+                                    );
+                                }
+                                Some(Err(())) => {
+                                    ui.painter().rect_filled(
+                                        av_r,
+                                        CornerRadius::same(7),
+                                        Color32::from_rgb(0x2E, 0x3A, 0x52),
+                                    );
+                                    let initial = saved_name
+                                        .chars()
+                                        .next()
+                                        .map(|c| c.to_ascii_uppercase().to_string())
+                                        .unwrap_or_else(|| "?".to_string());
+                                    ui.painter().text(
+                                        av_r.center(),
+                                        Align2::CENTER_CENTER,
+                                        initial,
+                                        theme::medium(12.5),
+                                        Color32::WHITE,
+                                    );
+                                }
+                            }
+                            ui.label(
+                                egui::RichText::new(&saved_name)
+                                    .font(theme::medium(13.0))
+                                    .color(theme::TOPBAR_TEXT),
+                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.label(
+                                    egui::RichText::new("Host")
+                                        .font(theme::medium(11.0))
+                                        .color(Color32::from_rgb(0x6B, 0x72, 0x80)),
+                                );
+                            });
+                        });
+                    } else {
+                        let mut gh_input = gh_input_current;
+                        ui.horizontal(|ui| {
+                            let input_frame = egui::Frame::NONE
+                                .fill(Color32::from_rgb(0x16, 0x19, 0x22))
+                                .stroke(egui::Stroke::new(1.0, Color32::from_rgb(0x3E, 0x43, 0x52)))
+                                .corner_radius(CornerRadius::same(6))
+                                .inner_margin(egui::Margin::symmetric(8, 5));
+                            input_frame.show(ui, |ui| {
+                                ui.visuals_mut().weak_text_alpha = 1.0;
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    let (icon_r, _) =
+                                        ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+                                    icons::paint(
+                                        ui.painter(),
+                                        icon_r.center(),
+                                        regular::BRAND_GITHUB,
+                                        14.0,
+                                        Color32::from_rgb(0x9A, 0xA0, 0xB2),
+                                        IconStyle::Regular,
+                                    );
+                                    let resp = ui.add_sized(
+                                        vec2(popup_w - 28.0 - 78.0 - 36.0, 18.0),
+                                        egui::TextEdit::singleline(&mut gh_input)
+                                            .frame(egui::Frame::NONE)
+                                            .text_color(theme::TOPBAR_TEXT),
+                                    );
+                                    if gh_input.is_empty() && !resp.has_focus() {
+                                        ui.painter().text(
+                                            pos2(resp.rect.left() + 2.0, resp.rect.center().y),
+                                            Align2::LEFT_CENTER,
+                                            "GitHub username",
+                                            theme::medium(13.0),
+                                            Color32::from_rgb(0x8E, 0x94, 0xA6),
+                                        );
+                                    }
+                                    if resp.changed() {
+                                        ctx.data_mut(|d| {
+                                            d.insert_temp(gh_input_key, gh_input.clone());
+                                        });
+                                    }
+                                });
+                            });
+
+                            let (sr, sresp) = ui.allocate_exact_size(vec2(66.0, 28.0), Sense::click());
+                            let sresp = sresp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                            let sbg = if sresp.hovered() {
+                                Color32::from_rgb(0x3A, 0x3F, 0x4E)
+                            } else {
+                                Color32::from_rgb(0x2E, 0x32, 0x3F)
+                            };
+                            ui.painter().rect_filled(sr, CornerRadius::same(6), sbg);
+                            ui.painter().rect_stroke(
+                                sr,
+                                CornerRadius::same(6),
+                                egui::Stroke::new(1.0, Color32::from_rgb(0x45, 0x4A, 0x5C)),
+                                egui::StrokeKind::Inside,
+                            );
+                            ui.painter().text(
+                                sr.center(),
+                                Align2::CENTER_CENTER,
+                                "Save",
+                                theme::medium(12.5),
+                                theme::TOPBAR_TEXT,
+                            );
+                            if sresp.clicked() {
+                                let cleaned = gh_input.trim().trim_start_matches('@').to_owned();
+                                if !cleaned.is_empty() {
+                                    action = TitlebarAction::SaveGithubUsername(cleaned.clone());
+                                    ctx.data_mut(|d| {
+                                        d.insert_temp(gh_saved_name_key, cleaned);
+                                    });
+                                }
+                            }
+                        });
+                    }
+
+                    ui.add_space(12.0);
                     ui.vertical_centered(|ui| {
                         ui.label(
                             egui::RichText::new("Copy link to share this terminal session.")

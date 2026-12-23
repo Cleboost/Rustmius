@@ -44,6 +44,10 @@ pub struct AppSettings {
     pub bright_bold: bool,
     pub auto_unlock_password: Option<String>,
     pub host_sort_mode: crate::ui::host_grid::HostSortMode,
+    #[serde(default)]
+    pub multiplayer_nickname: Option<String>,
+    #[serde(default)]
+    pub multiplayer_github: Option<String>,
 }
 
 impl Default for AppSettings {
@@ -55,6 +59,8 @@ impl Default for AppSettings {
             bright_bold: false,
             auto_unlock_password: None,
             host_sort_mode: crate::ui::host_grid::HostSortMode::Custom,
+            multiplayer_nickname: None,
+            multiplayer_github: None,
         }
     }
 }
