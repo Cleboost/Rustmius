@@ -39,6 +39,7 @@ pub struct SessionTabView<'a> {
     pub id: Uuid,
     pub title: &'a str,
     pub os: OsKind,
+    pub is_serial: bool,
 }
 
 fn paint_gradient(painter: &Painter, rect: Rect) {
@@ -354,11 +355,16 @@ pub fn render_titlebar(
     }
 
     for s in sessions {
+        let (glyph, os) = if s.is_serial {
+            (regular::PLUG, None)
+        } else {
+            (fill::TERMINAL_WINDOW, Some(s.os))
+        };
         let (clicked, closed, nx) = tab(
             ui,
             ui.scope_id().with(("tab_session", s.id)),
-            fill::TERMINAL_WINDOW,
-            Some(s.os),
+            glyph,
+            os,
             s.title,
             active == ActiveTab::Session(s.id),
             true,

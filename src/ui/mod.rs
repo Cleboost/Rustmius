@@ -7,6 +7,7 @@ pub mod item_card;
 pub mod keychain;
 pub mod os_icons;
 pub mod popover_menu;
+pub mod serial_modal;
 pub mod settings_modal;
 pub mod sftp;
 pub mod side_panel;
