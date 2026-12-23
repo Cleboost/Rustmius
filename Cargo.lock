@@ -5241,7 +5241,7 @@ dependencies = [
 
 [[package]]
 name = "rustmius"
-version = "3.3.0"
+version = "3.4.1"
 dependencies = [
  "aes-gcm",
  "alacritty_terminal",
