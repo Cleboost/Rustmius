@@ -88,16 +88,12 @@ pub fn render_connecting_screen(
         CornerRadius::same(8),
         theme::shade(if lresp.hovered() { 30 } else { 20 }),
     );
-    let logs_label = if show_logs {
-        t!("hide_logs")
-    } else {
-        t!("show_logs")
-    };
-    painter.text(
-        logs_btn.center(),
-        Align2::CENTER_CENTER,
-        &*logs_label,
-        theme::semibold(13.0),
+    painter.galley(
+        pos2(
+            logs_btn.center().x - logs_galley.size().x * 0.5,
+            logs_btn.center().y - logs_galley.size().y * 0.5,
+        ),
+        logs_galley,
         theme::TEXT_PRIMARY,
     );
     if lresp.clicked() {

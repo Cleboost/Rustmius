@@ -21,16 +21,21 @@ const INTER_SEMIBOLD: &str = "inter-semibold";
 pub const TI_REGULAR: &str = "ti-regular";
 pub const TI_FILLED: &str = "ti-filled";
 
+static INTER_MEDIUM_FAMILY: std::sync::LazyLock<FontFamily> =
+    std::sync::LazyLock::new(|| FontFamily::Name(INTER_MEDIUM.into()));
+static INTER_SEMIBOLD_FAMILY: std::sync::LazyLock<FontFamily> =
+    std::sync::LazyLock::new(|| FontFamily::Name(INTER_SEMIBOLD.into()));
+
 pub fn regular(size: f32) -> FontId {
     FontId::proportional(size)
 }
 
 pub fn medium(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name(INTER_MEDIUM.into()))
+    FontId::new(size, INTER_MEDIUM_FAMILY.clone())
 }
 
 pub fn semibold(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name(INTER_SEMIBOLD.into()))
+    FontId::new(size, INTER_SEMIBOLD_FAMILY.clone())
 }
 
 pub fn install_fonts(ctx: &egui::Context) {

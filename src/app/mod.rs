@@ -673,12 +673,26 @@ impl RustmiusApp {
         self.active = ActiveTab::Session(id);
     }
 
-    fn close_session(&mut self, id: Uuid) {
+    fn close_session(&mut self, id: Uuid, ctx: &egui::Context) {
         if let Some(pos) = self.tabs.iter().position(|t| t.id == id) {
             let removed = self.tabs.remove(pos);
             self.pending_host_keys.retain(|p| p.tab_id != id);
             self.pending_credentials.retain(|c| c.tab_id != id);
             self.pending_join_requests.retain(|r| r.tab_id != id);
+            ctx.data_mut(|d| {
+                d.remove::<bool>(egui::Id::unique(("titlebar_can_share_tab", id)));
+                d.remove::<bool>(egui::Id::unique(("titlebar_is_sharing_tab", id)));
+                d.remove::<Vec<(Uuid, String, Option<String>, bool)>>(egui::Id::unique((
+                    "titlebar_share_peers",
+                    id,
+                )));
+                d.remove::<Option<(String, Option<String>)>>(egui::Id::unique((
+                    "titlebar_guest_host",
+                    id,
+                )));
+                d.remove::<bool>(egui::Id::unique(("titlebar_guest_my_mode", id)));
+                d.remove::<bool>(egui::Id::unique(("titlebar_share_mode_rw", id)));
+            });
             if let Some(host) = removed.share_host {
                 host.stop();
             }
@@ -1096,50 +1110,77 @@ impl eframe::App for RustmiusApp {
         }
         paint_backdrop(ctx, ctx.content_rect());
 
-        // ---- Title bar
-        let nickname_key = egui::Id::unique("titlebar_share_nickname");
-        let gh_saved_name_key = egui::Id::unique("titlebar_share_github_saved_name");
-        ctx.data_mut(|d| {
-            match &self.app_settings.multiplayer_nickname {
-                Some(nick) if !nick.is_empty() => {
-                    d.insert_temp(nickname_key, nick.clone());
-                }
-                _ => d.remove::<String>(nickname_key),
-            }
-            match &self.app_settings.multiplayer_github {
-                Some(gh) if !gh.is_empty() => {
-                    d.insert_temp(gh_saved_name_key, gh.clone());
-                }
-                _ => d.remove::<String>(gh_saved_name_key),
-            }
-        });
-        for t in &self.tabs {
-            let can_share_key = egui::Id::unique(("titlebar_can_share_tab", t.id));
-            let is_sharing_key = egui::Id::unique(("titlebar_is_sharing_tab", t.id));
+        // ---- Title bar: only sync share popover state into ctx.data when popover is open
+        let share_popover_sid: Option<Uuid> =
+            ctx.data(|d| d.get_temp(egui::Id::unique("titlebar_share_popover_session")));
+        if let Some(open_sid) = share_popover_sid {
+            let nickname_key = egui::Id::unique("titlebar_share_nickname");
+            let gh_saved_name_key = egui::Id::unique("titlebar_share_github_saved_name");
             ctx.data_mut(|d| {
-                d.insert_temp(can_share_key, !t.is_guest);
-                d.insert_temp(is_sharing_key, t.share_host.is_some());
+                match &self.app_settings.multiplayer_nickname {
+                    Some(nick) if !nick.is_empty() => {
+                        d.insert_temp(nickname_key, nick.clone());
+                    }
+                    _ => d.remove::<String>(nickname_key),
+                }
+                match &self.app_settings.multiplayer_github {
+                    Some(gh) if !gh.is_empty() => {
+                        d.insert_temp(gh_saved_name_key, gh.clone());
+                    }
+                    _ => d.remove::<String>(gh_saved_name_key),
+                }
             });
-            let peers_key = egui::Id::unique(("titlebar_share_peers", t.id));
-            let guest_host_key = egui::Id::unique(("titlebar_guest_host", t.id));
-            let guest_my_mode_key = egui::Id::unique(("titlebar_guest_my_mode", t.id));
-            if t.is_guest {
-                let room = t
-                    .guest_room_state
-                    .as_ref()
-                    .and_then(|rs| rs.lock().unwrap_or_else(|e| e.into_inner()).clone());
-                #[allow(clippy::type_complexity)]
-                let (guest_host, peers, guest_my_mode_rw): (
-                    Option<(String, Option<String>)>,
-                    Vec<(Uuid, String, Option<String>, bool)>,
-                    bool,
-                ) = match room {
-                    Some(rs) => {
-                        let host = (!rs.host_nickname.is_empty())
-                            .then_some((rs.host_nickname, rs.host_github));
-                        (
-                            host,
-                            rs.peers
+            if let Some(t) = self.tabs.iter().find(|t| t.id == open_sid) {
+                let can_share_key = egui::Id::unique(("titlebar_can_share_tab", t.id));
+                let is_sharing_key = egui::Id::unique(("titlebar_is_sharing_tab", t.id));
+                let peers_key = egui::Id::unique(("titlebar_share_peers", t.id));
+                let guest_host_key = egui::Id::unique(("titlebar_guest_host", t.id));
+                let guest_my_mode_key = egui::Id::unique(("titlebar_guest_my_mode", t.id));
+                if t.is_guest {
+                    let room = t
+                        .guest_room_state
+                        .as_ref()
+                        .and_then(|rs| rs.lock().unwrap_or_else(|e| e.into_inner()).clone());
+                    #[allow(clippy::type_complexity)]
+                    let (guest_host, peers, guest_my_mode_rw): (
+                        Option<(String, Option<String>)>,
+                        Vec<(Uuid, String, Option<String>, bool)>,
+                        bool,
+                    ) = match room {
+                        Some(rs) => {
+                            let host = (!rs.host_nickname.is_empty())
+                                .then_some((rs.host_nickname, rs.host_github));
+                            (
+                                host,
+                                rs.peers
+                                    .into_iter()
+                                    .map(|p| {
+                                        (
+                                            p.id,
+                                            p.nickname,
+                                            p.github_username,
+                                            p.mode == crate::core::multiplayer::ShareMode::Rw,
+                                        )
+                                    })
+                                    .collect(),
+                                rs.my_mode == crate::core::multiplayer::ShareMode::Rw,
+                            )
+                        }
+                        None => (None, Vec::new(), false),
+                    };
+                    ctx.data_mut(|d| {
+                        d.insert_temp(can_share_key, false);
+                        d.insert_temp(is_sharing_key, false);
+                        d.insert_temp(guest_host_key, guest_host);
+                        d.insert_temp(peers_key, peers);
+                        d.insert_temp(guest_my_mode_key, guest_my_mode_rw);
+                    });
+                } else {
+                    let peers: Vec<(Uuid, String, Option<String>, bool)> = t
+                        .share_host
+                        .as_ref()
+                        .map(|h| {
+                            h.peers()
                                 .into_iter()
                                 .map(|p| {
                                     (
@@ -1149,47 +1190,25 @@ impl eframe::App for RustmiusApp {
                                         p.mode == crate::core::multiplayer::ShareMode::Rw,
                                     )
                                 })
-                                .collect(),
-                            rs.my_mode == crate::core::multiplayer::ShareMode::Rw,
-                        )
-                    }
-                    None => (None, Vec::new(), false),
-                };
-                ctx.data_mut(|d| {
-                    d.insert_temp(guest_host_key, guest_host);
-                    d.insert_temp(peers_key, peers);
-                    d.insert_temp(guest_my_mode_key, guest_my_mode_rw);
-                });
-            } else {
-                let peers: Vec<(Uuid, String, Option<String>, bool)> = t
-                    .share_host
-                    .as_ref()
-                    .map(|h| {
-                        h.peers()
-                            .into_iter()
-                            .map(|p| {
-                                (
-                                    p.id,
-                                    p.nickname,
-                                    p.github_username,
-                                    p.mode == crate::core::multiplayer::ShareMode::Rw,
-                                )
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                ctx.data_mut(|d| {
-                    d.remove::<Option<(String, Option<String>)>>(guest_host_key);
-                    d.remove::<bool>(guest_my_mode_key);
-                    d.insert_temp(peers_key, peers);
-                });
-            }
-            if let Some(h) = &t.share_host {
-                let mode_key = egui::Id::unique(("titlebar_share_mode_rw", t.id));
-                let is_rw = h.default_mode() == crate::core::multiplayer::ShareMode::Rw;
-                ctx.data_mut(|d| {
-                    d.insert_temp(mode_key, is_rw);
-                });
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let is_rw = t
+                        .share_host
+                        .as_ref()
+                        .map(|h| h.default_mode() == crate::core::multiplayer::ShareMode::Rw);
+                    let mode_key = egui::Id::unique(("titlebar_share_mode_rw", t.id));
+                    ctx.data_mut(|d| {
+                        d.insert_temp(can_share_key, true);
+                        d.insert_temp(is_sharing_key, t.share_host.is_some());
+                        d.remove::<Option<(String, Option<String>)>>(guest_host_key);
+                        d.remove::<bool>(guest_my_mode_key);
+                        d.insert_temp(peers_key, peers);
+                        if let Some(rw) = is_rw {
+                            d.insert_temp(mode_key, rw);
+                        }
+                    });
+                }
             }
         }
         let sessions: Vec<(Uuid, OsKind, bool, String, bool, usize, bool)> = self
@@ -1197,7 +1216,7 @@ impl eframe::App for RustmiusApp {
             .iter()
             .map(|t| {
                 let is_sharing = t.share_host.is_some();
-                let peer_count = t.share_host.as_ref().map(|h| h.peers().len()).unwrap_or(0);
+                let peer_count = t.share_host.as_ref().map(|h| h.peer_count()).unwrap_or(0);
                 (
                     t.id,
                     t.os,
@@ -1261,7 +1280,7 @@ impl eframe::App for RustmiusApp {
         match tb_action {
             TitlebarAction::Select(ActiveTab::Settings) => self.settings_modal.open = true,
             TitlebarAction::Select(tab) => self.active = tab,
-            TitlebarAction::CloseSession(id) => self.close_session(id),
+            TitlebarAction::CloseSession(id) => self.close_session(id, ctx),
             TitlebarAction::CopyShareLink(id) => {
                 if self
                     .tabs
@@ -1663,7 +1682,7 @@ impl eframe::App for RustmiusApp {
         self.handle_host_action(host_action, ctx);
         self.handle_sftp_action(sftp_action, ctx);
         if let Some(cid) = close_tab_id {
-            self.close_session(cid);
+            self.close_session(cid, ctx);
         }
 
         let (sync_action, settings_changed) = render_settings_modal(
