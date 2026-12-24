@@ -327,9 +327,9 @@ pub(super) fn render_actions_menu(
                 false,
             ) {
                 let names: Vec<String> = panel
-                    .visible_entries()
+                    .visible_entry_indices()
                     .into_iter()
-                    .map(|e| e.name.clone())
+                    .map(|i| panel.entries[i].name.clone())
                     .collect();
                 panel.selected_items.clear();
                 panel.selected = names.first().cloned();

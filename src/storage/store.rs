@@ -255,10 +255,14 @@ fn recover_truncated_plain_vault(data: &str) -> Option<Vault> {
 }
 
 pub fn save_plain_vault(path: &Path, vault: &Vault) -> Result<()> {
-    if path.exists()
-        && let Ok(existing) = fs::read(path)
-    {
-        let _ = write_secure(&backup_path(path), &existing);
+    if path.exists() {
+        let bak = backup_path(path);
+        let _ = fs::copy(path, &bak);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&bak, fs::Permissions::from_mode(0o600));
+        }
     }
     let json = serde_json::to_string_pretty(vault)?;
     write_secure(path, json.as_bytes())

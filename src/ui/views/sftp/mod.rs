@@ -133,7 +133,7 @@ pub fn render_sftp_view(
         out = dlg_action;
     }
 
-    if let Some(t) = ui_state.transfers.last().cloned() {
+    if let Some(t) = ui_state.transfers.last() {
         let bar_rect = Rect::from_min_max(pos2(total.left(), total.bottom() - 36.0), total.max);
         let p = ui.painter();
         p.rect_filled(bar_rect, 0.0, theme::light(80));
@@ -222,8 +222,9 @@ pub fn render_sftp_view(
                 .rect_filled(fill_rect, CornerRadius::same(4), theme::ACCENT_BLUE);
         }
         if c_resp.clicked() {
-            crate::core::sftp::remote::cancel_transfer(t.id);
-            ui_state.transfers.retain(|x| x.id != t.id);
+            let cancel_id = t.id;
+            crate::core::sftp::remote::cancel_transfer(cancel_id);
+            ui_state.transfers.retain(|x| x.id != cancel_id);
         }
     }
 

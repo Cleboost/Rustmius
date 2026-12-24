@@ -47,6 +47,7 @@ impl RustmiusApp {
                 });
                 self.vault.known_hosts.push(entry);
                 self.os_known_hosts_cache = None;
+                self.combined_known_hosts_cache = None;
                 self.persist_vault(Some(ctx));
             }
             if let Ok(mut guard) = pending.reply.lock()
@@ -80,32 +81,41 @@ impl RustmiusApp {
     }
 
     pub(super) fn render_known_hosts_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let os_entries = self
-            .os_known_hosts_cache
-            .get_or_insert_with(load_os_known_hosts)
-            .clone();
-        let mut combined: Vec<(KnownHostEntry, bool)> = self
-            .vault
-            .known_hosts
-            .iter()
-            .cloned()
-            .map(|e| (e, true))
-            .collect();
-        for os_e in os_entries {
-            if !combined
-                .iter()
-                .any(|(e, _)| e.host.eq_ignore_ascii_case(&os_e.host) && e.port == os_e.port)
-            {
-                combined.push((os_e, false));
+        let vault_len = self.vault.known_hosts.len();
+        let needs_rebuild = match &self.combined_known_hosts_cache {
+            Some((cached_len, _)) => {
+                *cached_len != vault_len || self.os_known_hosts_cache.is_none()
             }
+            None => true,
+        };
+        if needs_rebuild {
+            let os_entries = self
+                .os_known_hosts_cache
+                .get_or_insert_with(load_os_known_hosts);
+            let mut combined: Vec<(KnownHostEntry, bool)> =
+                Vec::with_capacity(self.vault.known_hosts.len() + os_entries.len());
+            let mut seen: std::collections::HashSet<(String, u16)> =
+                std::collections::HashSet::with_capacity(self.vault.known_hosts.len());
+            for e in &self.vault.known_hosts {
+                seen.insert((e.host.to_ascii_lowercase(), e.port));
+                combined.push((e.clone(), true));
+            }
+            for os_e in os_entries.iter() {
+                if !seen.contains(&(os_e.host.to_ascii_lowercase(), os_e.port)) {
+                    combined.push((os_e.clone(), false));
+                }
+            }
+            self.combined_known_hosts_cache = Some((vault_len, combined));
         }
 
-        if let Some((h, p)) = render_known_hosts_ui(ui, &combined) {
+        let combined = &self.combined_known_hosts_cache.as_ref().unwrap().1;
+        if let Some((h, p)) = render_known_hosts_ui(ui, combined) {
             self.vault
                 .known_hosts
                 .retain(|e| !(e.host.eq_ignore_ascii_case(&h) && e.port == p));
             let _ = remove_os_known_host(&h, p);
             self.os_known_hosts_cache = None;
+            self.combined_known_hosts_cache = None;
             self.persist_vault(Some(ctx));
         }
     }

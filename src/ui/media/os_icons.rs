@@ -62,7 +62,9 @@ fn paint_svg(
     bytes: &'static [u8],
 ) {
     let image = egui::Image::from_bytes(uri, bytes);
-    let target_size = rect.size() * painter.ctx().pixels_per_point() * 2.0;
+    // Use a single canonical logical size so each OS SVG is rasterized once and
+    // reused across titlebar tabs, host cards, SFTP headers, and connecting screen.
+    let target_size = vec2(64.0, 64.0);
     if let Ok(egui::load::TexturePoll::Ready { texture }) =
         image.load_for_size(painter.ctx(), target_size)
     {
@@ -143,23 +145,6 @@ fn os_svg(os: OsKind) -> Option<(&'static str, &'static [u8])> {
 }
 
 fn paint_os_symbol(painter: &Painter, c: Pos2, os: OsKind, scale: f32) {
-    if let Some((uri, bytes)) = os_svg(os) {
-        let icon_size = vec2(22.0 * scale, 22.0 * scale);
-        let rect = Rect::from_center_size(c, icon_size);
-        let image = egui::Image::from_bytes(uri, bytes);
-        if let Ok(egui::load::TexturePoll::Ready { texture }) =
-            image.load_for_size(painter.ctx(), icon_size)
-        {
-            painter.image(
-                texture.id,
-                rect,
-                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                Color32::WHITE,
-            );
-        }
-        return;
-    }
-
     let fg = Color32::WHITE;
     match os {
         OsKind::Windows => paint_windows(painter, c, fg, scale),
