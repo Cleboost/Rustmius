@@ -2,11 +2,16 @@
 
 use egui::{FontData, FontDefinitions, FontFamily, FontId};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 static FONT_DEFS: OnceLock<Mutex<FontDefinitions>> = OnceLock::new();
 static CJK_REQUESTED: AtomicBool = AtomicBool::new(false);
+static FONTS_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+pub fn fonts_generation() -> u64 {
+    FONTS_GENERATION.load(Ordering::Relaxed)
+}
 
 const MAX_LIGHTWEIGHT_FALLBACK_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -183,6 +188,7 @@ fn append_mono_fallbacks(ctx: &egui::Context, fonts_to_add: Vec<(String, Vec<u8>
         guard.clone()
     };
     ctx.set_fonts(updated);
+    FONTS_GENERATION.fetch_add(1, Ordering::Relaxed);
     ctx.request_repaint();
 }
 

@@ -48,6 +48,7 @@ pub struct TerminalState {
     processor: Processor,
     cols: usize,
     rows: usize,
+    generation: u64,
 }
 
 impl TerminalState {
@@ -62,7 +63,12 @@ impl TerminalState {
             processor: Processor::new(),
             cols: cols.max(1),
             rows: rows.max(1),
+            generation: 0,
         }
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     pub fn drain_events(&self) -> Vec<TermEvent> {
@@ -74,7 +80,10 @@ impl TerminalState {
     }
 
     pub fn feed_bytes(&mut self, bytes: &[u8]) {
-        self.processor.advance(&mut self.term, bytes);
+        if !bytes.is_empty() {
+            self.processor.advance(&mut self.term, bytes);
+            self.generation = self.generation.wrapping_add(1);
+        }
     }
 
     pub fn resize(&mut self, cols: usize, rows: usize) -> bool {
@@ -87,11 +96,13 @@ impl TerminalState {
         self.rows = rows;
         let size = TermSize::new(cols, rows);
         self.term.resize(size);
+        self.generation = self.generation.wrapping_add(1);
         true
     }
 
     pub fn scroll_display(&mut self, lines: i32) {
         self.term.scroll_display(Scroll::Delta(lines));
+        self.generation = self.generation.wrapping_add(1);
     }
 
     /// Returns `(display_offset, history_size, screen_lines)`.
@@ -107,6 +118,7 @@ impl TerminalState {
         let delta = target - current;
         if delta != 0 {
             self.term.scroll_display(Scroll::Delta(delta));
+            self.generation = self.generation.wrapping_add(1);
         }
     }
 
@@ -152,17 +164,21 @@ impl TerminalState {
     pub fn start_selection(&mut self, col: usize, row: usize) {
         let point = self.screen_to_point(col, row);
         self.term.selection = Some(Selection::new(SelectionType::Simple, point, Side::Left));
+        self.generation = self.generation.wrapping_add(1);
     }
 
     pub fn update_selection(&mut self, col: usize, row: usize) {
         let point = self.screen_to_point(col, row);
         if let Some(ref mut sel) = self.term.selection {
             sel.update(point, Side::Right);
+            self.generation = self.generation.wrapping_add(1);
         }
     }
 
     pub fn clear_selection(&mut self) {
-        self.term.selection = None;
+        if self.term.selection.take().is_some() {
+            self.generation = self.generation.wrapping_add(1);
+        }
     }
 
     pub fn selection_text(&self) -> Option<String> {
