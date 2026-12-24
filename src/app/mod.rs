@@ -161,6 +161,7 @@ pub struct RustmiusApp {
     push_tx: mpsc::UnboundedSender<PushRequest>,
     pending_host_keys: std::collections::VecDeque<PendingHostKey>,
     os_known_hosts_cache: Option<Vec<KnownHostEntry>>,
+    combined_known_hosts_cache: Option<(usize, Vec<(KnownHostEntry, bool)>)>,
     pending_credentials: std::collections::VecDeque<PendingCredential>,
     sftp: SftpTabState,
     ipc_rx: std::sync::mpsc::Receiver<String>,
@@ -264,6 +265,7 @@ impl RustmiusApp {
             push_tx,
             pending_host_keys: std::collections::VecDeque::new(),
             os_known_hosts_cache: None,
+            combined_known_hosts_cache: None,
             pending_credentials: std::collections::VecDeque::new(),
             sftp: SftpTabState::new(),
             ipc_rx: {
