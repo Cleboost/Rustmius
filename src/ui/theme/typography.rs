@@ -67,17 +67,17 @@ pub fn install_fonts(ctx: &egui::Context) {
         )),
     );
 
-    // Drop unused default proportional font (`Ubuntu-Light`) since Inter is used everywhere;
-    // keep only emoji fallbacks from `default_fonts`.
+    // Drop unused default proportional font (`Ubuntu-Light`) from all families
+    // (including Monospace) since Inter is used everywhere for proportional text.
     fonts.font_data.remove("Ubuntu-Light");
+    for family_fonts in fonts.families.values_mut() {
+        family_fonts.retain(|name| name != "Ubuntu-Light");
+    }
     let defaults: Vec<String> = fonts
         .families
         .get(&FontFamily::Proportional)
         .cloned()
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|name| name != "Ubuntu-Light")
-        .collect();
+        .unwrap_or_default();
 
     let family = |primary: &str| {
         let mut v = vec![primary.to_owned(), TI_REGULAR.to_owned()];

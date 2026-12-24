@@ -169,7 +169,7 @@ async fn run_sftp(
     let (ssh_tx, mut ssh_rx) = mpsc::channel(64);
     let fwd_tx = evt_tx.clone();
     let fwd_ctx = ctx.clone();
-    let _fwd_handle = tokio::spawn(async move {
+    let fwd_handle = tokio::spawn(async move {
         while let Some(ev) = ssh_rx.recv().await {
             if fwd_tx.send(SftpEvent::Ssh(ev)).await.is_err() {
                 break;
@@ -183,15 +183,20 @@ async fn run_sftp(
         .await;
     ctx.request_repaint();
 
-    let session = connect_authenticated(
+    let session_res = connect_authenticated(
         &host,
         vault_known_hosts,
         keychain_key.as_ref(),
         &ssh_tx,
         &ctx,
     )
-    .await?;
+    .await;
     drop(ssh_tx);
+    fwd_handle.abort();
+    let session = session_res?;
+    let cached_os = host.os;
+    drop(host);
+    drop(keychain_key);
 
     let _ = evt_tx
         .send(SftpEvent::Log(
@@ -229,7 +234,7 @@ async fn run_sftp(
     let _ = evt_tx.send(SftpEvent::Ssh(SshEvent::Connected)).await;
     ctx.request_repaint();
 
-    if should_detect_remote_os(host.os)
+    if should_detect_remote_os(cached_os)
         && let Ok(os_ch) = session.channel_open_session().await
     {
         let os_tx = evt_tx.clone();

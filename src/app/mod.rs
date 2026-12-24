@@ -92,6 +92,7 @@ struct TerminalTab {
     transport: SessionTransport,
     share_host: Option<crate::core::multiplayer::ShareHost>,
     share_starting: bool,
+    share_start_abort: Option<tokio::task::AbortHandle>,
     raw_history: crate::core::multiplayer::ByteRing,
     is_guest: bool,
     guest_room_state:
@@ -192,7 +193,14 @@ impl RustmiusApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> anyhow::Result<Self> {
         egui_extras::install_image_loaders(&cc.egui_ctx);
         theme::apply_termius_theme(&cc.egui_ctx);
-        let rt = Runtime::new().context("Failed to start Tokio runtime")?;
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get().clamp(2, 4))
+            .unwrap_or(2);
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(workers)
+            .enable_all()
+            .build()
+            .context("Failed to start Tokio runtime")?;
         crate::ui::media::avatar::store_runtime_handle(&cc.egui_ctx, rt.handle().clone());
         let (vault_path, sync_path, settings_path) = resolve_startup_paths()?;
         let app_settings = load_app_settings(&settings_path);
@@ -369,6 +377,7 @@ impl RustmiusApp {
             transport: SessionTransport::Ssh(ssh),
             share_host: None,
             share_starting: false,
+            share_start_abort: None,
             raw_history: crate::core::multiplayer::ByteRing::new(64 * 1024),
             is_guest: false,
             guest_room_state: None,
@@ -403,6 +412,7 @@ impl RustmiusApp {
             },
             share_host: None,
             share_starting: false,
+            share_start_abort: None,
             raw_history: crate::core::multiplayer::ByteRing::new(64 * 1024),
             is_guest: false,
             guest_room_state: None,
@@ -468,7 +478,7 @@ impl RustmiusApp {
         let join_req_tx = self.join_req_tx.clone();
         let share_start_tx = self.share_start_tx.clone();
         let ctx_clone = ctx.clone();
-        self.rt.spawn(async move {
+        let join_handle = self.rt.spawn(async move {
             let result = crate::core::multiplayer::start_host(
                 id,
                 title,
@@ -485,6 +495,7 @@ impl RustmiusApp {
             let _ = share_start_tx.send((id, result));
             ctx_clone.request_repaint();
         });
+        tab.share_start_abort = Some(join_handle.abort_handle());
     }
 
     fn drain_share_start_events(&mut self, ctx: &egui::Context) {
@@ -495,7 +506,15 @@ impl RustmiusApp {
                 }
                 continue;
             };
+            let was_starting = tab.share_starting;
             tab.share_starting = false;
+            tab.share_start_abort = None;
+            if !was_starting || !tab.state.is_connected() {
+                if let Ok(host) = result {
+                    host.stop();
+                }
+                continue;
+            }
             match result {
                 Ok(host) => {
                     {
@@ -642,6 +661,7 @@ impl RustmiusApp {
                     transport: SessionTransport::Ssh(ssh),
                     share_host: None,
                     share_starting: false,
+                    share_start_abort: None,
                     raw_history: crate::core::multiplayer::ByteRing::new(0),
                     is_guest: true,
                     guest_room_state: None,
@@ -666,6 +686,7 @@ impl RustmiusApp {
             transport: SessionTransport::Ssh(ssh),
             share_host: None,
             share_starting: false,
+            share_start_abort: None,
             raw_history: crate::core::multiplayer::ByteRing::new(0),
             is_guest: true,
             guest_room_state: Some(room_state),
@@ -693,6 +714,9 @@ impl RustmiusApp {
                 d.remove::<bool>(egui::Id::unique(("titlebar_guest_my_mode", id)));
                 d.remove::<bool>(egui::Id::unique(("titlebar_share_mode_rw", id)));
             });
+            if let Some(abort) = removed.share_start_abort {
+                abort.abort();
+            }
             if let Some(host) = removed.share_host {
                 host.stop();
             }
@@ -723,6 +747,9 @@ impl RustmiusApp {
         let mut hosts = Vec::new();
         let mut guest_handles = Vec::new();
         for tab in self.tabs.drain(..) {
+            if let Some(abort) = tab.share_start_abort {
+                abort.abort();
+            }
             if let Some(host) = tab.share_host {
                 hosts.push(host);
             }
@@ -821,6 +848,9 @@ impl RustmiusApp {
                             SshEvent::Error(err) => {
                                 tab.state.on_disconnected();
                                 if !tab.is_guest {
+                                    if let Some(abort) = tab.share_start_abort.take() {
+                                        abort.abort();
+                                    }
                                     teardown_tab_share(
                                         tab.id,
                                         &mut tab.share_host,
@@ -842,6 +872,9 @@ impl RustmiusApp {
                             SshEvent::Closed => {
                                 tab.state.on_disconnected();
                                 if !tab.is_guest {
+                                    if let Some(abort) = tab.share_start_abort.take() {
+                                        abort.abort();
+                                    }
                                     teardown_tab_share(
                                         tab.id,
                                         &mut tab.share_host,
@@ -917,6 +950,9 @@ impl RustmiusApp {
                             }
                             SerialEvent::Error(err) => {
                                 tab.state.on_disconnected();
+                                if let Some(abort) = tab.share_start_abort.take() {
+                                    abort.abort();
+                                }
                                 teardown_tab_share(
                                     tab.id,
                                     &mut tab.share_host,
@@ -930,6 +966,9 @@ impl RustmiusApp {
                             }
                             SerialEvent::Closed => {
                                 tab.state.on_disconnected();
+                                if let Some(abort) = tab.share_start_abort.take() {
+                                    abort.abort();
+                                }
                                 teardown_tab_share(
                                     tab.id,
                                     &mut tab.share_host,
@@ -1341,6 +1380,9 @@ impl eframe::App for RustmiusApp {
             }
             TitlebarAction::StopSharing(id) => {
                 if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
+                    if let Some(abort) = tab.share_start_abort.take() {
+                        abort.abort();
+                    }
                     if let Some(host) = tab.share_host.take() {
                         host.stop();
                     }

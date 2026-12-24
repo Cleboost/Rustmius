@@ -199,32 +199,38 @@ pub enum WireMsg {
     Close,
 }
 
-pub async fn write_frame<W: AsyncWriteExt + Unpin>(w: &mut W, msg: &WireMsg) -> Result<()> {
-    match msg {
-        WireMsg::Data(bytes) => {
-            let frame_len = bytes.len().saturating_add(1);
-            if frame_len > MAX_FRAME_LEN {
-                return Err(anyhow!("frame too large: {frame_len} bytes"));
-            }
-            let len = frame_len as u32;
-            w.write_all(&len.to_le_bytes()).await?;
-            w.write_all(&[FRAME_TAG_DATA]).await?;
-            w.write_all(bytes).await?;
-        }
-        _ => {
-            let payload = serde_json::to_vec(msg).context("serialize WireMsg")?;
-            let frame_len = payload.len().saturating_add(1);
-            if frame_len > MAX_FRAME_LEN {
-                return Err(anyhow!("frame too large: {frame_len} bytes"));
-            }
-            let len = frame_len as u32;
-            w.write_all(&len.to_le_bytes()).await?;
-            w.write_all(&[FRAME_TAG_JSON]).await?;
-            w.write_all(&payload).await?;
-        }
+async fn write_tagged_frame<W: AsyncWriteExt + Unpin>(
+    w: &mut W,
+    tag: u8,
+    payload: &[u8],
+) -> Result<()> {
+    let frame_len = payload.len().saturating_add(1);
+    if frame_len > MAX_FRAME_LEN {
+        return Err(anyhow!("frame too large: {frame_len} bytes"));
+    }
+    let len_bytes = (frame_len as u32).to_le_bytes();
+    let header = [len_bytes[0], len_bytes[1], len_bytes[2], len_bytes[3], tag];
+    if payload.len() <= 4096 {
+        let mut stack_buf = [0u8; 4101];
+        stack_buf[..5].copy_from_slice(&header);
+        stack_buf[5..5 + payload.len()].copy_from_slice(payload);
+        w.write_all(&stack_buf[..5 + payload.len()]).await?;
+    } else {
+        w.write_all(&header).await?;
+        w.write_all(payload).await?;
     }
     w.flush().await?;
     Ok(())
+}
+
+pub async fn write_frame<W: AsyncWriteExt + Unpin>(w: &mut W, msg: &WireMsg) -> Result<()> {
+    match msg {
+        WireMsg::Data(bytes) => write_tagged_frame(w, FRAME_TAG_DATA, bytes).await,
+        _ => {
+            let payload = serde_json::to_vec(msg).context("serialize WireMsg")?;
+            write_tagged_frame(w, FRAME_TAG_JSON, &payload).await
+        }
+    }
 }
 
 pub async fn read_frame<R: AsyncReadExt + Unpin>(r: &mut R) -> Result<Option<WireMsg>> {
@@ -731,7 +737,9 @@ impl ShareHost {
         }
         let mut guard = self.ring.lock().unwrap_or_else(|e| e.into_inner());
         push_ring(&mut guard.buf, data);
-        let _ = guard.output_tx.send(data.to_vec());
+        if guard.output_tx.receiver_count() > 0 {
+            let _ = guard.output_tx.send(data.to_vec());
+        }
     }
 
     pub fn broadcast_resize(&self, cols: u32, rows: u32) {
@@ -749,7 +757,7 @@ impl ShareHost {
         if !self.closing.swap(true, Ordering::AcqRel) {
             let ep = self.endpoint.clone();
             self.rt.spawn(async move {
-                ep.close().await;
+                let _ = tokio::time::timeout(Duration::from_secs(2), ep.close()).await;
             });
         }
     }
@@ -1755,7 +1763,7 @@ pub fn spawn_guest_session(
 
         let conn = tokio::select! {
             _ = wait_close_cmd(&mut cmd_rx) => {
-                endpoint.close().await;
+                let _ = tokio::time::timeout(Duration::from_secs(2), endpoint.close()).await;
                 return;
             }
             res = endpoint.connect(ticket.addr, MULTIPLAYER_ALPN) => match res {
@@ -1773,7 +1781,7 @@ pub fn spawn_guest_session(
 
         let (mut send, mut recv) = tokio::select! {
             _ = wait_close_cmd(&mut cmd_rx) => {
-                endpoint.close().await;
+                let _ = tokio::time::timeout(Duration::from_secs(2), endpoint.close()).await;
                 return;
             }
             res = conn.open_bi() => match res {
@@ -1798,7 +1806,7 @@ pub fn spawn_guest_session(
         };
         let hello_res = tokio::select! {
             _ = wait_close_cmd(&mut cmd_rx) => {
-                endpoint.close().await;
+                let _ = tokio::time::timeout(Duration::from_secs(2), endpoint.close()).await;
                 return;
             }
             res = write_frame(&mut send, &hello) => res,
@@ -1819,7 +1827,7 @@ pub fn spawn_guest_session(
                     write_frame(&mut send, &WireMsg::Close),
                 )
                 .await;
-                endpoint.close().await;
+                let _ = tokio::time::timeout(Duration::from_secs(2), endpoint.close()).await;
                 return;
             }
             res = read_frame(&mut recv) => res,
@@ -1846,7 +1854,7 @@ pub fn spawn_guest_session(
                     ))
                     .await;
                 ctx.request_repaint();
-                endpoint.close().await;
+                let _ = tokio::time::timeout(Duration::from_secs(2), endpoint.close()).await;
                 return;
             }
             _ => {
@@ -1854,7 +1862,7 @@ pub fn spawn_guest_session(
                     .send(SshEvent::Error("invalid welcome from host".into()))
                     .await;
                 ctx.request_repaint();
-                endpoint.close().await;
+                let _ = tokio::time::timeout(Duration::from_secs(2), endpoint.close()).await;
                 return;
             }
         };
@@ -1869,7 +1877,7 @@ pub fn spawn_guest_session(
             &ctx,
         )
         .await;
-        endpoint.close().await;
+        let _ = tokio::time::timeout(Duration::from_secs(2), endpoint.close()).await;
     });
 
     Ok((

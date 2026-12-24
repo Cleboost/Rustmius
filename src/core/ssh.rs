@@ -514,6 +514,9 @@ async fn run_ssh(
         &ctx,
     )
     .await?;
+    let cached_os = host.os;
+    drop(host);
+    drop(keychain_key);
 
     let mut channel = session.channel_open_session().await?;
     channel
@@ -526,7 +529,7 @@ async fn run_ssh(
     let mut last_repaint = std::time::Instant::now() - REPAINT_COALESCE_INTERVAL;
     let mut repaint_scheduled = false;
 
-    if should_detect_remote_os(host.os) {
+    if should_detect_remote_os(cached_os) {
         spawn_detect_remote_os(&mut session, evt_tx.clone(), ctx.clone()).await;
     }
 

@@ -131,6 +131,7 @@ fn parse_ssh_config_with_base(content: &str, base_dir: Option<&Path>, depth: u8)
     let mut defaults = GlobalDefaults::default();
     let mut in_wildcard = true;
     let mut in_match = false;
+    let default_user = whoami_fallback();
 
     let flush = |current: &mut Vec<PendingHost>, out: &mut Vec<PendingHost>| {
         for p in current.drain(..) {
@@ -183,7 +184,6 @@ fn parse_ssh_config_with_base(content: &str, base_dir: Option<&Path>, depth: u8)
                 .map(|t| t.trim_matches('"'))
                 .collect();
             in_wildcard = tokens.contains(&"*");
-            let default_user = whoami_fallback();
             for alias in tokens {
                 // Ignore wildcards (`*`, `?`) and negated patterns (`!pattern`)
                 if alias.is_empty()
@@ -274,14 +274,16 @@ fn whoami_fallback() -> String {
 
 /// Filters parsed SSH config hosts to those whose alias is not yet in `vault`.
 pub fn filter_unimported_hosts(parsed: Vec<Host>, vault: &Vault) -> Vec<Host> {
+    let mut existing_keys = std::collections::HashSet::with_capacity(vault.hosts.len() * 2);
+    for existing in &vault.hosts {
+        existing_keys.insert(existing.label.as_str());
+        if let Some(alias) = existing.ssh_config_alias.as_deref() {
+            existing_keys.insert(alias);
+        }
+    }
     parsed
         .into_iter()
-        .filter(|host| {
-            !vault.hosts.iter().any(|existing| {
-                existing.label == host.label
-                    || existing.ssh_config_alias.as_deref() == Some(host.label.as_str())
-            })
-        })
+        .filter(|host| !existing_keys.contains(host.label.as_str()))
         .collect()
 }
 

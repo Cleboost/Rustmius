@@ -64,6 +64,7 @@ pub fn sanitize_github_username_str(username: &str) -> Option<&str> {
     Some(cleaned)
 }
 
+#[cfg(test)]
 pub fn sanitize_github_username(username: &str) -> Option<String> {
     sanitize_github_username_str(username).map(str::to_owned)
 }
