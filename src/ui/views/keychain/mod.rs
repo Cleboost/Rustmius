@@ -119,9 +119,11 @@ pub fn render_keychain_view(
     let mut action = KeychainAction::None;
 
     let panel_open = !matches!(state.panel_mode, KeychainPanelMode::None);
-    let anim_t =
-        ui.ctx()
-            .animate_bool_with_time(egui::Id::unique("keychain_panel_anim"), panel_open, 0.18);
+    let anim_t = crate::ui::components::side_panel::side_panel_anim_t(
+        ui.ctx(),
+        "keychain_editor_panel",
+        panel_open,
+    );
     let animated_panel_w = if anim_t > 0.0 {
         (PANEL_WIDTH * anim_t).max(1.0)
     } else {
@@ -160,43 +162,42 @@ pub fn render_keychain_view(
             },
         );
 
-        // Right side panel (reusable drawer from host_modal, same Panel::right + 0.18s slide)
-        if anim_t > 0.0 {
-            let (title, subtitle): (&str, Option<&str>) = match state.panel_mode {
-                KeychainPanelMode::None => ("", None),
-                KeychainPanelMode::GenerateKey(_) => ("Generate Key", Some("Personal vault")),
-                KeychainPanelMode::ImportKey(_) => ("Import Key", Some("Personal vault")),
-                KeychainPanelMode::EditKey(_) => ("Key Details", Some("Personal vault")),
-            };
-            egui::Panel::right("keychain_editor_panel")
-                .exact_size(animated_panel_w)
-                .resizable(false)
-                .show_separator_line(false)
-                .frame(egui::Frame::NONE)
-                .show(ui, |ui| {
-                    let closed = crate::ui::components::side_panel::render_side_panel(
-                        ui,
-                        title,
-                        subtitle,
-                        |ui| {
-                            render_right_panel(ui, keys, state, &mut action);
-                        },
-                    );
-                    if closed {
-                        if let KeychainPanelMode::EditKey(ref mut form) = state.panel_mode
-                            && form.dirty
-                        {
-                            form.dirty = false;
-                            form.last_edit = None;
-                            action = KeychainAction::Rename {
-                                id: form.id,
-                                label: form.label.clone(),
-                            };
-                        }
-                        state.panel_mode = KeychainPanelMode::None;
+        // Right side panel (reusable animated drawer)
+        let (title, subtitle): (&str, Option<&str>) = match state.panel_mode {
+            KeychainPanelMode::None => ("", None),
+            KeychainPanelMode::GenerateKey(_) => ("Generate Key", Some("Personal vault")),
+            KeychainPanelMode::ImportKey(_) => ("Import Key", Some("Personal vault")),
+            KeychainPanelMode::EditKey(_) => ("Key Details", Some("Personal vault")),
+        };
+        crate::ui::components::side_panel::show_animated_side_panel(
+            ui,
+            "keychain_editor_panel",
+            panel_open,
+            PANEL_WIDTH,
+            |ui| {
+                let closed = crate::ui::components::side_panel::render_side_panel(
+                    ui,
+                    title,
+                    subtitle,
+                    |ui| {
+                        render_right_panel(ui, keys, state, &mut action);
+                    },
+                );
+                if closed {
+                    if let KeychainPanelMode::EditKey(ref mut form) = state.panel_mode
+                        && form.dirty
+                    {
+                        form.dirty = false;
+                        form.last_edit = None;
+                        action = KeychainAction::Rename {
+                            id: form.id,
+                            label: form.label.clone(),
+                        };
                     }
-                });
-        }
+                    state.panel_mode = KeychainPanelMode::None;
+                }
+            },
+        );
     });
 
     if let Some(delete_id) = state.pending_delete_id {

@@ -3,7 +3,45 @@
 use crate::ui::components::button::icon_button;
 use crate::ui::media::icons::{IconStyle, regular};
 use crate::ui::theme;
-use egui::{Align, Layout, RichText, Stroke, Ui, vec2};
+use egui::{Align, Context, Layout, RichText, Stroke, Ui, vec2};
+
+/// Default slide-in/out duration for right-hand side drawers.
+pub const DRAWER_ANIM_DURATION: f32 = 0.18;
+
+/// Returns the current slide animation progress (`0.0..=1.0`) for the side
+/// panel identified by `id`.
+pub fn side_panel_anim_t(ctx: &Context, id: &str, open: bool) -> f32 {
+    ctx.animate_bool_with_time(
+        egui::Id::unique(id).with("anim"),
+        open,
+        DRAWER_ANIM_DURATION,
+    )
+}
+
+/// Shows an animated `egui::Panel::right` that slides between `0.0` and
+/// `target_width` over [`DRAWER_ANIM_DURATION`] seconds based on `open`.
+///
+/// Returns the current animation progress `t` in `0.0..=1.0`. The `body`
+/// closure is only invoked when `t > 0.0`.
+pub fn show_animated_side_panel(
+    ui: &mut Ui,
+    id: &str,
+    open: bool,
+    target_width: f32,
+    body: impl FnOnce(&mut Ui),
+) -> f32 {
+    let anim_t = side_panel_anim_t(ui.ctx(), id, open);
+    if anim_t > 0.0 {
+        let width = (target_width * anim_t).max(1.0);
+        egui::Panel::right(id)
+            .exact_size(width)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(egui::Frame::NONE)
+            .show(ui, body);
+    }
+    anim_t
+}
 
 /// Renders the right-edge drawer shell (background, left separator, padding,
 /// title/subtitle header, and close button), then invokes `body`.

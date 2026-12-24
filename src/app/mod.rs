@@ -139,6 +139,7 @@ pub struct RustmiusApp {
     panel_open: bool,
     pending_delete_host_id: Option<Uuid>,
     serial_modal: Option<SerialModalState>,
+    serial_panel_open: bool,
     view_mode: HostViewMode,
     view_menu_open: bool,
     sort_mode: HostSortMode,
@@ -241,6 +242,7 @@ impl RustmiusApp {
             panel_open: false,
             pending_delete_host_id: None,
             serial_modal: None,
+            serial_panel_open: false,
             view_mode: HostViewMode::Grid,
             view_menu_open: false,
             sort_mode: app_settings.host_sort_mode,
@@ -1006,6 +1008,7 @@ impl RustmiusApp {
                 self.modal = None;
                 self.panel_open = false;
                 self.serial_modal = Some(SerialModalState::open_with_scan());
+                self.serial_panel_open = true;
             }
             HostGridAction::None => {}
         }
@@ -1351,89 +1354,86 @@ impl eframe::App for RustmiusApp {
         }
 
         // ---- Host editor right panel (smooth slide-in/out)
-        let anim_t =
-            ctx.animate_bool_with_time(egui::Id::unique("host_panel_anim"), self.panel_open, 0.18);
-        let _ = ctx.animate_bool_with_time(
-            egui::Id::unique("keychain_panel_anim"),
+        let _ = crate::ui::components::side_panel::side_panel_anim_t(
+            ctx,
+            "keychain_editor_panel",
             !matches!(
                 self.keychain_state.panel_mode,
                 crate::ui::views::keychain::KeychainPanelMode::None
             ),
-            0.18,
         );
-        if anim_t > 0.0 && self.active == ActiveTab::Vaults && self.nav == NavSection::Hosts {
-            if let Some(m) = &mut self.modal {
-                let mut panel_action = HostModalAction::None;
-                let width = (324.0 * anim_t).max(1.0);
-                egui::Panel::right("host_editor_panel")
-                    .exact_size(width)
-                    .resizable(false)
-                    .show_separator_line(false)
-                    .frame(egui::Frame::NONE)
-                    .show(ui, |ui| {
-                        panel_action =
-                            render_host_panel(ui, m, &self.vault.keys, self.app_settings.language);
-                    });
-
-                match panel_action {
-                    HostModalAction::Save(host) => {
-                        if let Some(existing) =
-                            self.vault.hosts.iter_mut().find(|h| h.id == host.id)
-                        {
-                            *existing = host;
-                        } else {
-                            self.vault.hosts.push(host);
-                        }
-                        self.persist_vault(Some(ctx));
-                        self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
-                        self.panel_open = false;
-                    }
-                    HostModalAction::SaveAndConnect(host) => {
-                        if let Some(existing) =
-                            self.vault.hosts.iter_mut().find(|h| h.id == host.id)
-                        {
-                            *existing = host.clone();
-                        } else {
-                            self.vault.hosts.push(host.clone());
-                        }
-                        self.persist_vault(Some(ctx));
-                        self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
-                        self.panel_open = false;
-                        self.connect_host(host, ctx);
-                    }
-                    HostModalAction::Cancel => {
-                        self.panel_open = false;
-                    }
-                    HostModalAction::None => {}
+        let host_open =
+            self.panel_open && self.active == ActiveTab::Vaults && self.nav == NavSection::Hosts;
+        let mut panel_action = HostModalAction::None;
+        let host_anim_t = crate::ui::components::side_panel::show_animated_side_panel(
+            ui,
+            "host_editor_panel",
+            host_open,
+            324.0,
+            |ui| {
+                if let Some(m) = &mut self.modal {
+                    panel_action =
+                        render_host_panel(ui, m, &self.vault.keys, self.app_settings.language);
                 }
+            },
+        );
+        match panel_action {
+            HostModalAction::Save(host) => {
+                if let Some(existing) = self.vault.hosts.iter_mut().find(|h| h.id == host.id) {
+                    *existing = host;
+                } else {
+                    self.vault.hosts.push(host);
+                }
+                self.persist_vault(Some(ctx));
+                self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
+                self.panel_open = false;
             }
-        } else if !self.panel_open && anim_t == 0.0 {
+            HostModalAction::SaveAndConnect(host) => {
+                if let Some(existing) = self.vault.hosts.iter_mut().find(|h| h.id == host.id) {
+                    *existing = host.clone();
+                } else {
+                    self.vault.hosts.push(host.clone());
+                }
+                self.persist_vault(Some(ctx));
+                self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
+                self.panel_open = false;
+                self.connect_host(host, ctx);
+            }
+            HostModalAction::Cancel => {
+                self.panel_open = false;
+            }
+            HostModalAction::None => {}
+        }
+        if !self.panel_open && host_anim_t == 0.0 {
             self.modal = None;
         }
 
         // Right-hand side drawer for Serial port connection
-        if self.serial_modal.is_some() && !self.panel_open {
-            let mut serial_action = SerialModalAction::None;
-            egui::Panel::right("serial_panel")
-                .exact_size(310.0)
-                .resizable(false)
-                .show_separator_line(false)
-                .frame(egui::Frame::NONE)
-                .show(ui, |ui| {
-                    if let Some(ref mut sm) = self.serial_modal {
-                        serial_action = render_serial_panel(ui, sm);
-                    }
-                });
-            match serial_action {
-                SerialModalAction::None => {}
-                SerialModalAction::Close => {
-                    self.serial_modal = None;
+        let serial_open = self.serial_panel_open && !self.panel_open;
+        let mut serial_action = SerialModalAction::None;
+        let serial_anim_t = crate::ui::components::side_panel::show_animated_side_panel(
+            ui,
+            "serial_panel",
+            serial_open,
+            310.0,
+            |ui| {
+                if let Some(ref mut sm) = self.serial_modal {
+                    serial_action = render_serial_panel(ui, sm);
                 }
-                SerialModalAction::Connect(cfg) => {
-                    self.serial_modal = None;
-                    self.open_serial_session(cfg, ctx);
-                }
+            },
+        );
+        match serial_action {
+            SerialModalAction::None => {}
+            SerialModalAction::Close => {
+                self.serial_panel_open = false;
             }
+            SerialModalAction::Connect(cfg) => {
+                self.serial_panel_open = false;
+                self.open_serial_session(cfg, ctx);
+            }
+        }
+        if !self.serial_panel_open && serial_anim_t == 0.0 {
+            self.serial_modal = None;
         }
 
         // ---- Main content
