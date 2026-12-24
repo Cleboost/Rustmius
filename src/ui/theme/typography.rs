@@ -62,11 +62,17 @@ pub fn install_fonts(ctx: &egui::Context) {
         )),
     );
 
-    let defaults = fonts
+    // Drop unused default proportional font (`Ubuntu-Light`) since Inter is used everywhere;
+    // keep only emoji fallbacks from `default_fonts`.
+    fonts.font_data.remove("Ubuntu-Light");
+    let defaults: Vec<String> = fonts
         .families
         .get(&FontFamily::Proportional)
         .cloned()
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|name| name != "Ubuntu-Light")
+        .collect();
 
     let family = |primary: &str| {
         let mut v = vec![primary.to_owned(), TI_REGULAR.to_owned()];
@@ -100,14 +106,8 @@ pub fn install_fonts(ctx: &egui::Context) {
         .get(&FontFamily::Monospace)
         .cloned()
         .unwrap_or_default();
-    let noto_emoji_vec = "noto-emoji-vector";
-    add(
-        noto_emoji_vec,
-        FontData::from_static(include_bytes!(
-            "../../../assets/fonts/NotoEmoji-Regular.ttf"
-        )),
-    );
-    mono.push(noto_emoji_vec.to_owned());
+    // Reuse `default_fonts`'s built-in NotoEmoji-Regular and emoji-icon-font
+    // instead of embedding a duplicate 1.9 MB copy of NotoEmoji-Regular.ttf.
     for fallback in ["NotoEmoji-Regular", "emoji-icon-font"] {
         if fonts.font_data.contains_key(fallback) && !mono.iter().any(|f| f == fallback) {
             mono.push(fallback.to_owned());
