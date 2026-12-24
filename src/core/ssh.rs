@@ -410,6 +410,7 @@ fn ssh_client_config() -> client::Config {
     client::Config {
         keepalive_interval: Some(KEEPALIVE_INTERVAL),
         keepalive_max: KEEPALIVE_MAX,
+        nodelay: true,
         ..Default::default()
     }
 }
@@ -446,7 +447,7 @@ async fn connect_tcp_with_timeout(
     addr: &str,
     timeout_dur: std::time::Duration,
 ) -> Result<tokio::net::TcpStream> {
-    tokio::time::timeout(timeout_dur, tokio::net::TcpStream::connect(addr))
+    let stream = tokio::time::timeout(timeout_dur, tokio::net::TcpStream::connect(addr))
         .await
         .map_err(|_| {
             anyhow::anyhow!(
@@ -454,7 +455,9 @@ async fn connect_tcp_with_timeout(
                 timeout_dur.as_secs()
             )
         })?
-        .with_context(|| format!("TCP connection failed to {addr}"))
+        .with_context(|| format!("TCP connection failed to {addr}"))?;
+    let _ = stream.set_nodelay(true);
+    Ok(stream)
 }
 
 pub(crate) async fn connect_authenticated(
@@ -515,11 +518,8 @@ async fn run_ssh(
     ctx.request_repaint();
     let mut last_repaint = std::time::Instant::now() - REPAINT_COALESCE_INTERVAL;
 
-    if should_detect_remote_os(host.os)
-        && let Some(os) = detect_remote_os(&mut session).await
-    {
-        let _ = evt_tx.send(SshEvent::OsDetected(os)).await;
-        ctx.request_repaint();
+    if should_detect_remote_os(host.os) {
+        spawn_detect_remote_os(&mut session, evt_tx.clone(), ctx.clone()).await;
     }
 
     loop {
@@ -554,10 +554,9 @@ pub(crate) fn should_detect_remote_os(cached_os: OsKind) -> bool {
     cached_os == OsKind::Unknown
 }
 
-pub(crate) async fn detect_remote_os(session: &mut Handle<ClientHandler>) -> Option<OsKind> {
-    let Ok(mut ch) = session.channel_open_session().await else {
-        return None;
-    };
+pub(crate) async fn detect_remote_os_on_channel(
+    mut ch: russh::Channel<russh::client::Msg>,
+) -> Option<OsKind> {
     if ch
         .exec(
             true,
@@ -588,6 +587,22 @@ pub(crate) async fn detect_remote_os(session: &mut Handle<ClientHandler>) -> Opt
     } else {
         Some(os)
     }
+}
+
+pub(crate) async fn spawn_detect_remote_os(
+    session: &mut Handle<ClientHandler>,
+    evt_tx: mpsc::Sender<SshEvent>,
+    ctx: egui::Context,
+) {
+    let Ok(ch) = session.channel_open_session().await else {
+        return;
+    };
+    tokio::spawn(async move {
+        if let Some(os) = detect_remote_os_on_channel(ch).await {
+            let _ = evt_tx.send(SshEvent::OsDetected(os)).await;
+            ctx.request_repaint();
+        }
+    });
 }
 
 pub fn parse_os_release(output: &str) -> OsKind {
