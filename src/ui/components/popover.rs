@@ -211,12 +211,6 @@ fn render_menu_at(
             let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
             let painter = ui.painter();
 
-            let shadow_c = Color32::from_black_alpha((28.0 * anim_t) as u8);
-            painter.rect_filled(
-                rect.translate(vec2(0.0, 4.0)),
-                CornerRadius::same(theme::RADIUS_LG),
-                shadow_c,
-            );
             let bg = Color32::from_rgba_unmultiplied(
                 theme::POPOVER_BG.r(),
                 theme::POPOVER_BG.g(),

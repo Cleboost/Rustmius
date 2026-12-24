@@ -865,12 +865,6 @@ fn render_link_popover(
             let (rect, _) = ui.allocate_exact_size(vec2(pop_w, pop_h), Sense::hover());
             let painter = ui.painter();
 
-            // Soft drop shadow
-            painter.rect_filled(
-                rect.translate(vec2(0.0, 4.0)),
-                CornerRadius::same(9),
-                Color32::from_black_alpha((85.0 * anim_t) as u8),
-            );
             // Dark slate glass card matching terminal & titlebar
             let bg = Color32::from_rgba_unmultiplied(0x1F, 0x25, 0x32, (248.0 * anim_t) as u8);
             painter.rect_filled(rect, CornerRadius::same(9), bg);

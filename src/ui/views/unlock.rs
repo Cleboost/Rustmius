@@ -22,11 +22,6 @@ pub fn render_unlock_screen(
     let painter = ui.painter_at(area);
 
     painter.rect_filled(
-        card_rect.translate(vec2(0.0, 6.0)),
-        CornerRadius::same(theme::RADIUS_MODAL),
-        Color32::from_black_alpha(30),
-    );
-    painter.rect_filled(
         card_rect,
         CornerRadius::same(theme::RADIUS_MODAL),
         Color32::from_rgba_unmultiplied(

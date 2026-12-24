@@ -59,12 +59,6 @@ pub fn choice_card(ui: &mut Ui, accent: Color32, glyph: &str, title: &str, subti
     let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
     let painter = ui.painter();
 
-    let shadow_a = if resp.hovered() { 26 } else { 14 };
-    painter.rect_filled(
-        rect.translate(vec2(0.0, 3.0)),
-        CornerRadius::same(theme::RADIUS_LG),
-        Color32::from_black_alpha(shadow_a),
-    );
     let bg = if resp.hovered() {
         Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 235)
     } else {
