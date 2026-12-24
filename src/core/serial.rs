@@ -219,6 +219,14 @@ impl SerialSession {
     }
 }
 
+impl Drop for SerialSession {
+    fn drop(&mut self) {
+        let _ = self.cmd_tx.send(SerialCommand::Close);
+    }
+}
+
+const SERIAL_REPAINT_COALESCE: Duration = Duration::from_millis(8);
+
 pub fn spawn_serial_session(config: SerialConfig, ctx: egui::Context) -> SerialSession {
     let (cmd_tx, cmd_rx) = std_mpsc::channel::<SerialCommand>();
     let (evt_tx, evt_rx) = mpsc::channel::<SerialEvent>(256);
@@ -231,7 +239,7 @@ pub fn spawn_serial_session(config: SerialConfig, ctx: egui::Context) -> SerialS
                 .parity(config.parity.to_serialport())
                 .stop_bits(config.stop_bits.to_serialport())
                 .flow_control(config.flow_control.to_serialport())
-                .timeout(Duration::from_millis(20))
+                .timeout(Duration::from_millis(100))
                 .open();
 
             let mut port = match port_result {
@@ -250,32 +258,104 @@ pub fn spawn_serial_session(config: SerialConfig, ctx: egui::Context) -> SerialS
             let _ = evt_tx.blocking_send(SerialEvent::Connected);
             ctx.request_repaint();
 
-            let mut buf = [0u8; 4096];
-            loop {
-                // Drain outgoing commands first
-                let mut should_close = false;
-                while let Ok(cmd) = cmd_rx.try_recv() {
-                    match cmd {
-                        SerialCommand::Data(bytes) => {
-                            if let Err(e) = port.write_all(&bytes) {
-                                let _ = evt_tx
-                                    .blocking_send(SerialEvent::Error(format!("Write error: {e}")));
-                                should_close = true;
-                                break;
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let writer_handle = match port.try_clone() {
+                Ok(mut write_port) => {
+                    let stop_w = std::sync::Arc::clone(&stop);
+                    let evt_tx_w = evt_tx.clone();
+                    let ctx_w = ctx.clone();
+                    Some(
+                        thread::Builder::new()
+                            .name(format!("serial-wr-{}", config.port))
+                            .spawn(move || {
+                                while let Ok(cmd) = cmd_rx.recv() {
+                                    match cmd {
+                                        SerialCommand::Data(bytes) => {
+                                            if let Err(e) = write_port.write_all(&bytes) {
+                                                let _ = evt_tx_w.blocking_send(SerialEvent::Error(
+                                                    format!("Write error: {e}"),
+                                                ));
+                                                ctx_w.request_repaint();
+                                                break;
+                                            }
+                                            let _ = write_port.flush();
+                                        }
+                                        SerialCommand::Close => break,
+                                    }
+                                }
+                                stop_w.store(true, std::sync::atomic::Ordering::Release);
+                            })
+                            .expect("failed to spawn serial writer thread"),
+                    )
+                }
+                Err(_) => {
+                    // Fallback to single-thread loop if platform does not support try_clone
+                    let mut buf = [0u8; 4096];
+                    let mut last_repaint = std::time::Instant::now() - SERIAL_REPAINT_COALESCE;
+                    let mut repaint_scheduled = false;
+                    loop {
+                        let mut should_close = false;
+                        loop {
+                            match cmd_rx.try_recv() {
+                                Ok(SerialCommand::Data(bytes)) => {
+                                    if let Err(e) = port.write_all(&bytes) {
+                                        let _ = evt_tx.blocking_send(SerialEvent::Error(format!(
+                                            "Write error: {e}"
+                                        )));
+                                        should_close = true;
+                                        break;
+                                    }
+                                    let _ = port.flush();
+                                }
+                                Ok(SerialCommand::Close)
+                                | Err(std_mpsc::TryRecvError::Disconnected) => {
+                                    should_close = true;
+                                    break;
+                                }
+                                Err(std_mpsc::TryRecvError::Empty) => break,
                             }
-                            let _ = port.flush();
                         }
-                        SerialCommand::Close => {
-                            should_close = true;
+                        if should_close {
                             break;
                         }
+                        match port.read(&mut buf) {
+                            Ok(n) if n > 0 => {
+                                if evt_tx
+                                    .blocking_send(SerialEvent::Output(buf[..n].to_vec()))
+                                    .is_err()
+                                {
+                                    break;
+                                }
+                                let elapsed = last_repaint.elapsed();
+                                if elapsed >= SERIAL_REPAINT_COALESCE {
+                                    ctx.request_repaint();
+                                    last_repaint = std::time::Instant::now();
+                                    repaint_scheduled = false;
+                                } else if !repaint_scheduled {
+                                    ctx.request_repaint_after(SERIAL_REPAINT_COALESCE - elapsed);
+                                    repaint_scheduled = true;
+                                }
+                            }
+                            Ok(_) => {}
+                            Err(ref e) if e.kind() == std::io::ErrorKind::TimedOut => {}
+                            Err(e) => {
+                                let _ = evt_tx.blocking_send(SerialEvent::Error(format!(
+                                    "Read error: {e}"
+                                )));
+                                break;
+                            }
+                        }
                     }
+                    let _ = evt_tx.blocking_send(SerialEvent::Closed);
+                    ctx.request_repaint();
+                    return;
                 }
-                if should_close {
-                    break;
-                }
+            };
 
-                // Read incoming serial bytes
+            let mut buf = [0u8; 4096];
+            let mut last_repaint = std::time::Instant::now() - SERIAL_REPAINT_COALESCE;
+            let mut repaint_scheduled = false;
+            while !stop.load(std::sync::atomic::Ordering::Acquire) {
                 match port.read(&mut buf) {
                     Ok(n) if n > 0 => {
                         if evt_tx
@@ -284,7 +364,15 @@ pub fn spawn_serial_session(config: SerialConfig, ctx: egui::Context) -> SerialS
                         {
                             break;
                         }
-                        ctx.request_repaint();
+                        let elapsed = last_repaint.elapsed();
+                        if elapsed >= SERIAL_REPAINT_COALESCE {
+                            ctx.request_repaint();
+                            last_repaint = std::time::Instant::now();
+                            repaint_scheduled = false;
+                        } else if !repaint_scheduled {
+                            ctx.request_repaint_after(SERIAL_REPAINT_COALESCE - elapsed);
+                            repaint_scheduled = true;
+                        }
                     }
                     Ok(_) => {}
                     Err(ref e) if e.kind() == std::io::ErrorKind::TimedOut => {}
@@ -296,6 +384,9 @@ pub fn spawn_serial_session(config: SerialConfig, ctx: egui::Context) -> SerialS
                 }
             }
 
+            if let Some(h) = writer_handle {
+                let _ = h.join();
+            }
             let _ = evt_tx.blocking_send(SerialEvent::Closed);
             ctx.request_repaint();
         })

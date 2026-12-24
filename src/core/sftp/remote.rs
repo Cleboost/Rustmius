@@ -628,9 +628,10 @@ async fn upload_file(
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;
 
-    let mut buf = vec![0u8; 64 * 1024];
+    let mut buf = vec![0u8; 128 * 1024];
     let mut transferred = 0u64;
-    let mut last_reported = 0u64;
+    let progress_interval = std::time::Duration::from_millis(50);
+    let mut last_report_at = std::time::Instant::now() - progress_interval;
 
     loop {
         if CANCELLED_TRANSFER_ID.load(Ordering::Relaxed) == id {
@@ -645,8 +646,8 @@ async fn upload_file(
         }
         dst.write_all(&buf[..n]).await?;
         transferred += n as u64;
-        if transferred - last_reported >= 128 * 1024 || transferred == total {
-            last_reported = transferred;
+        if last_report_at.elapsed() >= progress_interval || transferred >= total {
+            last_report_at = std::time::Instant::now();
             let _ = evt_tx
                 .send(SftpEvent::TransferProgress {
                     id,
@@ -719,9 +720,10 @@ async fn download_file(
         .map_err(|e| anyhow::anyhow!("{e}"))?;
     let mut dst = std::fs::File::create(local_path)?;
 
-    let mut buf = vec![0u8; 64 * 1024];
+    let mut buf = vec![0u8; 128 * 1024];
     let mut transferred = 0u64;
-    let mut last_reported = 0u64;
+    let progress_interval = std::time::Duration::from_millis(50);
+    let mut last_report_at = std::time::Instant::now() - progress_interval;
 
     loop {
         if CANCELLED_TRANSFER_ID.load(Ordering::Relaxed) == id {
@@ -736,8 +738,8 @@ async fn download_file(
         }
         dst.write_all(&buf[..n])?;
         transferred += n as u64;
-        if transferred - last_reported >= 128 * 1024 || (total > 0 && transferred >= total) {
-            last_reported = transferred;
+        if last_report_at.elapsed() >= progress_interval || (total > 0 && transferred >= total) {
+            last_report_at = std::time::Instant::now();
             let _ = evt_tx
                 .send(SftpEvent::TransferProgress {
                     id,

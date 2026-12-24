@@ -132,7 +132,8 @@ pub fn render_connecting_screen(
         arc_pts,
         Stroke::new(3.0_f32, theme::ACCENT_BLUE),
     ));
-    ui.ctx().request_repaint();
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_millis(16));
 
     // Left blue circle + plug icon
     painter.circle_filled(left_c, 14.0, theme::ACCENT_BLUE);

@@ -422,20 +422,27 @@ async fn handle_channel_msg(
     evt_tx: &mpsc::Sender<SshEvent>,
     ctx: &egui::Context,
     last_repaint: &mut std::time::Instant,
+    repaint_scheduled: &mut bool,
 ) -> bool {
     match msg {
         Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, .. }) => {
-            let was_empty = evt_tx.capacity() == SSH_EVENT_CHANNEL_CAPACITY;
             let _ = evt_tx.send(SshEvent::Output(data.to_vec())).await;
-            if was_empty || last_repaint.elapsed() >= REPAINT_COALESCE_INTERVAL {
+            let elapsed = last_repaint.elapsed();
+            if elapsed >= REPAINT_COALESCE_INTERVAL {
                 ctx.request_repaint();
                 *last_repaint = std::time::Instant::now();
+                *repaint_scheduled = false;
+            } else if !*repaint_scheduled {
+                ctx.request_repaint_after(REPAINT_COALESCE_INTERVAL - elapsed);
+                *repaint_scheduled = true;
             }
             true
         }
         Some(ChannelMsg::ExitStatus { exit_status }) => {
             let _ = evt_tx.send(SshEvent::ExitStatus(exit_status)).await;
             ctx.request_repaint();
+            *last_repaint = std::time::Instant::now();
+            *repaint_scheduled = false;
             true
         }
         Some(ChannelMsg::Close) | None => false,
@@ -517,6 +524,7 @@ async fn run_ssh(
     let _ = evt_tx.send(SshEvent::Connected).await;
     ctx.request_repaint();
     let mut last_repaint = std::time::Instant::now() - REPAINT_COALESCE_INTERVAL;
+    let mut repaint_scheduled = false;
 
     if should_detect_remote_os(host.os) {
         spawn_detect_remote_os(&mut session, evt_tx.clone(), ctx.clone()).await;
@@ -525,7 +533,7 @@ async fn run_ssh(
     loop {
         tokio::select! {
             msg = channel.wait() => {
-                if !handle_channel_msg(msg, &evt_tx, &ctx, &mut last_repaint).await {
+                if !handle_channel_msg(msg, &evt_tx, &ctx, &mut last_repaint, &mut repaint_scheduled).await {
                     break;
                 }
             }
@@ -668,8 +676,18 @@ mod tests {
         let (evt_tx, mut evt_rx) = mpsc::channel(SSH_EVENT_CHANNEL_CAPACITY);
         let ctx = egui::Context::default();
         let mut last_repaint = std::time::Instant::now();
+        let mut repaint_scheduled = false;
 
-        assert!(handle_channel_msg(Some(ChannelMsg::Eof), &evt_tx, &ctx, &mut last_repaint).await);
+        assert!(
+            handle_channel_msg(
+                Some(ChannelMsg::Eof),
+                &evt_tx,
+                &ctx,
+                &mut last_repaint,
+                &mut repaint_scheduled
+            )
+            .await
+        );
         assert!(
             handle_channel_msg(
                 Some(ChannelMsg::ExtendedData {
@@ -679,6 +697,7 @@ mod tests {
                 &evt_tx,
                 &ctx,
                 &mut last_repaint,
+                &mut repaint_scheduled,
             )
             .await
         );
@@ -688,11 +707,19 @@ mod tests {
                 &evt_tx,
                 &ctx,
                 &mut last_repaint,
+                &mut repaint_scheduled,
             )
             .await
         );
         assert!(
-            !handle_channel_msg(Some(ChannelMsg::Close), &evt_tx, &ctx, &mut last_repaint).await
+            !handle_channel_msg(
+                Some(ChannelMsg::Close),
+                &evt_tx,
+                &ctx,
+                &mut last_repaint,
+                &mut repaint_scheduled
+            )
+            .await
         );
 
         assert!(matches!(evt_rx.try_recv(), Ok(SshEvent::Output(b)) if b == b"err"));
