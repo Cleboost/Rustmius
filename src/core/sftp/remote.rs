@@ -592,7 +592,10 @@ async fn remove_remote_dir_recursive(sftp: &Arc<SftpSession>, path: &str) -> Res
             if let Some(f) = iter.next() {
                 let sftp_c = Arc::clone(sftp);
                 join_set.spawn(async move {
-                    sftp_c.remove_file(&f).await.map_err(|e| anyhow::anyhow!("{e}"))
+                    sftp_c
+                        .remove_file(&f)
+                        .await
+                        .map_err(|e| anyhow::anyhow!("{e}"))
                 });
             }
         }
@@ -601,7 +604,10 @@ async fn remove_remote_dir_recursive(sftp: &Arc<SftpSession>, path: &str) -> Res
             if let Some(f) = iter.next() {
                 let sftp_c = Arc::clone(sftp);
                 join_set.spawn(async move {
-                    sftp_c.remove_file(&f).await.map_err(|e| anyhow::anyhow!("{e}"))
+                    sftp_c
+                        .remove_file(&f)
+                        .await
+                        .map_err(|e| anyhow::anyhow!("{e}"))
                 });
             }
         }

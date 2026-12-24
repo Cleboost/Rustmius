@@ -294,7 +294,11 @@ pub fn discover_system_ssh_keys() -> Vec<DiscoveredSshKey> {
         {
             continue;
         }
-        if entry.metadata().map(|m| m.len() > 64 * 1024).unwrap_or(true) {
+        if entry
+            .metadata()
+            .map(|m| m.len() > 64 * 1024)
+            .unwrap_or(true)
+        {
             continue;
         }
         let Ok(content) = std::fs::read_to_string(&path) else {

@@ -562,8 +562,8 @@ fn render_cards(
             let clip = ui.clip_rect();
             let stride = card_h + gap;
             let first_row = ((clip.top() - grid.top()) / stride).floor().max(0.0) as usize;
-            let last_row = (((clip.bottom() - grid.top()) / stride).ceil().max(0.0) as usize)
-                .min(rows);
+            let last_row =
+                (((clip.bottom() - grid.top()) / stride).ceil().max(0.0) as usize).min(rows);
             let vis_start = (first_row * cols).min(hosts.len());
             let vis_end = (last_row * cols).min(hosts.len());
             if let Some(dragging_id) = drag_state.dragging_id
@@ -572,8 +572,7 @@ fn render_cards(
                 dragged_card_label = Some(h.label.clone());
             }
 
-            for idx in vis_start..vis_end {
-                let host = hosts[idx];
+            for (idx, host) in hosts.iter().enumerate().take(vis_end).skip(vis_start) {
                 let (row, col) = (idx / cols, idx % cols);
                 let rect = Rect::from_min_size(
                     pos2(
@@ -716,17 +715,18 @@ fn render_cards(
                 );
                 let painter = ui.painter();
                 let ghost_clip = ui.clip_rect();
-                let g_first_row =
-                    ((ghost_clip.top() - ghost_grid.top()) / stride).floor().max(0.0) as usize;
-                let g_last_row =
-                    (((ghost_clip.bottom() - ghost_grid.top()) / stride).ceil().max(0.0) as usize)
-                        .min(ghost_rows);
+                let g_first_row = ((ghost_clip.top() - ghost_grid.top()) / stride)
+                    .floor()
+                    .max(0.0) as usize;
+                let g_last_row = (((ghost_clip.bottom() - ghost_grid.top()) / stride)
+                    .ceil()
+                    .max(0.0) as usize)
+                    .min(ghost_rows);
                 let g_start = (g_first_row * cols).min(ghost_hosts.len());
                 let g_end = (g_last_row * cols).min(ghost_hosts.len());
                 let import_label = t!("import_btn");
 
-                for idx in g_start..g_end {
-                    let host = &ghost_hosts[idx];
+                for (idx, host) in ghost_hosts.iter().enumerate().take(g_end).skip(g_start) {
                     let (row, col) = (idx / cols, idx % cols);
                     let rect = Rect::from_min_size(
                         pos2(

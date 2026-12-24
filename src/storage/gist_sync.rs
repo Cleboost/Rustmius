@@ -433,9 +433,10 @@ where
     for attempt in 0..2 {
         let (remote_b64, etag) = fetch_fn().await?;
         let pw_dec = password.to_owned();
-        let remote = tokio::task::spawn_blocking(move || decode_encrypted_vault(&remote_b64, &pw_dec))
-            .await
-            .map_err(|e| anyhow::anyhow!("Vault decrypt task failed: {e}"))??;
+        let remote =
+            tokio::task::spawn_blocking(move || decode_encrypted_vault(&remote_b64, &pw_dec))
+                .await
+                .map_err(|e| anyhow::anyhow!("Vault decrypt task failed: {e}"))??;
         let merged = merge_vaults(local, &remote);
         let merged_for_enc = merged.clone();
         let pw_enc = password.to_owned();

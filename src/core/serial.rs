@@ -339,9 +339,8 @@ pub fn spawn_serial_session(config: SerialConfig, ctx: egui::Context) -> SerialS
                             Ok(_) => {}
                             Err(ref e) if e.kind() == std::io::ErrorKind::TimedOut => {}
                             Err(e) => {
-                                let _ = evt_tx.blocking_send(SerialEvent::Error(format!(
-                                    "Read error: {e}"
-                                )));
+                                let _ = evt_tx
+                                    .blocking_send(SerialEvent::Error(format!("Read error: {e}")));
                                 break;
                             }
                         }

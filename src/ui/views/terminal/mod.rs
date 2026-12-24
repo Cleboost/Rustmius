@@ -306,7 +306,9 @@ fn build_terminal_grid_shapes(
         };
 
         match (effective_bg, &mut bg_run) {
-            (Some(c), Some((br, _, end_c, bc))) if *br == r && *end_c + 1 == col_idx && *bc == c => {
+            (Some(c), Some((br, _, end_c, bc)))
+                if *br == r && *end_c + 1 == col_idx && *bc == c =>
+            {
                 *end_c = col_idx;
             }
             (Some(c), _) => {
@@ -427,7 +429,10 @@ fn build_terminal_grid_shapes(
     let cursor_rect = if cur_row >= 0 && cur_row < rows as i32 && cursor_point.column.0 < cols {
         let cx = origin.x + cursor_point.column.0 as f32 * cell_w;
         let cy = origin.y + cur_row as f32 * cell_h;
-        Some(Rect::from_min_size(Pos2::new(cx, cy), Vec2::new(cell_w, cell_h)))
+        Some(Rect::from_min_size(
+            Pos2::new(cx, cy),
+            Vec2::new(cell_w, cell_h),
+        ))
     } else {
         None
     };
@@ -557,10 +562,7 @@ pub fn render_terminal(
                     link_state.last_link_query = Some(query);
                     link_state.last_link_result = terminal.link_at(col, row);
                 }
-                link_state
-                    .last_link_result
-                    .clone()
-                    .map(|link| (row, link))
+                link_state.last_link_result.clone().map(|link| (row, link))
             })
     } else {
         None
@@ -1353,7 +1355,12 @@ enum LineWeight {
     Double,
 }
 
-fn paint_box_drawing_shapes(shapes: &mut Vec<egui::Shape>, cell: Rect, ch: char, fg: Color32) -> bool {
+fn paint_box_drawing_shapes(
+    shapes: &mut Vec<egui::Shape>,
+    cell: Rect,
+    ch: char,
+    fg: Color32,
+) -> bool {
     use LineWeight::{Double, Heavy, Light, None};
 
     let l = cell.min.x;
@@ -1401,16 +1408,28 @@ fn paint_box_drawing_shapes(shapes: &mut Vec<egui::Shape>, cell: Rect, ch: char,
             return true;
         }
         '╱' => {
-            shapes.push(egui::Shape::line_segment([pos2(l, b), pos2(r, t)], Stroke::new(light_w, fg)));
+            shapes.push(egui::Shape::line_segment(
+                [pos2(l, b), pos2(r, t)],
+                Stroke::new(light_w, fg),
+            ));
             return true;
         }
         '╲' => {
-            shapes.push(egui::Shape::line_segment([pos2(l, t), pos2(r, b)], Stroke::new(light_w, fg)));
+            shapes.push(egui::Shape::line_segment(
+                [pos2(l, t), pos2(r, b)],
+                Stroke::new(light_w, fg),
+            ));
             return true;
         }
         '╳' => {
-            shapes.push(egui::Shape::line_segment([pos2(l, b), pos2(r, t)], Stroke::new(light_w, fg)));
-            shapes.push(egui::Shape::line_segment([pos2(l, t), pos2(r, b)], Stroke::new(light_w, fg)));
+            shapes.push(egui::Shape::line_segment(
+                [pos2(l, b), pos2(r, t)],
+                Stroke::new(light_w, fg),
+            ));
+            shapes.push(egui::Shape::line_segment(
+                [pos2(l, t), pos2(r, b)],
+                Stroke::new(light_w, fg),
+            ));
             return true;
         }
         _ => {}

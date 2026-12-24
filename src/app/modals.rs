@@ -83,7 +83,9 @@ impl RustmiusApp {
     pub(super) fn render_known_hosts_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let vault_len = self.vault.known_hosts.len();
         let needs_rebuild = match &self.combined_known_hosts_cache {
-            Some((cached_len, _)) => *cached_len != vault_len || self.os_known_hosts_cache.is_none(),
+            Some((cached_len, _)) => {
+                *cached_len != vault_len || self.os_known_hosts_cache.is_none()
+            }
             None => true,
         };
         if needs_rebuild {
