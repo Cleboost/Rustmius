@@ -15,11 +15,6 @@ const MENU_W: f32 = 236.0;
 
 fn paint_menu_card(p: &egui::Painter, rect: Rect) {
     p.rect_filled(
-        rect.translate(vec2(0.0, 4.0)),
-        CornerRadius::same(10),
-        Color32::from_black_alpha(35),
-    );
-    p.rect_filled(
         rect,
         CornerRadius::same(10),
         Color32::from_rgb(0xE8, 0xED, 0xEF),

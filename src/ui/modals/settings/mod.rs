@@ -123,11 +123,6 @@ pub fn render_settings_modal(
             let (rect, _) = ui.allocate_exact_size(vec2(modal_w, modal_h), Sense::hover());
             let painter = ui.painter();
             painter.rect_filled(
-                rect.translate(vec2(0.0, 6.0)),
-                CornerRadius::same(12),
-                Color32::from_black_alpha(45),
-            );
-            painter.rect_filled(
                 rect,
                 CornerRadius::same(12),
                 Color32::from_rgb(0xE8, 0xED, 0xEF),
@@ -762,12 +757,6 @@ fn choice_card(ui: &mut Ui, accent: Color32, glyph: &str, title: &str, subtitle:
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let painter = ui.painter();
 
-    let shadow_a = if resp.hovered() { 26 } else { 14 };
-    painter.rect_filled(
-        rect.translate(vec2(0.0, 3.0)),
-        CornerRadius::same(10),
-        Color32::from_black_alpha(shadow_a),
-    );
     let bg = if resp.hovered() {
         Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 235)
     } else {

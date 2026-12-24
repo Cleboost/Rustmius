@@ -642,11 +642,6 @@ fn render_cards(
                             egui::Id::unique("host_drag_ghost"),
                         ));
                         fg.rect_filled(
-                            ghost_rect.translate(vec2(0.0, 4.0)),
-                            CornerRadius::same(8),
-                            Color32::from_black_alpha(40),
-                        );
-                        fg.rect_filled(
                             ghost_rect,
                             CornerRadius::same(8),
                             Color32::from_rgba_unmultiplied(0xF6, 0xF8, 0xF9, 235),
