@@ -134,6 +134,23 @@ fn brighten_ansi(color: AnsiColor) -> AnsiColor {
 
 const TERM_PAD: f32 = 12.0;
 
+#[inline]
+fn is_cjk_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x2E80..=0x2FFF
+            | 0x3000..=0x30FF
+            | 0x3130..=0x318F
+            | 0x31F0..=0x31FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xAC00..=0xD7AF
+            | 0xF900..=0xFAFF
+            | 0xFF00..=0xFFEF
+            | 0x20000..=0x2FA1F
+    )
+}
+
 pub fn compute_grid_size(avail: Vec2, cell_w: f32, cell_h: f32) -> (usize, usize) {
     let inner_w = (avail.x - TERM_PAD * 2.0).max(cell_w * 10.0);
     let inner_h = (avail.y - TERM_PAD * 2.0).max(cell_h * 4.0);
@@ -493,6 +510,9 @@ pub fn render_terminal(
         {
             // Rendered as crisp cell-aligned block primitives.
         } else if indexed.c != ' ' && indexed.c != '\0' {
+            if !indexed.c.is_ascii() && is_cjk_char(indexed.c) {
+                theme::ensure_cjk_fonts_loaded(ui.ctx());
+            }
             let mut buf = [0u8; 4];
             let s = indexed.c.encode_utf8(&mut buf);
             painter.text(
