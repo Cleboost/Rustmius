@@ -47,8 +47,12 @@ pub fn encode_encrypted_vault(vault: &Vault, password: &str) -> Result<String> {
 }
 
 pub fn decode_encrypted_vault(encoded: &str, password: &str) -> Result<Vault> {
-    let cleaned: String = encoded.chars().filter(|c| !c.is_whitespace()).collect();
-    let raw = B64.decode(cleaned).context("Invalid Base64 Gist content")?;
+    let raw = if encoded.bytes().any(|b| b.is_ascii_whitespace()) {
+        let cleaned: String = encoded.chars().filter(|c| !c.is_whitespace()).collect();
+        B64.decode(cleaned).context("Invalid Base64 Gist content")?
+    } else {
+        B64.decode(encoded).context("Invalid Base64 Gist content")?
+    };
     decrypt_vault(&raw, password)
 }
 
@@ -150,8 +154,9 @@ pub fn merge_vaults(local: &Vault, remote: &Vault) -> Vault {
         known_hosts_map.into_values().collect();
     known_hosts.sort_by(|a, b| {
         a.host
-            .to_lowercase()
-            .cmp(&b.host.to_lowercase())
+            .bytes()
+            .map(|c| c.to_ascii_lowercase())
+            .cmp(b.host.bytes().map(|c| c.to_ascii_lowercase()))
             .then_with(|| a.port.cmp(&b.port))
             .then_with(|| a.algorithm.cmp(&b.algorithm))
     });
@@ -207,8 +212,9 @@ pub fn vaults_equivalent(a: &Vault, b: &Vault) -> bool {
         norm.keys.sort_by_key(|k| k.id);
         norm.known_hosts.sort_by(|x, y| {
             x.host
-                .to_lowercase()
-                .cmp(&y.host.to_lowercase())
+                .bytes()
+                .map(|c| c.to_ascii_lowercase())
+                .cmp(y.host.bytes().map(|c| c.to_ascii_lowercase()))
                 .then_with(|| x.port.cmp(&y.port))
                 .then_with(|| x.algorithm.cmp(&y.algorithm))
         });
@@ -217,7 +223,11 @@ pub fn vaults_equivalent(a: &Vault, b: &Vault) -> bool {
     normalize(a) == normalize(b)
 }
 
-fn github_client(token: &str) -> Result<reqwest::Client> {
+fn shared_github_client() -> Result<&'static reqwest::Client> {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    if let Some(c) = CLIENT.get() {
+        return Ok(c);
+    }
     let mut headers = reqwest::header::HeaderMap::new();
     headers.insert(
         reqwest::header::USER_AGENT,
@@ -227,16 +237,18 @@ fn github_client(token: &str) -> Result<reqwest::Client> {
         reqwest::header::ACCEPT,
         reqwest::header::HeaderValue::from_static("application/vnd.github+json"),
     );
-    let auth = format!("Bearer {}", token.trim());
-    headers.insert(
-        reqwest::header::AUTHORIZATION,
-        reqwest::header::HeaderValue::from_str(&auth).context("Invalid GitHub token")?,
-    );
-    Ok(reqwest::Client::builder()
+    let built = reqwest::Client::builder()
         .default_headers(headers)
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(20))
-        .build()?)
+        .build()?;
+    let _ = CLIENT.set(built);
+    Ok(CLIENT.get().expect("shared GitHub client initialized"))
+}
+
+fn auth_header(token: &str) -> Result<reqwest::header::HeaderValue> {
+    let auth = format!("Bearer {}", token.trim());
+    reqwest::header::HeaderValue::from_str(&auth).context("Invalid GitHub token")
 }
 
 #[derive(Deserialize)]
@@ -251,7 +263,8 @@ struct GistResp {
 }
 
 pub async fn create_vault_gist(token: &str, encrypted_b64: &str) -> Result<String> {
-    let client = github_client(token)?;
+    let client = shared_github_client()?;
+    let auth = auth_header(token)?;
     let body = serde_json::json!({
         "description": GIST_DESCRIPTION,
         "public": false,
@@ -262,7 +275,12 @@ pub async fn create_vault_gist(token: &str, encrypted_b64: &str) -> Result<Strin
         }
     });
 
-    let resp = client.post(GITHUB_API).json(&body).send().await?;
+    let resp = client
+        .post(GITHUB_API)
+        .header(reqwest::header::AUTHORIZATION, auth)
+        .json(&body)
+        .send()
+        .await?;
     if !resp.status().is_success() {
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
@@ -297,14 +315,16 @@ where
 }
 
 pub async fn find_existing_vault_gist(token: &str) -> Result<Option<(String, String)>> {
-    let client = github_client(token)?;
+    let client = shared_github_client()?;
+    let auth = auth_header(token)?;
     let found_id = find_existing_vault_gist_id_with(|page| {
-        let client = &client;
+        let auth = auth.clone();
         async move {
             let resp = client
                 .get(format!(
                     "{GITHUB_API}?per_page={GISTS_PER_PAGE}&page={page}"
                 ))
+                .header(reqwest::header::AUTHORIZATION, auth)
                 .send()
                 .await?;
             if !resp.status().is_success() {
@@ -333,8 +353,13 @@ pub async fn fetch_vault_gist_with_etag(
     token: &str,
     gist_id: &str,
 ) -> Result<(String, Option<String>)> {
-    let client = github_client(token)?;
-    let resp = client.get(format!("{GITHUB_API}/{gist_id}")).send().await?;
+    let client = shared_github_client()?;
+    let auth = auth_header(token)?;
+    let resp = client
+        .get(format!("{GITHUB_API}/{gist_id}"))
+        .header(reqwest::header::AUTHORIZATION, auth)
+        .send()
+        .await?;
     if !resp.status().is_success() {
         let status = resp.status();
         let text = resp.text().await.unwrap_or_default();
@@ -366,7 +391,8 @@ async fn patch_vault_gist_if_match(
     encrypted_b64: &str,
     etag: Option<&str>,
 ) -> Result<PatchGistOutcome> {
-    let client = github_client(token)?;
+    let client = shared_github_client()?;
+    let auth = auth_header(token)?;
     let body = serde_json::json!({
         "files": {
             GIST_FILENAME: {
@@ -377,6 +403,7 @@ async fn patch_vault_gist_if_match(
     let _ = etag;
     let resp = client
         .patch(format!("{GITHUB_API}/{gist_id}"))
+        .header(reqwest::header::AUTHORIZATION, auth)
         .json(&body)
         .send()
         .await?;
@@ -405,9 +432,17 @@ where
 {
     for attempt in 0..2 {
         let (remote_b64, etag) = fetch_fn().await?;
-        let remote = decode_encrypted_vault(&remote_b64, password)?;
+        let pw_dec = password.to_owned();
+        let remote = tokio::task::spawn_blocking(move || decode_encrypted_vault(&remote_b64, &pw_dec))
+            .await
+            .map_err(|e| anyhow::anyhow!("Vault decrypt task failed: {e}"))??;
         let merged = merge_vaults(local, &remote);
-        let merged_b64 = encode_encrypted_vault(&merged, password)?;
+        let merged_for_enc = merged.clone();
+        let pw_enc = password.to_owned();
+        let merged_b64 =
+            tokio::task::spawn_blocking(move || encode_encrypted_vault(&merged_for_enc, &pw_enc))
+                .await
+                .map_err(|e| anyhow::anyhow!("Vault encrypt task failed: {e}"))??;
         match patch_fn(merged_b64, etag).await? {
             PatchGistOutcome::Updated => return Ok(merged),
             PatchGistOutcome::PreconditionFailed if attempt == 0 => continue,

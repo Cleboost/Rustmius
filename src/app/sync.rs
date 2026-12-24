@@ -74,7 +74,12 @@ impl RustmiusApp {
         let tx = self.sync_tx.clone();
         self.rt.spawn(async move {
             let res = async {
-                let b64 = encode_encrypted_vault(&vault, &password)?;
+                let pw_enc = password.clone();
+                let b64 = tokio::task::spawn_blocking(move || {
+                    encode_encrypted_vault(&vault, &pw_enc)
+                })
+                .await
+                .map_err(|e| anyhow::anyhow!("Encrypt task failed: {e}"))??;
                 let gist_id = create_vault_gist(&token, &b64).await?;
                 Ok::<SyncConfig, anyhow::Error>(SyncConfig {
                     github_token: token,
@@ -110,7 +115,12 @@ impl RustmiusApp {
                 let Some((gist_id, content)) = found else {
                     anyhow::bail!("{not_found_msg}");
                 };
-                let remote_vault = decode_encrypted_vault(&content, &password)?;
+                let pw_dec = password.clone();
+                let remote_vault = tokio::task::spawn_blocking(move || {
+                    decode_encrypted_vault(&content, &pw_dec)
+                })
+                .await
+                .map_err(|e| anyhow::anyhow!("Decrypt task failed: {e}"))??;
                 let cfg = SyncConfig {
                     github_token: token,
                     gist_id,
@@ -151,7 +161,10 @@ impl RustmiusApp {
         self.rt.spawn(async move {
             let res = async {
                 let content = fetch_vault_gist(&token, &gist_id).await?;
-                decode_encrypted_vault(&content, &password)
+                let pw_dec = password.clone();
+                tokio::task::spawn_blocking(move || decode_encrypted_vault(&content, &pw_dec))
+                    .await
+                    .map_err(|e| anyhow::anyhow!("Decrypt task failed: {e}"))?
             }
             .await;
             match res {

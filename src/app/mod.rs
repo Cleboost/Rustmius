@@ -1501,6 +1501,7 @@ impl eframe::App for RustmiusApp {
                     }
                 }
                 ActiveTab::Sftp => {
+                    self.sftp.ensure_initialized();
                     let left_info = PaneViewInfo {
                         status: &self.sftp.left.status,
                         title: &self.sftp.left.title,
