@@ -26,11 +26,7 @@ export const DOWNLOADS = reactive({
   linux: latest('rustmius-x86_64'),
   /* The .deb carries the version in its name, so it needs the exact release. */
   debian: debianFor(FALLBACK_VERSION),
-  /*
-   * 3.3.0 only ships the standalone program. The installer is built since #292: once it is
-   * released, use latest('rustmius-windows-x86_64-setup.exe').
-   */
-  windows: latest('rustmius-windows-x86_64.exe'),
+  windows: latest('rustmius-windows-x86_64-setup.exe'),
 })
 
 export const MAC_BUILDS: { arch: MacArch; key: string; file: string; url: string; meta: string }[] = [
