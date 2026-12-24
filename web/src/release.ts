@@ -6,8 +6,10 @@ import type { MacArch } from './composables/usePlatform'
  * Falls back to FALLBACK_VERSION until the latest GitHub release is fetched.
  */
 const FALLBACK_VERSION = '3.3.0'
+const FALLBACK_LINUX_SIZE_MB = 17.6
 
 export const VERSION = ref(FALLBACK_VERSION)
+export const LINUX_BINARY_SIZE_MB = ref(FALLBACK_LINUX_SIZE_MB)
 export const STARS = ref<number | null>(null)
 
 export const REPOSITORY = 'https://github.com/Cleboost/Rustmius'
@@ -38,7 +40,7 @@ export const MAC_BUILDS: { arch: MacArch; key: string; file: string; url: string
 
 interface GitHubRelease {
   tag_name?: string
-  assets?: { name: string; browser_download_url: string }[]
+  assets?: { name: string; browser_download_url: string; size?: number }[]
 }
 
 async function fetchLatestRelease() {
@@ -56,6 +58,10 @@ async function fetchLatestRelease() {
     const debAsset = data.assets?.find((a) => a.name.endsWith('.deb'))
     if (debAsset) {
       DOWNLOADS.debian = { file: debAsset.name, url: debAsset.browser_download_url }
+    }
+    const linuxAsset = data.assets?.find((a) => a.name === 'rustmius-x86_64')
+    if (typeof linuxAsset?.size === 'number' && linuxAsset.size > 0) {
+      LINUX_BINARY_SIZE_MB.value = linuxAsset.size / 1_000_000
     }
   } catch {
     // Keep the fallback version if the request fails (offline, rate limit, etc.)

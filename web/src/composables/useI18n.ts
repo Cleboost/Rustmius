@@ -46,8 +46,12 @@ function lookup(source: unknown, key: string): string | undefined {
   return typeof value === 'string' ? value : undefined
 }
 
-function t(key: string): string {
-  return lookup(messages[locale.value], key) ?? lookup(en, key) ?? key
+function t(key: string, params?: Record<string, string | number>): string {
+  const value = lookup(messages[locale.value], key) ?? lookup(en, key) ?? key
+  if (!params) return value
+  return value.replace(/\{(\w+)\}/g, (_, k: string) =>
+    k in params ? String(params[k]) : `{${k}}`,
+  )
 }
 
 function n(value: number, decimals = 0): string {

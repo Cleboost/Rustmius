@@ -40,7 +40,7 @@
     "label": "Ce qu'est Rustmius",
     "native": {
       "title": "100 % natif",
-      "desc": "Un seul binaire Rust de 17,6 Mo et un seul processus. Aucun navigateur caché dedans."
+      "desc": "Un seul binaire Rust de {size} Mo et un seul processus. Aucun navigateur caché dedans."
     },
     "local": {
       "title": "100 % local",

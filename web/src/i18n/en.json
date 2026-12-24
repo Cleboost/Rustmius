@@ -40,7 +40,7 @@
     "label": "What Rustmius is",
     "native": {
       "title": "100% native",
-      "desc": "One Rust binary of 17.6 MB and a single process. No browser hidden inside."
+      "desc": "One Rust binary of {size} MB and a single process. No browser hidden inside."
     },
     "local": {
       "title": "100% local",
