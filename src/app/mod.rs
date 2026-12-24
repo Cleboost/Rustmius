@@ -92,7 +92,7 @@ struct TerminalTab {
     transport: SessionTransport,
     share_host: Option<crate::core::multiplayer::ShareHost>,
     share_starting: bool,
-    raw_history: Vec<u8>,
+    raw_history: crate::core::multiplayer::ByteRing,
     is_guest: bool,
     guest_room_state:
         Option<std::sync::Arc<std::sync::Mutex<Option<crate::core::multiplayer::RoomState>>>>,
@@ -369,7 +369,7 @@ impl RustmiusApp {
             transport: SessionTransport::Ssh(ssh),
             share_host: None,
             share_starting: false,
-            raw_history: Vec::new(),
+            raw_history: crate::core::multiplayer::ByteRing::new(64 * 1024),
             is_guest: false,
             guest_room_state: None,
         });
@@ -403,7 +403,7 @@ impl RustmiusApp {
             },
             share_host: None,
             share_starting: false,
-            raw_history: Vec::new(),
+            raw_history: crate::core::multiplayer::ByteRing::new(64 * 1024),
             is_guest: false,
             guest_room_state: None,
         });
@@ -504,7 +504,8 @@ impl RustmiusApp {
                         host.broadcast_resize(term.columns() as u32, term.screen_lines() as u32);
                     }
                     if !tab.raw_history.is_empty() {
-                        host.broadcast_output(&tab.raw_history);
+                        let snapshot = tab.raw_history.snapshot();
+                        host.broadcast_output(&snapshot);
                     }
                     let url = host.share_url();
                     ctx.copy_text(url.clone());
@@ -641,7 +642,7 @@ impl RustmiusApp {
                     transport: SessionTransport::Ssh(ssh),
                     share_host: None,
                     share_starting: false,
-                    raw_history: Vec::new(),
+                    raw_history: crate::core::multiplayer::ByteRing::new(0),
                     is_guest: true,
                     guest_room_state: None,
                 });
@@ -665,7 +666,7 @@ impl RustmiusApp {
             transport: SessionTransport::Ssh(ssh),
             share_host: None,
             share_starting: false,
-            raw_history: Vec::new(),
+            raw_history: crate::core::multiplayer::ByteRing::new(0),
             is_guest: true,
             guest_room_state: Some(room_state),
         });
@@ -773,13 +774,10 @@ impl RustmiusApp {
                                 os_updates.push((tab.host_id, os));
                             }
                             SshEvent::Output(bytes) => {
-                                crate::core::multiplayer::push_ring_capped(
-                                    &mut tab.raw_history,
-                                    &bytes,
-                                    64 * 1024,
-                                );
                                 if let Some(host) = &tab.share_host {
                                     host.broadcast_output(&bytes);
+                                } else if !tab.is_guest {
+                                    tab.raw_history.push(&bytes);
                                 }
                                 tab.state.on_connected();
                                 tab.terminal.feed_bytes(&bytes);
@@ -882,13 +880,10 @@ impl RustmiusApp {
                                 tab.logs.push("Serial port opened.".to_string());
                             }
                             SerialEvent::Output(bytes) => {
-                                crate::core::multiplayer::push_ring_capped(
-                                    &mut tab.raw_history,
-                                    &bytes,
-                                    64 * 1024,
-                                );
                                 if let Some(host) = &tab.share_host {
                                     host.broadcast_output(&bytes);
+                                } else {
+                                    tab.raw_history.push(&bytes);
                                 }
                                 tab.state.on_connected();
                                 tab.terminal.feed_bytes(&bytes);

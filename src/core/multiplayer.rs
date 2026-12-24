@@ -356,15 +356,95 @@ fn is_csi_final(b: u8) -> bool {
     (0x40..=0x7E).contains(&b)
 }
 
-/// Appends `data` to `buf` and trims older bytes so `buf.len()` stays within
-/// `max_bytes` (or slightly shorter when avoiding splitting a UTF-8 character
-/// or short ANSI CSI sequence).
-pub fn push_ring_capped(buf: &mut Vec<u8>, data: &[u8], max_bytes: usize) {
-    buf.extend_from_slice(data);
-    if buf.len() <= max_bytes {
-        return;
+/// Fixed-capacity circular byte buffer that avoids `O(capacity)` `memmove` on
+/// every terminal output chunk while still producing a UTF-8 / CSI-clean snapshot
+/// when a multiplayer share starts.
+pub struct ByteRing {
+    buf: Vec<u8>,
+    max_bytes: usize,
+    write_pos: usize,
+    full: bool,
+}
+
+impl ByteRing {
+    pub fn new(max_bytes: usize) -> Self {
+        Self {
+            buf: Vec::new(),
+            max_bytes,
+            write_pos: 0,
+            full: false,
+        }
     }
-    let mut cut = buf.len() - max_bytes;
+
+    pub fn is_empty(&self) -> bool {
+        self.buf.is_empty()
+    }
+
+    pub fn push(&mut self, data: &[u8]) {
+        if data.is_empty() || self.max_bytes == 0 {
+            return;
+        }
+        if data.len() >= self.max_bytes {
+            let tail = &data[data.len() - self.max_bytes..];
+            self.buf.clear();
+            self.buf.extend_from_slice(tail);
+            self.write_pos = 0;
+            self.full = true;
+            return;
+        }
+        if !self.full {
+            let rem = self.max_bytes - self.buf.len();
+            if data.len() <= rem {
+                self.buf.extend_from_slice(data);
+                if self.buf.len() == self.max_bytes {
+                    self.full = true;
+                    self.write_pos = 0;
+                }
+                return;
+            }
+            let (first, rest) = data.split_at(rem);
+            self.buf.extend_from_slice(first);
+            self.full = true;
+            self.write_pos = 0;
+            self.buf[..rest.len()].copy_from_slice(rest);
+            self.write_pos = rest.len();
+            return;
+        }
+        let first_len = (self.max_bytes - self.write_pos).min(data.len());
+        self.buf[self.write_pos..self.write_pos + first_len].copy_from_slice(&data[..first_len]);
+        let rem = data.len() - first_len;
+        if rem > 0 {
+            self.buf[..rem].copy_from_slice(&data[first_len..]);
+            self.write_pos = rem;
+        } else {
+            self.write_pos += first_len;
+            if self.write_pos == self.max_bytes {
+                self.write_pos = 0;
+            }
+        }
+    }
+
+    pub fn snapshot(&self) -> Vec<u8> {
+        if self.buf.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::with_capacity(self.buf.len());
+        if !self.full || self.write_pos == 0 {
+            out.extend_from_slice(&self.buf);
+        } else {
+            out.extend_from_slice(&self.buf[self.write_pos..]);
+            out.extend_from_slice(&self.buf[..self.write_pos]);
+        }
+        let cut = safe_trim_offset(&out, 0);
+        if cut > 0 {
+            out.drain(..cut);
+        }
+        out
+    }
+}
+
+fn safe_trim_offset(buf: &[u8], initial_cut: usize) -> usize {
+    let mut cut = initial_cut;
     // Never start inside a multi-byte UTF-8 character (skip continuation bytes 10xxxxxx).
     while cut < buf.len() && (buf[cut] & 0b1100_0000) == 0b1000_0000 {
         cut += 1;
@@ -384,10 +464,9 @@ pub fn push_ring_capped(buf: &mut Vec<u8>, data: &[u8], max_bytes: usize) {
             if params_valid {
                 let scan_start = cut.max(params_start);
                 let scan_end = (scan_start + ESC_ADVANCE_LIMIT).min(buf.len());
-                for idx in scan_start..scan_end {
-                    let b = buf[idx];
+                for (offset, &b) in buf[scan_start..scan_end].iter().enumerate() {
                     if is_csi_final(b) {
-                        cut = idx + 1;
+                        cut = scan_start + offset + 1;
                         while cut < buf.len() && (buf[cut] & 0b1100_0000) == 0b1000_0000 {
                             cut += 1;
                         }
@@ -400,6 +479,25 @@ pub fn push_ring_capped(buf: &mut Vec<u8>, data: &[u8], max_bytes: usize) {
             }
         }
     }
+    cut
+}
+
+/// Appends `data` to `buf` and trims older bytes so `buf.len()` stays within
+/// `max_bytes` (or slightly shorter when avoiding splitting a UTF-8 character
+/// or short ANSI CSI sequence).
+pub fn push_ring_capped(buf: &mut Vec<u8>, data: &[u8], max_bytes: usize) {
+    if data.len() >= max_bytes {
+        buf.clear();
+        let start = data.len() - max_bytes;
+        let cut = safe_trim_offset(data, start);
+        buf.extend_from_slice(&data[cut..]);
+        return;
+    }
+    buf.extend_from_slice(data);
+    if buf.len() <= max_bytes {
+        return;
+    }
+    let cut = safe_trim_offset(buf, buf.len() - max_bytes);
     buf.drain(..cut);
 }
 

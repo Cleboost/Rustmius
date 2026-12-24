@@ -35,6 +35,8 @@ struct LinkHoverState {
     last_rendered_link: Option<DetectedLink>,
     last_anchor_rect: Option<Rect>,
     copied_at: Option<f64>,
+    last_link_query: Option<(u64, usize, usize)>,
+    last_link_result: Option<DetectedLink>,
 }
 
 fn ansi_to_color32(color: AnsiColor, is_fg: bool) -> Color32 {
@@ -550,7 +552,15 @@ pub fn render_terminal(
             .filter(|p| grid_rect.contains(*p) && response.hovered())
             .and_then(|p| {
                 let (col, row) = pos_to_cell(p);
-                terminal.link_at(col, row).map(|link| (row, link))
+                let query = (terminal.generation(), col, row);
+                if link_state.last_link_query != Some(query) {
+                    link_state.last_link_query = Some(query);
+                    link_state.last_link_result = terminal.link_at(col, row);
+                }
+                link_state
+                    .last_link_result
+                    .clone()
+                    .map(|link| (row, link))
             })
     } else {
         None
