@@ -26,7 +26,7 @@
           ];
           rustmius = pkgs.rustPlatform.buildRustPackage {
             pname = "rustmius";
-            version = "3.1.1";
+            version = (fromTOML (builtins.readFile ./Cargo.toml)).package.version;
             src = self;
 
             cargoLock = {
