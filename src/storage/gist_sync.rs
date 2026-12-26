@@ -70,6 +70,27 @@ fn merge_tombstones(
     merged
 }
 
+/// Newest entry per id wins; entries deleted after their last change are dropped.
+fn merge_items<T: Clone>(
+    local: &[T],
+    remote: &[T],
+    deleted: &HashMap<Uuid, DateTime<Utc>>,
+    stamp: impl Fn(&T) -> (Uuid, DateTime<Utc>),
+) -> Vec<T> {
+    let mut newest: std::collections::BTreeMap<Uuid, &T> = Default::default();
+    for item in local.iter().chain(remote) {
+        let (id, updated) = stamp(item);
+        if deleted.get(&id).is_some_and(|at| *at >= updated) {
+            continue;
+        }
+        let current = newest.entry(id).or_insert(item);
+        if updated > stamp(current).1 {
+            *current = item;
+        }
+    }
+    newest.into_values().cloned().collect()
+}
+
 /// Merges two vaults by `id`, keeping the entry with the most recent `updated_at`
 /// while respecting deletion tombstones (`deleted_hosts`, `deleted_groups`).
 pub fn merge_vaults(local: &Vault, remote: &Vault) -> Vault {
@@ -187,6 +208,8 @@ pub fn merge_vaults(local: &Vault, remote: &Vault) -> Vault {
     let mut keys: Vec<_> = key_map.into_values().collect();
     keys.sort_by_key(|k| k.id);
 
+    let deleted_forwards = merge_tombstones(&local.deleted_forwards, &remote.deleted_forwards);
+
     Vault {
         version: local.version.max(remote.version).max(1),
         hosts,
@@ -196,6 +219,10 @@ pub fn merge_vaults(local: &Vault, remote: &Vault) -> Vault {
         known_hosts,
         keys,
         deleted_keys,
+        forwards: merge_items(&local.forwards, &remote.forwards, &deleted_forwards, |r| {
+            (r.id, r.updated_at)
+        }),
+        deleted_forwards,
     }
 }
 
@@ -205,6 +232,7 @@ pub fn vaults_equivalent(a: &Vault, b: &Vault) -> bool {
         norm.hosts.sort_by_key(|h| h.id);
         norm.groups.sort_by_key(|g| g.id);
         norm.keys.sort_by_key(|k| k.id);
+        norm.forwards.sort_by_key(|r| r.id);
         norm.known_hosts.sort_by(|x, y| {
             x.host
                 .to_lowercase()
@@ -464,28 +492,38 @@ mod tests {
         let local = Vault {
             version: 1,
             hosts: vec![h1],
-            groups: vec![],
-            deleted_hosts: HashMap::new(),
-            deleted_groups: HashMap::new(),
-            known_hosts: vec![],
-            keys: vec![],
-            deleted_keys: HashMap::new(),
+            ..Vault::new()
         };
         let remote = Vault {
             version: 1,
             hosts: vec![h1_newer, h2.clone()],
-            groups: vec![],
-            deleted_hosts: HashMap::new(),
-            deleted_groups: HashMap::new(),
-            known_hosts: vec![],
-            keys: vec![],
-            deleted_keys: HashMap::new(),
+            ..Vault::new()
         };
 
         let merged = merge_vaults(&local, &remote);
         assert_eq!(merged.hosts.len(), 2);
         let found = merged.hosts.iter().find(|h| h.id == h1_id).unwrap();
         assert_eq!(found.hostname, "2.2.2.2");
+    }
+
+    #[test]
+    fn merge_items_keeps_newest_and_honours_tombstones() {
+        let now = Utc::now();
+        let (a, b) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let old = now - Duration::minutes(5);
+        let merge = |deleted: &HashMap<_, _>| {
+            merge_items(
+                &[(a, old, "a-old"), (b, old, "b")],
+                &[(a, now, "a-new")],
+                deleted,
+                |i| (i.0, i.1),
+            )
+            .into_iter()
+            .map(|i| i.2)
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(merge(&HashMap::new()), ["a-new", "b"]);
+        assert_eq!(merge(&HashMap::from([(a, old), (b, now)])), ["a-new"]);
     }
 
     #[test]

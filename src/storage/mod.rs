@@ -1,3 +1,4 @@
+pub mod forward;
 pub mod gist_sync;
 pub mod jump;
 pub mod keychain;
@@ -149,19 +150,17 @@ pub struct Vault {
     pub keys: Vec<keychain::SshKeyEntry>,
     #[serde(default)]
     pub deleted_keys: HashMap<Uuid, DateTime<Utc>>,
+    #[serde(default)]
+    pub forwards: Vec<forward::ForwardRule>,
+    #[serde(default)]
+    pub deleted_forwards: HashMap<Uuid, DateTime<Utc>>,
 }
 
 impl Vault {
     pub fn new() -> Self {
         Self {
             version: 1,
-            hosts: Vec::new(),
-            groups: Vec::new(),
-            deleted_hosts: HashMap::new(),
-            deleted_groups: HashMap::new(),
-            known_hosts: Vec::new(),
-            keys: Vec::new(),
-            deleted_keys: HashMap::new(),
+            ..Default::default()
         }
     }
 }

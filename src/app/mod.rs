@@ -1,3 +1,4 @@
+mod forwards;
 mod modals;
 mod quick_connect;
 mod sftp;
@@ -176,6 +177,7 @@ pub struct RustmiusApp {
     os_known_hosts_cache: Option<Vec<KnownHostEntry>>,
     pending_credentials: std::collections::VecDeque<PendingCredential>,
     sftp: SftpTabState,
+    forwards: forwards::ForwardsState,
     ipc_rx: std::sync::mpsc::Receiver<String>,
     pending_ipc_uris: std::collections::VecDeque<String>,
     pending_multiplayer: std::collections::VecDeque<PendingMultiplayerAction>,
@@ -294,6 +296,7 @@ impl RustmiusApp {
             os_known_hosts_cache: None,
             pending_credentials: std::collections::VecDeque::new(),
             sftp: SftpTabState::new(),
+            forwards: Default::default(),
             ipc_rx: {
                 let (ipc_tx, ipc_rx) = std::sync::mpsc::channel();
                 let ctx_ipc = cc.egui_ctx.clone();
@@ -1100,6 +1103,7 @@ impl eframe::App for RustmiusApp {
         self.drain_ssh_events(ctx);
         self.drain_share_start_events(ctx);
         self.drain_sftp_events(ctx);
+        self.drain_forward_events();
         self.drain_sync_events(ctx);
         while let Ok(uri) = self.ipc_rx.try_recv() {
             self.pending_ipc_uris.push_back(uri);
@@ -1674,10 +1678,7 @@ impl eframe::App for RustmiusApp {
                             }
                         }
                     }
-                    NavSection::PortForwarding => placeholder(
-                        ui,
-                        &format!("{} — {}", &*t!("nav_port_forwarding"), &*t!("coming_soon")),
-                    ),
+                    NavSection::PortForwarding => self.render_forwards(ui, ctx),
                     NavSection::Snippets => placeholder(
                         ui,
                         &format!("{} — {}", &*t!("nav_snippets"), &*t!("coming_soon")),

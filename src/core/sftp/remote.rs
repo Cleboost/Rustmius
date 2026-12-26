@@ -181,7 +181,7 @@ async fn run_sftp(
     ctx.request_repaint();
 
     let target = target?;
-    let mut session = connect_authenticated(&target, vault_known_hosts, &ssh_tx, &ctx).await?;
+    let session = connect_authenticated(&target, vault_known_hosts, &ssh_tx, &ctx).await?;
     drop(ssh_tx);
 
     let _ = evt_tx
@@ -219,7 +219,7 @@ async fn run_sftp(
     ctx.request_repaint();
 
     if should_detect_remote_os(target.hop.host.os)
-        && let Some(os) = detect_remote_os(&mut session).await
+        && let Some(os) = detect_remote_os(&session).await
     {
         let _ = evt_tx.send(SftpEvent::Ssh(SshEvent::OsDetected(os))).await;
         ctx.request_repaint();

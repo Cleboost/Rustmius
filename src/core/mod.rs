@@ -1,3 +1,4 @@
+pub mod forward;
 pub mod ipc;
 pub mod multiplayer;
 pub mod serial;

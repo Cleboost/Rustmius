@@ -87,10 +87,43 @@ pub(crate) struct ClientHandler {
     vault_known_hosts: Vec<KnownHostEntry>,
     evt_tx: mpsc::Sender<SshEvent>,
     ctx: egui::Context,
+    forward_to: ForwardDestination,
 }
 
 impl client::Handler for ClientHandler {
     type Error = russh::Error;
+
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        _: &str,
+        _: u32,
+        _: &str,
+        _: u32,
+        reply: client::ChannelOpenHandle,
+        _: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        let Some((host, port)) = self.forward_to.get().cloned() else {
+            reply
+                .reject(russh::ChannelOpenFailure::AdministrativelyProhibited)
+                .await;
+            return Ok(());
+        };
+        tokio::spawn(async move {
+            match crate::core::forward::dial(&host, port).await {
+                Ok(mut tcp) => {
+                    reply.accept().await;
+                    let mut stream = channel.into_stream();
+                    let _ = tokio::io::copy_bidirectional(&mut stream, &mut tcp).await;
+                }
+                Err(e) => {
+                    tracing::warn!("Remote forward cannot reach {host}:{port}: {e}");
+                    reply.reject(russh::ChannelOpenFailure::ConnectFailed).await;
+                }
+            }
+        });
+        Ok(())
+    }
 
     async fn check_server_key(
         &mut self,
@@ -456,9 +489,13 @@ async fn connect_tcp_with_timeout(
         .with_context(|| format!("TCP connection failed to {addr}"))
 }
 
+type ForwardDestination = Arc<std::sync::OnceLock<(String, u16)>>;
+
 /// An authenticated session together with the jump sessions its transport runs through.
 pub(crate) struct Connection {
-    session: Handle<ClientHandler>,
+    session: Arc<Handle<ClientHandler>>,
+    /// Where to send connections the server opens for a remote forward. Unset rejects them.
+    pub(crate) forward_to: ForwardDestination,
     _jumps: Vec<Handle<ClientHandler>>,
 }
 
@@ -469,9 +506,10 @@ impl std::ops::Deref for Connection {
     }
 }
 
-impl std::ops::DerefMut for Connection {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.session
+impl Connection {
+    /// A shared handle for opening more channels from other tasks.
+    pub(crate) fn opener(&self) -> Arc<Handle<ClientHandler>> {
+        self.session.clone()
     }
 }
 
@@ -484,14 +522,16 @@ pub(crate) async fn connect_authenticated(
 ) -> Result<Connection> {
     let mut jumps: Vec<Handle<ClientHandler>> = Vec::new();
     for hop in &target.jumps {
-        let session = connect_hop(hop, jumps.last(), &vault_known_hosts, evt_tx, ctx)
+        let (session, _) = connect_hop(hop, jumps.last(), &vault_known_hosts, evt_tx, ctx)
             .await
             .with_context(|| format!("Jump host \"{}\" failed", hop.host.label))?;
         jumps.push(session);
     }
-    let session = connect_hop(&target.hop, jumps.last(), &vault_known_hosts, evt_tx, ctx).await?;
+    let (session, forward_to) =
+        connect_hop(&target.hop, jumps.last(), &vault_known_hosts, evt_tx, ctx).await?;
     Ok(Connection {
-        session,
+        session: Arc::new(session),
+        forward_to,
         _jumps: jumps,
     })
 }
@@ -502,8 +542,9 @@ async fn connect_hop(
     vault_known_hosts: &[KnownHostEntry],
     evt_tx: &mpsc::Sender<SshEvent>,
     ctx: &egui::Context,
-) -> Result<Handle<ClientHandler>> {
+) -> Result<(Handle<ClientHandler>, ForwardDestination)> {
     let host = &hop.host;
+    let forward_to = ForwardDestination::default();
     let config = Arc::new(ssh_client_config());
     let addr = format!("{}:{}", host.hostname, host.port);
     let handler = ClientHandler {
@@ -512,6 +553,7 @@ async fn connect_hop(
         vault_known_hosts: vault_known_hosts.to_vec(),
         evt_tx: evt_tx.clone(),
         ctx: ctx.clone(),
+        forward_to: forward_to.clone(),
     };
     let connected = if let Some(via) = via {
         let open = via.channel_open_direct_tcpip(
@@ -535,7 +577,7 @@ async fn connect_hop(
         anyhow::bail!("SSH authentication failed for {}@{addr}", host.username);
     }
 
-    Ok(session)
+    Ok((session, forward_to))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -549,7 +591,7 @@ async fn run_ssh(
     ctx: egui::Context,
 ) -> Result<()> {
     let target = target?;
-    let mut session = connect_authenticated(&target, vault_known_hosts, &evt_tx, &ctx).await?;
+    let session = connect_authenticated(&target, vault_known_hosts, &evt_tx, &ctx).await?;
 
     let mut channel = session.channel_open_session().await?;
     channel
@@ -562,7 +604,7 @@ async fn run_ssh(
     let mut last_repaint = std::time::Instant::now() - REPAINT_COALESCE_INTERVAL;
 
     if should_detect_remote_os(target.hop.host.os)
-        && let Some(os) = detect_remote_os(&mut session).await
+        && let Some(os) = detect_remote_os(&session).await
     {
         let _ = evt_tx.send(SshEvent::OsDetected(os)).await;
         ctx.request_repaint();
@@ -600,7 +642,7 @@ pub(crate) fn should_detect_remote_os(cached_os: OsKind) -> bool {
     cached_os == OsKind::Unknown
 }
 
-pub(crate) async fn detect_remote_os(session: &mut Handle<ClientHandler>) -> Option<OsKind> {
+pub(crate) async fn detect_remote_os(session: &Handle<ClientHandler>) -> Option<OsKind> {
     let Ok(mut ch) = session.channel_open_session().await else {
         return None;
     };
@@ -703,6 +745,34 @@ pub(crate) mod test_server {
             } else {
                 Auth::reject()
             })
+        }
+
+        async fn tcpip_forward(
+            &mut self,
+            address: &str,
+            port: &mut u32,
+            session: &mut Session,
+        ) -> Result<bool, Self::Error> {
+            let bind = format!("{address}:{port}");
+            let Ok(listener) = tokio::net::TcpListener::bind(bind).await else {
+                return Ok(false);
+            };
+            let (handle, address, port) = (session.handle(), address.to_string(), *port);
+            tokio::spawn(async move {
+                while let Ok((mut tcp, _)) = listener.accept().await {
+                    let Ok(channel) = handle
+                        .channel_open_forwarded_tcpip(address.as_str(), port, "127.0.0.1", 1)
+                        .await
+                    else {
+                        break;
+                    };
+                    tokio::spawn(async move {
+                        let mut stream = channel.into_stream();
+                        let _ = tokio::io::copy_bidirectional(&mut stream, &mut tcp).await;
+                    });
+                }
+            });
+            Ok(true)
         }
 
         async fn channel_open_direct_tcpip(
