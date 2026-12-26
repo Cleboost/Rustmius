@@ -213,7 +213,7 @@ pub fn spawn_ssh_session(
     }
 }
 
-fn expand_tilde(path: &str) -> PathBuf {
+pub(crate) fn expand_tilde(path: &str) -> PathBuf {
     if let Some(stripped) = path.strip_prefix("~/")
         && let Some(dirs) = directories::UserDirs::new()
     {

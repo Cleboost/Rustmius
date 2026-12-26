@@ -2,6 +2,7 @@ mod forwards;
 mod modals;
 mod quick_connect;
 mod sftp;
+mod snippets;
 mod sync;
 
 use crate::core::serial::{SerialConfig, SerialEvent, SerialSession, spawn_serial_session};
@@ -134,6 +135,13 @@ enum VaultGate {
     Failed { error: String, confirm_reset: bool },
 }
 
+#[derive(Default)]
+struct CsvImportDialog {
+    path: String,
+    /// Outcome of the last attempt.
+    message: Option<String>,
+}
+
 pub struct RustmiusApp {
     rt: Runtime,
     vault_path: PathBuf,
@@ -178,6 +186,8 @@ pub struct RustmiusApp {
     pending_credentials: std::collections::VecDeque<PendingCredential>,
     sftp: SftpTabState,
     forwards: forwards::ForwardsState,
+    snippets: crate::ui::views::snippets::SnippetsState,
+    csv_import: Option<CsvImportDialog>,
     ipc_rx: std::sync::mpsc::Receiver<String>,
     pending_ipc_uris: std::collections::VecDeque<String>,
     pending_multiplayer: std::collections::VecDeque<PendingMultiplayerAction>,
@@ -297,6 +307,8 @@ impl RustmiusApp {
             pending_credentials: std::collections::VecDeque::new(),
             sftp: SftpTabState::new(),
             forwards: Default::default(),
+            snippets: Default::default(),
+            csv_import: None,
             ipc_rx: {
                 let (ipc_tx, ipc_rx) = std::sync::mpsc::channel();
                 let ctx_ipc = cc.egui_ctx.clone();
@@ -539,6 +551,57 @@ impl RustmiusApp {
                 Err(e) => {
                     tab.logs
                         .push(t!("mp_sharing_failed", err = format!("{e:#}")).into_owned());
+                }
+            }
+        }
+    }
+
+    fn render_csv_import_modal(&mut self, ctx: &egui::Context) {
+        use crate::ui::components::modal::{PromptResult, show_prompt_dialog};
+        let Some(dialog) = &mut self.csv_import else {
+            return;
+        };
+        let desc = t!("csv_desc");
+        let subtitle = dialog.message.as_deref().unwrap_or(&desc);
+        let result = show_prompt_dialog(
+            ctx,
+            "csv_import",
+            &t!("import_csv"),
+            Some(subtitle),
+            &mut dialog.path,
+            "~/hosts.csv",
+            &t!("import_btn"),
+            &t!("close"),
+            None,
+            true,
+        );
+        match result {
+            PromptResult::None => {}
+            PromptResult::Cancel => self.csv_import = None,
+            PromptResult::Submit => {
+                let path = crate::core::ssh::expand_tilde(dialog.path.trim());
+                let imported = std::fs::read(path)
+                    .map_err(anyhow::Error::from)
+                    .and_then(|data| {
+                        crate::storage::csv_import::import_csv(&mut self.vault, &data)
+                    });
+                match imported {
+                    Ok(result) => {
+                        dialog.message = Some(
+                            t!(
+                                "csv_result",
+                                added = result.added,
+                                duplicates = result.duplicates,
+                                skipped = result.skipped
+                            )
+                            .into_owned(),
+                        );
+                        if result.added > 0 {
+                            self.persist_vault(Some(ctx));
+                            self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
+                        }
+                    }
+                    Err(e) => dialog.message = Some(format!("{e:#}")),
                 }
             }
         }
@@ -1022,6 +1085,7 @@ impl RustmiusApp {
                     self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
                 }
             }
+            HostGridAction::ImportCsv => self.csv_import = Some(CsvImportDialog::default()),
             HostGridAction::ImportGhost(host) => {
                 self.vault.hosts.push(host);
                 self.persist_vault(Some(ctx));
@@ -1679,10 +1743,7 @@ impl eframe::App for RustmiusApp {
                         }
                     }
                     NavSection::PortForwarding => self.render_forwards(ui, ctx),
-                    NavSection::Snippets => placeholder(
-                        ui,
-                        &format!("{} — {}", &*t!("nav_snippets"), &*t!("coming_soon")),
-                    ),
+                    NavSection::Snippets => self.render_snippets(ui, ctx),
                     NavSection::KnownHosts => {
                         self.render_known_hosts_view(ui, ctx);
                     }
@@ -1713,6 +1774,7 @@ impl eframe::App for RustmiusApp {
         self.render_credential_modal(ctx);
         self.render_nickname_modal(ctx);
         self.render_delete_host_modal(ctx);
+        self.render_csv_import_modal(ctx);
         while let Ok(req) = self.join_req_rx.try_recv() {
             self.pending_join_requests.push_back(req);
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);

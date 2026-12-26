@@ -54,6 +54,7 @@ pub enum HostGridAction {
     DeleteHost(Uuid),
     ReorderHost { host_id: Uuid, new_index: usize },
     ImportSshConfig,
+    ImportCsv,
     ImportGhost(Host),
     QuickConnect(String),
     OpenSerial,
@@ -837,6 +838,7 @@ pub fn render_host_grid(
 
     let l_new_host = t!("new_host");
     let l_import_ssh = t!("import_ssh_config");
+    let l_import_csv = t!("import_csv");
     if let Some(id) = render_popover_menu(
         ui.ctx(),
         "new_host_popover",
@@ -856,12 +858,18 @@ pub fn render_host_grid(
                 &l_import_ssh,
                 false,
             ),
+            MenuEntry::item(
+                2,
+                MenuIcon::Phosphor(regular::FILE, IconStyle::Regular),
+                &l_import_csv,
+                false,
+            ),
         ],
     ) {
-        action = if id == 0 {
-            HostGridAction::NewHost
-        } else {
-            HostGridAction::ImportSshConfig
+        action = match id {
+            0 => HostGridAction::NewHost,
+            1 => HostGridAction::ImportSshConfig,
+            _ => HostGridAction::ImportCsv,
         };
     }
 

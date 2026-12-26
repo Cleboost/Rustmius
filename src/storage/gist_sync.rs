@@ -209,6 +209,7 @@ pub fn merge_vaults(local: &Vault, remote: &Vault) -> Vault {
     keys.sort_by_key(|k| k.id);
 
     let deleted_forwards = merge_tombstones(&local.deleted_forwards, &remote.deleted_forwards);
+    let deleted_snippets = merge_tombstones(&local.deleted_snippets, &remote.deleted_snippets);
 
     Vault {
         version: local.version.max(remote.version).max(1),
@@ -223,6 +224,10 @@ pub fn merge_vaults(local: &Vault, remote: &Vault) -> Vault {
             (r.id, r.updated_at)
         }),
         deleted_forwards,
+        snippets: merge_items(&local.snippets, &remote.snippets, &deleted_snippets, |s| {
+            (s.id, s.updated_at)
+        }),
+        deleted_snippets,
     }
 }
 
@@ -233,6 +238,7 @@ pub fn vaults_equivalent(a: &Vault, b: &Vault) -> bool {
         norm.groups.sort_by_key(|g| g.id);
         norm.keys.sort_by_key(|k| k.id);
         norm.forwards.sort_by_key(|r| r.id);
+        norm.snippets.sort_by_key(|s| s.id);
         norm.known_hosts.sort_by(|x, y| {
             x.host
                 .to_lowercase()

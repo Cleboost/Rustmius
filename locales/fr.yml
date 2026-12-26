@@ -288,3 +288,19 @@ fwd_help_dynamic: "Ouvre un proxy SOCKS5 sur cet ordinateur. Ses connexions part
 fwd_listen_on: "Écouter sur"
 fwd_destination: "Destination"
 fwd_exposed_warning: "D'autres appareils du réseau pourraient utiliser ce port."
+
+# Snippets
+snip_new: "Nouveau snippet"
+snip_search: "Rechercher des snippets"
+snip_no_session: "Aucune session ouverte"
+snip_empty: "Aucun snippet."
+snip_empty_desc: "Enregistrez vos commandes fréquentes et envoyez-les à une session ouverte."
+snip_insert: "Insérer"
+snip_run: "Exécuter"
+snip_command_hint: "Commande"
+snip_multiline_error: "Cette session exécuterait chaque ligne dès son insertion. Utilisez Exécuter si c'est ce que vous voulez."
+
+# Import CSV
+import_csv: "Importer depuis un CSV"
+csv_desc: "Chemin d'un fichier CSV avec les colonnes du modèle d'import de Termius. Supprimez-le ensuite s'il contient des mots de passe."
+csv_result: "Ajoutés : %{added}. Déjà enregistrés : %{duplicates}. Ignorés : %{skipped}."

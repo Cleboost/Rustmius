@@ -389,10 +389,20 @@ pub fn render_settings_modal(
                                     "Français",
                                     settings.language == Language::Fr,
                                 ),
+                                MenuEntry::item(
+                                    2,
+                                    MenuIcon::Badge("ES"),
+                                    "Español",
+                                    settings.language == Language::Es,
+                                ),
                             ],
                         )
                     {
-                        let next = if id == 0 { Language::En } else { Language::Fr };
+                        let next = match id {
+                            0 => Language::En,
+                            1 => Language::Fr,
+                            _ => Language::Es,
+                        };
                         if settings.language != next {
                             settings.language = next;
                             next.apply();

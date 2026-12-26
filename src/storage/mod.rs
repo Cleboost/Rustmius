@@ -1,9 +1,11 @@
+pub mod csv_import;
 pub mod forward;
 pub mod gist_sync;
 pub mod jump;
 pub mod keychain;
 pub mod known_hosts;
 pub mod local_vault;
+pub mod snippet;
 pub mod ssh_config;
 pub mod store;
 
@@ -154,6 +156,10 @@ pub struct Vault {
     pub forwards: Vec<forward::ForwardRule>,
     #[serde(default)]
     pub deleted_forwards: HashMap<Uuid, DateTime<Utc>>,
+    #[serde(default)]
+    pub snippets: Vec<snippet::Snippet>,
+    #[serde(default)]
+    pub deleted_snippets: HashMap<Uuid, DateTime<Utc>>,
 }
 
 impl Vault {

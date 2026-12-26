@@ -1,4 +1,5 @@
 use crate::core::ssh::SshCommand;
+use crate::core::terminal::paste_bytes;
 use crate::core::terminal::{DetectedLink, TerminalState};
 use crate::i18n::Language;
 use crate::ui::media::icons::{self, IconStyle, regular};
@@ -568,12 +569,7 @@ pub fn render_terminal(
                 }
                 Event::Paste(text) if has_focus => {
                     if !read_only {
-                        let bytes = if terminal.is_bracketed_paste() {
-                            let sanitized = text.replace("\x1b[200~", "").replace("\x1b[201~", "");
-                            format!("\x1b[200~{sanitized}\x1b[201~").into_bytes()
-                        } else {
-                            text.into_bytes()
-                        };
+                        let bytes = paste_bytes(&text, terminal.is_bracketed_paste());
                         let _ = cmd_tx.send(SshCommand::Data(bytes));
                     }
                     link_state.popover_open = false;

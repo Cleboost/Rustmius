@@ -424,6 +424,47 @@ fn find_urls_in_line(line: &str) -> Vec<(usize, usize, String)> {
     results
 }
 
+/// Encodes text as a paste, so multi-line text is not executed line by line when supported.
+pub fn paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
+    if bracketed {
+        let sanitized = text.replace("\x1b[200~", "").replace("\x1b[201~", "");
+        format!("\x1b[200~{sanitized}\x1b[201~").into_bytes()
+    } else {
+        text.as_bytes().to_vec()
+    }
+}
+
+/// Bytes that insert a snippet, plus Enter if `run`. Returns `None` when inserting would run it:
+/// without bracketed paste, every line break acts as Enter.
+pub fn snippet_bytes(command: &str, bracketed: bool, run: bool) -> Option<Vec<u8>> {
+    let command = command.trim_end_matches(['\r', '\n']);
+    if !run && !bracketed && command.contains(['\r', '\n']) {
+        return None;
+    }
+    let mut bytes = paste_bytes(command, bracketed);
+    if run {
+        bytes.push(b'\r');
+    }
+    Some(bytes)
+}
+
+#[cfg(test)]
+mod paste_tests {
+    use super::*;
+
+    #[test]
+    fn inserting_a_snippet_never_executes_it() {
+        assert_eq!(snippet_bytes("ls\n", false, false).unwrap(), b"ls");
+        assert_eq!(snippet_bytes("ls", false, true).unwrap(), b"ls\r");
+        assert_eq!(snippet_bytes("a\nb", false, false), None);
+        assert_eq!(
+            snippet_bytes("a\nb", true, false).unwrap(),
+            b"\x1b[200~a\nb\x1b[201~"
+        );
+        assert_eq!(paste_bytes("x\x1b[201~rm", true), b"\x1b[200~xrm\x1b[201~");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

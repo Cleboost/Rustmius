@@ -194,10 +194,13 @@ pub fn render_titlebar(
     );
     let cloud_tooltip = match (gist_sync, lang) {
         (GistSyncState::Disabled, Language::Fr) => "Synchronisation Gist désactivée",
+        (GistSyncState::Disabled, Language::Es) => "Sincronización con Gist desactivada",
         (GistSyncState::Disabled, Language::En) => "Gist sync disabled",
         (GistSyncState::Syncing, Language::Fr) => "Synchronisation Gist en cours…",
+        (GistSyncState::Syncing, Language::Es) => "Sincronizando con Gist…",
         (GistSyncState::Syncing, Language::En) => "Syncing with Gist…",
         (GistSyncState::Synced, Language::Fr) => "Synchronisé avec Gist",
+        (GistSyncState::Synced, Language::Es) => "Sincronizado con Gist",
         (GistSyncState::Synced, Language::En) => "Synced with Gist",
     };
     ui.interact(
