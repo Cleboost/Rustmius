@@ -1,3 +1,4 @@
+use super::jump::from_config_value;
 use crate::storage::{AuthMethod, Host, HostSource, Vault};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,6 +24,7 @@ struct GlobalDefaults {
     user: Option<String>,
     port: Option<u16>,
     identity: Option<String>,
+    jump: Option<String>,
 }
 
 struct PendingHost {
@@ -31,6 +33,7 @@ struct PendingHost {
     seen_user: bool,
     seen_port: bool,
     seen_identity: bool,
+    seen_jump: bool,
 }
 
 impl PendingHost {
@@ -44,6 +47,7 @@ impl PendingHost {
             seen_user: false,
             seen_port: false,
             seen_identity: false,
+            seen_jump: false,
         }
     }
 
@@ -62,6 +66,11 @@ impl PendingHost {
             && let Some(id) = &defaults.identity
         {
             self.host.auth = AuthMethod::PrivateKey { path: id.clone() };
+        }
+        if !self.seen_jump
+            && let Some(jump) = &defaults.jump
+        {
+            self.host.jump = from_config_value(jump);
         }
     }
 }
@@ -165,6 +174,7 @@ fn parse_ssh_config_with_base(content: &str, base_dir: Option<&Path>, depth: u8)
                             ph.seen_hostname = true;
                             ph.seen_user = true;
                             ph.seen_port = true;
+                            ph.seen_jump = ph.host.jump.is_some();
                             ph.seen_identity =
                                 matches!(ph.host.auth, AuthMethod::PrivateKey { .. });
                             pending_all.push(ph);
@@ -241,6 +251,14 @@ fn parse_ssh_config_with_base(content: &str, base_dir: Option<&Path>, depth: u8)
                         }
                     }
                 }
+                "proxyjump" => {
+                    for p in &mut current {
+                        if !p.seen_jump {
+                            p.host.jump = from_config_value(val);
+                            p.seen_jump = true;
+                        }
+                    }
+                }
                 _ => {}
             }
         } else if in_wildcard {
@@ -250,6 +268,7 @@ fn parse_ssh_config_with_base(content: &str, base_dir: Option<&Path>, depth: u8)
                 "identityfile" if defaults.identity.is_none() => {
                     defaults.identity = Some(val.to_string());
                 }
+                "proxyjump" if defaults.jump.is_none() => defaults.jump = Some(val.to_string()),
                 _ => {}
             }
         }
@@ -312,6 +331,24 @@ pub fn import_ssh_config_into_vault(vault: &mut Vault) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_proxy_jump_with_defaults_and_none() {
+        let hosts = parse_ssh_config(
+            "Host a\n ProxyJump bastion,me@b:2222\nHost bastion\n ProxyJump none\nHost c\n Port 23\nHost *\n ProxyJump bastion\n",
+        );
+        let jump = |label: &str| {
+            hosts
+                .iter()
+                .find(|h| h.label == label)
+                .unwrap()
+                .jump
+                .clone()
+        };
+        assert_eq!(jump("a"), from_config_value("bastion,me@b:2222"));
+        assert_eq!(jump("bastion"), None);
+        assert_eq!(jump("c"), from_config_value("bastion"));
+    }
 
     #[test]
     fn parses_standard_ssh_config() {

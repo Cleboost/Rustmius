@@ -6,6 +6,7 @@ use crate::core::ssh::{
     SshEvent, connect_authenticated, detect_remote_os, should_detect_remote_os,
 };
 use crate::storage::Host;
+use crate::storage::jump::ConnectTarget;
 use crate::storage::known_hosts::KnownHostEntry;
 use anyhow::Result;
 use chrono::{DateTime, Local};
@@ -122,9 +123,8 @@ impl SftpHandle {
 
 pub fn spawn_sftp_session(
     rt: &tokio::runtime::Handle,
-    host: Host,
+    target: Result<ConnectTarget>,
     vault_known_hosts: Vec<KnownHostEntry>,
-    keychain_key: Option<crate::storage::keychain::SshKeyEntry>,
     ctx: egui::Context,
 ) -> SftpHandle {
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
@@ -132,9 +132,8 @@ pub fn spawn_sftp_session(
 
     let join_handle = rt.spawn(async move {
         if let Err(err) = run_sftp(
-            host,
+            target,
             vault_known_hosts,
-            keychain_key,
             cmd_rx,
             evt_tx.clone(),
             ctx.clone(),
@@ -158,9 +157,8 @@ pub fn spawn_sftp_session(
 }
 
 async fn run_sftp(
-    host: Host,
+    target: Result<ConnectTarget>,
     vault_known_hosts: Vec<KnownHostEntry>,
-    keychain_key: Option<crate::storage::keychain::SshKeyEntry>,
     mut cmd_rx: mpsc::UnboundedReceiver<SftpCommand>,
     evt_tx: mpsc::Sender<SftpEvent>,
     ctx: egui::Context,
@@ -182,14 +180,8 @@ async fn run_sftp(
         .await;
     ctx.request_repaint();
 
-    let mut session = connect_authenticated(
-        &host,
-        vault_known_hosts,
-        keychain_key.as_ref(),
-        &ssh_tx,
-        &ctx,
-    )
-    .await?;
+    let target = target?;
+    let mut session = connect_authenticated(&target, vault_known_hosts, &ssh_tx, &ctx).await?;
     drop(ssh_tx);
 
     let _ = evt_tx
@@ -226,7 +218,7 @@ async fn run_sftp(
     let _ = evt_tx.send(SftpEvent::Ssh(SshEvent::Connected)).await;
     ctx.request_repaint();
 
-    if should_detect_remote_os(host.os)
+    if should_detect_remote_os(target.hop.host.os)
         && let Some(os) = detect_remote_os(&mut session).await
     {
         let _ = evt_tx.send(SftpEvent::Ssh(SshEvent::OsDetected(os))).await;

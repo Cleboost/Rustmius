@@ -1,3 +1,4 @@
+use crate::storage::jump::{ConnectTarget, Hop};
 use crate::storage::known_hosts::{
     HostKeyCheckResult, KnownHostEntry, extract_key_info, upsert_os_known_host, verify_host_key,
 };
@@ -144,11 +145,10 @@ impl client::Handler for ClientHandler {
 
 pub fn spawn_ssh_session(
     rt: &tokio::runtime::Handle,
-    host: Host,
+    target: Result<ConnectTarget>,
     cols: u32,
     rows: u32,
     vault_known_hosts: Vec<KnownHostEntry>,
-    keychain_key: Option<crate::storage::keychain::SshKeyEntry>,
     ctx: egui::Context,
 ) -> SshSession {
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
@@ -156,11 +156,10 @@ pub fn spawn_ssh_session(
 
     let join_handle = rt.spawn(async move {
         if let Err(err) = run_ssh(
-            host,
+            target,
             cols,
             rows,
             vault_known_hosts,
-            keychain_key,
             cmd_rx,
             evt_tx.clone(),
             ctx.clone(),
@@ -457,28 +456,82 @@ async fn connect_tcp_with_timeout(
         .with_context(|| format!("TCP connection failed to {addr}"))
 }
 
+/// An authenticated session together with the jump sessions its transport runs through.
+pub(crate) struct Connection {
+    session: Handle<ClientHandler>,
+    _jumps: Vec<Handle<ClientHandler>>,
+}
+
+impl std::ops::Deref for Connection {
+    type Target = Handle<ClientHandler>;
+    fn deref(&self) -> &Self::Target {
+        &self.session
+    }
+}
+
+impl std::ops::DerefMut for Connection {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.session
+    }
+}
+
+/// Connects to `target` through each of its jump hosts, verifying every host key on the way.
 pub(crate) async fn connect_authenticated(
-    host: &Host,
+    target: &ConnectTarget,
     vault_known_hosts: Vec<KnownHostEntry>,
-    keychain_key: Option<&crate::storage::keychain::SshKeyEntry>,
+    evt_tx: &mpsc::Sender<SshEvent>,
+    ctx: &egui::Context,
+) -> Result<Connection> {
+    let mut jumps: Vec<Handle<ClientHandler>> = Vec::new();
+    for hop in &target.jumps {
+        let session = connect_hop(hop, jumps.last(), &vault_known_hosts, evt_tx, ctx)
+            .await
+            .with_context(|| format!("Jump host \"{}\" failed", hop.host.label))?;
+        jumps.push(session);
+    }
+    let session = connect_hop(&target.hop, jumps.last(), &vault_known_hosts, evt_tx, ctx).await?;
+    Ok(Connection {
+        session,
+        _jumps: jumps,
+    })
+}
+
+async fn connect_hop(
+    hop: &Hop,
+    via: Option<&Handle<ClientHandler>>,
+    vault_known_hosts: &[KnownHostEntry],
     evt_tx: &mpsc::Sender<SshEvent>,
     ctx: &egui::Context,
 ) -> Result<Handle<ClientHandler>> {
+    let host = &hop.host;
     let config = Arc::new(ssh_client_config());
     let addr = format!("{}:{}", host.hostname, host.port);
     let handler = ClientHandler {
         host: host.hostname.clone(),
         port: host.port,
-        vault_known_hosts,
+        vault_known_hosts: vault_known_hosts.to_vec(),
         evt_tx: evt_tx.clone(),
         ctx: ctx.clone(),
     };
-    let stream = connect_tcp_with_timeout(&addr, CONNECT_TIMEOUT).await?;
-    let mut session = client::connect_stream(config, stream, handler)
-        .await
-        .with_context(|| format!("SSH handshake failed to {addr}"))?;
+    let connected = if let Some(via) = via {
+        let open = via.channel_open_direct_tcpip(
+            host.hostname.as_str(),
+            u32::from(host.port),
+            "127.0.0.1",
+            0,
+        );
+        let channel = tokio::time::timeout(CONNECT_TIMEOUT, open)
+            .await
+            .map_err(|_| anyhow::anyhow!("Timed out reaching {addr} through the jump host"))?
+            .with_context(|| format!("The jump host could not reach {addr}"))?;
+        client::connect_stream(config, channel.into_stream(), handler).await
+    } else {
+        let stream = connect_tcp_with_timeout(&addr, CONNECT_TIMEOUT).await?;
+        client::connect_stream(config, stream, handler).await
+    };
+    let mut session = connected.with_context(|| format!("SSH handshake failed to {addr}"))?;
 
-    if !authenticate(&mut session, host, keychain_key, evt_tx, ctx).await? {
+    if !authenticate(&mut session, host, hop.key.as_ref(), evt_tx, ctx).await? {
         anyhow::bail!("SSH authentication failed for {}@{addr}", host.username);
     }
 
@@ -487,23 +540,16 @@ pub(crate) async fn connect_authenticated(
 
 #[allow(clippy::too_many_arguments)]
 async fn run_ssh(
-    host: Host,
+    target: Result<ConnectTarget>,
     cols: u32,
     rows: u32,
     vault_known_hosts: Vec<KnownHostEntry>,
-    keychain_key: Option<crate::storage::keychain::SshKeyEntry>,
     mut cmd_rx: mpsc::UnboundedReceiver<SshCommand>,
     evt_tx: mpsc::Sender<SshEvent>,
     ctx: egui::Context,
 ) -> Result<()> {
-    let mut session = connect_authenticated(
-        &host,
-        vault_known_hosts,
-        keychain_key.as_ref(),
-        &evt_tx,
-        &ctx,
-    )
-    .await?;
+    let target = target?;
+    let mut session = connect_authenticated(&target, vault_known_hosts, &evt_tx, &ctx).await?;
 
     let mut channel = session.channel_open_session().await?;
     channel
@@ -515,7 +561,7 @@ async fn run_ssh(
     ctx.request_repaint();
     let mut last_repaint = std::time::Instant::now() - REPAINT_COALESCE_INTERVAL;
 
-    if should_detect_remote_os(host.os)
+    if should_detect_remote_os(target.hop.host.os)
         && let Some(os) = detect_remote_os(&mut session).await
     {
         let _ = evt_tx.send(SshEvent::OsDetected(os)).await;
@@ -632,9 +678,163 @@ pub fn parse_os_release(output: &str) -> OsKind {
     }
 }
 
+/// In-process SSH servers for end-to-end tests.
+#[cfg(test)]
+pub(crate) mod test_server {
+    use super::*;
+    use russh::server::{self, Auth, ChannelOpenHandle, Msg, Session};
+    use russh::{Channel, ChannelOpenFailure};
+    use std::sync::Mutex;
+
+    pub const PASSWORD: &str = "test-password";
+
+    #[derive(Clone, Default)]
+    pub struct TestServer {
+        /// Every `host:port` this server was asked to open a direct-tcpip channel to.
+        pub tunneled: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl server::Handler for TestServer {
+        type Error = russh::Error;
+
+        async fn auth_password(&mut self, _: &str, password: &str) -> Result<Auth, Self::Error> {
+            Ok(if password == PASSWORD {
+                Auth::Accept
+            } else {
+                Auth::reject()
+            })
+        }
+
+        async fn channel_open_direct_tcpip(
+            &mut self,
+            channel: Channel<Msg>,
+            host: &str,
+            port: u32,
+            _: &str,
+            _: u32,
+            reply: ChannelOpenHandle,
+            _: &mut Session,
+        ) -> Result<(), Self::Error> {
+            let addr = format!("{host}:{port}");
+            self.tunneled.lock().unwrap().push(addr.clone());
+            match tokio::net::TcpStream::connect(addr).await {
+                Ok(mut tcp) => {
+                    reply.accept().await;
+                    tokio::spawn(async move {
+                        let mut stream = channel.into_stream();
+                        let _ = tokio::io::copy_bidirectional(&mut stream, &mut tcp).await;
+                    });
+                }
+                Err(_) => reply.reject(ChannelOpenFailure::ConnectFailed).await,
+            }
+            Ok(())
+        }
+    }
+
+    /// Starts a server on a random local port and returns a host pointing at it.
+    pub async fn start(label: &str) -> (Host, TestServer) {
+        let key =
+            russh::keys::PrivateKey::random(&mut rand::rng(), russh::keys::Algorithm::Ed25519)
+                .unwrap();
+        let config = Arc::new(server::Config {
+            keys: vec![key],
+            ..Default::default()
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut host = Host::new(label, "127.0.0.1", "tester");
+        host.port = listener.local_addr().unwrap().port();
+        host.auth = AuthMethod::Password;
+        host.password = Some(PASSWORD.to_string());
+        let server = TestServer::default();
+        let handler = server.clone();
+        tokio::spawn(async move {
+            while let Ok((tcp, _)) = listener.accept().await {
+                let (config, handler) = (config.clone(), handler.clone());
+                tokio::spawn(async move {
+                    if let Ok(session) = server::run_stream(config, tcp, handler).await {
+                        let _ = session.await;
+                    }
+                });
+            }
+        });
+        (host, server)
+    }
+
+    /// Answers host key prompts with `decision`, returning the ports that were asked about.
+    pub fn answer_host_keys(
+        mut evt_rx: mpsc::Receiver<SshEvent>,
+        decision: HostKeyDecision,
+    ) -> Arc<Mutex<Vec<u16>>> {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let log = asked.clone();
+        tokio::spawn(async move {
+            while let Some(evt) = evt_rx.recv().await {
+                if let SshEvent::HostKeyVerification(prompt, reply) = evt {
+                    log.lock().unwrap().push(prompt.port);
+                    let _ = reply.lock().unwrap().take().unwrap().send(decision);
+                }
+            }
+        });
+        asked
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn direct(host: Host) -> Hop {
+        Hop { host, key: None }
+    }
+
+    #[tokio::test]
+    async fn connects_through_two_jumps_verifying_every_host_key() {
+        let (first, first_srv) = test_server::start("first").await;
+        let (second, second_srv) = test_server::start("second").await;
+        let (last, last_srv) = test_server::start("last").await;
+        let ports = [first.port, second.port, last.port];
+        let target = ConnectTarget {
+            jumps: vec![direct(first), direct(second)],
+            hop: direct(last),
+        };
+        let (evt_tx, evt_rx) = mpsc::channel(16);
+        let asked = test_server::answer_host_keys(evt_rx, HostKeyDecision::AllowOnce);
+        let ctx = egui::Context::default();
+
+        let session = connect_authenticated(&target, Vec::new(), &evt_tx, &ctx)
+            .await
+            .unwrap();
+        assert!(!session.is_closed());
+        assert_eq!(*asked.lock().unwrap(), ports);
+        assert_eq!(
+            *first_srv.tunneled.lock().unwrap(),
+            [format!("127.0.0.1:{}", ports[1])]
+        );
+        assert_eq!(
+            *second_srv.tunneled.lock().unwrap(),
+            [format!("127.0.0.1:{}", ports[2])]
+        );
+        assert!(last_srv.tunneled.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn rejecting_a_jump_host_key_never_reaches_the_target() {
+        let (jump, jump_srv) = test_server::start("jump").await;
+        let (last, _) = test_server::start("last").await;
+        let jump_port = jump.port;
+        let target = ConnectTarget {
+            jumps: vec![direct(jump)],
+            hop: direct(last),
+        };
+        let (evt_tx, evt_rx) = mpsc::channel(16);
+        let asked = test_server::answer_host_keys(evt_rx, HostKeyDecision::Cancel);
+        let ctx = egui::Context::default();
+
+        let result = connect_authenticated(&target, Vec::new(), &evt_tx, &ctx).await;
+        assert!(result.is_err());
+        assert_eq!(*asked.lock().unwrap(), [jump_port]);
+        assert!(jump_srv.tunneled.lock().unwrap().is_empty());
+    }
 
     #[test]
     fn detects_debian_and_nixos_from_os_release() {

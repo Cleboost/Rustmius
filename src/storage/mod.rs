@@ -1,4 +1,5 @@
 pub mod gist_sync;
+pub mod jump;
 pub mod keychain;
 pub mod known_hosts;
 pub mod local_vault;
@@ -23,6 +24,18 @@ pub enum AuthMethod {
     PrivateKey { path: String },
     Keychain { key_id: Uuid },
     Agent,
+}
+
+/// The host to connect through before reaching another one.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum JumpHost {
+    Saved {
+        host_id: Uuid,
+    },
+    /// An OpenSSH `ProxyJump` value: comma-separated aliases or `[user@]host[:port]`.
+    Spec {
+        spec: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -66,6 +79,8 @@ pub struct Host {
     pub ssh_config_alias: Option<String>,
     #[serde(default)]
     pub os: OsKind,
+    #[serde(default)]
+    pub jump: Option<JumpHost>,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -95,6 +110,7 @@ impl Host {
             source: HostSource::Manual,
             ssh_config_alias: None,
             os: OsKind::Unknown,
+            jump: None,
             updated_at: Utc::now(),
         }
     }

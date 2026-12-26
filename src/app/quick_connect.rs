@@ -1,4 +1,5 @@
 use crate::storage::Host;
+use crate::storage::jump::from_config_value;
 
 pub(super) fn parse_quick_connect(input: &str) -> Option<Host> {
     let parts: Vec<&str> = input.split_whitespace().collect();
@@ -6,6 +7,7 @@ pub(super) fn parse_quick_connect(input: &str) -> Option<Host> {
     let mut port: u16 = 22;
     let mut identity: Option<String> = None;
     let mut login_user: Option<String> = None;
+    let mut jump: Option<String> = None;
     let mut i = 0;
 
     while i < parts.len() {
@@ -45,10 +47,13 @@ pub(super) fn parse_quick_connect(input: &str) -> Option<Host> {
             login_user = Some(val);
             continue;
         }
+        if let Some(val) = take_arg("-J", &mut i) {
+            jump = Some(val);
+            continue;
+        }
         if matches!(
             tok,
-            "-J" | "-o"
-                | "-F"
+            "-o" | "-F"
                 | "-W"
                 | "-L"
                 | "-R"
@@ -82,6 +87,7 @@ pub(super) fn parse_quick_connect(input: &str) -> Option<Host> {
     };
     let mut host = Host::new(hostname.clone(), hostname, user);
     host.port = port;
+    host.jump = jump.as_deref().and_then(from_config_value);
     if let Some(path) = identity {
         host.auth = crate::storage::AuthMethod::PrivateKey { path };
     }

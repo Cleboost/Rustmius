@@ -1,7 +1,7 @@
 //! Right-hand side drawer for creating/editing an SSH host.
 
 use crate::i18n::Language;
-use crate::storage::{AuthMethod, Host, HostSource, OsKind};
+use crate::storage::{AuthMethod, Host, HostSource, JumpHost, OsKind};
 use crate::ui::components::badge::paint_icon_tile;
 use crate::ui::components::button::{ButtonVariant, button_enabled};
 use crate::ui::components::card::section_card;
@@ -28,6 +28,7 @@ pub struct HostModalState {
     pub source: HostSource,
     pub ssh_config_alias: Option<String>,
     pub os: OsKind,
+    pub jump: Option<JumpHost>,
 }
 
 impl HostModalState {
@@ -46,6 +47,7 @@ impl HostModalState {
             source: HostSource::Manual,
             ssh_config_alias: None,
             os: OsKind::Unknown,
+            jump: None,
         }
     }
 
@@ -70,6 +72,7 @@ impl HostModalState {
             source: host.source.clone(),
             ssh_config_alias: host.ssh_config_alias.clone(),
             os: host.os,
+            jump: host.jump.clone(),
         }
     }
 
@@ -111,6 +114,7 @@ impl HostModalState {
             source: self.source.clone(),
             ssh_config_alias: self.ssh_config_alias.clone(),
             os: self.os,
+            jump: self.jump.clone(),
             updated_at: Utc::now(),
         }
     }
@@ -127,6 +131,7 @@ pub fn render_host_panel(
     ui: &mut Ui,
     state: &mut HostModalState,
     keychain_keys: &[crate::storage::keychain::SshKeyEntry],
+    hosts: &[Host],
     _lang: Language,
 ) -> HostModalAction {
     let mut action = HostModalAction::None;
@@ -173,6 +178,33 @@ pub fn render_host_panel(
                     TextField::new("panel_label", &mut state.label)
                         .hint(&t!("panel_label_hint"))
                         .show(ui);
+                });
+
+                ui.add_space(10.0);
+
+                section_card(ui, Some(&*t!("panel_jump")), |ui| {
+                    let selected = match &state.jump {
+                        None => t!("panel_jump_none").to_string(),
+                        Some(JumpHost::Spec { spec }) => spec.clone(),
+                        Some(JumpHost::Saved { host_id }) => hosts
+                            .iter()
+                            .find(|h| h.id == *host_id)
+                            .map(|h| h.label.clone())
+                            .unwrap_or_else(|| t!("panel_jump_missing").to_string()),
+                    };
+                    egui::ComboBox::from_id_salt("host_jump_select")
+                        .width(ui.available_width())
+                        .selected_text(selected)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut state.jump, None, &*t!("panel_jump_none"));
+                            for host in hosts.iter().filter(|h| Some(h.id) != state.editing_id) {
+                                ui.selectable_value(
+                                    &mut state.jump,
+                                    Some(JumpHost::Saved { host_id: host.id }),
+                                    &host.label,
+                                );
+                            }
+                        });
                 });
 
                 ui.add_space(10.0);

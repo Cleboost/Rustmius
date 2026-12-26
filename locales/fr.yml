@@ -61,6 +61,9 @@ panel_password: "Mot de passe"
 panel_auth_auto: "Auto / Agent"
 panel_auth_password: "Mot de passe"
 panel_auth_key: "Clé"
+panel_jump: "Se connecter via"
+panel_jump_none: "Connexion directe"
+panel_jump_missing: "Hôte supprimé"
 panel_save: "Enregistrer"
 
 # Écran de connexion

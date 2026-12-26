@@ -5,6 +5,7 @@ use crate::core::sftp::{
     local_create_dir, local_delete, local_rename, spawn_sftp_session,
 };
 use crate::core::ssh::SshEvent;
+use crate::storage::jump::resolve_target;
 use crate::storage::{Host, HostSource, OsKind};
 use crate::ui::views::sftp::{
     PaneSide, PaneStatus, PanelState, ReuploadChoice, SftpDialog, SftpUiState, SftpViewAction,
@@ -154,17 +155,11 @@ impl RustmiusApp {
             "Connecting SFTP to {}@{}:{}...",
             host.username, host.hostname, host.port
         );
-        let keychain_key = match &host.auth {
-            crate::storage::AuthMethod::Keychain { key_id } => {
-                self.vault.keys.iter().find(|k| k.id == *key_id).cloned()
-            }
-            _ => None,
-        };
+        let target = resolve_target(&self.vault, &self.ghost_hosts, &host);
         let handle = spawn_sftp_session(
             self.rt.handle(),
-            host.clone(),
+            target,
             self.vault.known_hosts.clone(),
-            keychain_key,
             ctx.clone(),
         );
         let pane = self.sftp.pane_mut(side);

@@ -7,6 +7,7 @@ use crate::core::serial::{SerialConfig, SerialEvent, SerialSession, spawn_serial
 use crate::core::ssh::{SshCommand, SshEvent, SshSession, spawn_ssh_session};
 use crate::core::terminal::{TermEvent, TerminalState};
 use crate::storage::gist_sync::{SyncConfig, load_sync_config};
+use crate::storage::jump::resolve_target;
 use crate::storage::known_hosts::KnownHostEntry;
 use crate::storage::local_vault::{self, OpenVault, OsKeyring, VaultKey};
 use crate::storage::ssh_config::{find_unimported_ssh_hosts, import_ssh_config_into_vault};
@@ -358,19 +359,13 @@ impl RustmiusApp {
         let content_size = ctx.content_rect().size();
         let avail = egui::vec2(content_size.x, (content_size.y - 40.0).max(100.0));
         let (cols, rows) = estimate_terminal_grid(ctx, self.app_settings.text_size, avail);
-        let keychain_key = match &host.auth {
-            crate::storage::AuthMethod::Keychain { key_id } => {
-                self.vault.keys.iter().find(|k| k.id == *key_id).cloned()
-            }
-            _ => None,
-        };
+        let target = resolve_target(&self.vault, &self.ghost_hosts, &host);
         let ssh = spawn_ssh_session(
             self.rt.handle(),
-            host.clone(),
+            target,
             cols as u32,
             rows as u32,
             self.vault.known_hosts.clone(),
-            keychain_key,
             ctx.clone(),
         );
         let initial_log = format!(
@@ -1401,8 +1396,13 @@ impl eframe::App for RustmiusApp {
             324.0,
             |ui| {
                 if let Some(m) = &mut self.modal {
-                    panel_action =
-                        render_host_panel(ui, m, &self.vault.keys, self.app_settings.language);
+                    panel_action = render_host_panel(
+                        ui,
+                        m,
+                        &self.vault.keys,
+                        &self.vault.hosts,
+                        self.app_settings.language,
+                    );
                 }
             },
         );
@@ -1846,6 +1846,10 @@ mod tests {
         assert_eq!(host.hostname, "10.0.0.5");
         assert_eq!(host.username, "deploy");
         assert_eq!(host.port, 2222);
+        assert_eq!(
+            host.jump,
+            crate::storage::jump::from_config_value("bastion.example.com")
+        );
         assert_eq!(
             host.auth,
             AuthMethod::PrivateKey {
