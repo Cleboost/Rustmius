@@ -7,8 +7,8 @@ use egui::{
     StrokeKind, Ui, pos2, vec2,
 };
 
-pub const CARD_HEIGHT: f32 = 54.0;
-pub const CARD_CORNER_RADIUS: u8 = 10;
+pub const CARD_HEIGHT: f32 = 64.0;
+pub const CARD_CORNER_RADIUS: u8 = 12;
 
 pub struct CardActionsResponse {
     pub edit_clicked: bool,
@@ -110,7 +110,20 @@ pub fn choice_card(ui: &mut Ui, accent: Color32, glyph: &str, title: &str, subti
     resp.clicked()
 }
 
-/// Paints the flat card surface modeled on SSH key cards (no drop shadow underneath).
+/// One line of text cut with an ellipsis at `max_w`.
+fn elided(
+    painter: &Painter,
+    text: &str,
+    font: egui::FontId,
+    color: Color32,
+    max_w: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(max_w);
+    painter.layout_job(job)
+}
+
+/// Paints the card surface: a soft shadow lifts it on light, a lighter fill on dark.
 pub fn paint_card_frame(painter: &Painter, rect: Rect, hovered: bool, selected: bool) {
     let fill = if hovered {
         theme::card_hover()
@@ -120,10 +133,19 @@ pub fn paint_card_frame(painter: &Painter, rect: Rect, hovered: bool, selected: 
     let stroke = if selected {
         Stroke::new(1.5_f32, theme::accent())
     } else if hovered {
-        Stroke::new(1.0_f32, theme::shade(36))
+        Stroke::new(1.0_f32, theme::shade(28))
     } else {
-        Stroke::new(1.0_f32, theme::separator())
+        Stroke::new(1.0_f32, theme::shade(12))
     };
+    if !theme::is_dark() {
+        let shadow = egui::epaint::Shadow {
+            offset: [0, if hovered { 3 } else { 1 }],
+            blur: if hovered { 12 } else { 4 },
+            spread: 0,
+            color: Color32::from_black_alpha(if hovered { 26 } else { 16 }),
+        };
+        painter.add(shadow.as_shape(rect, CornerRadius::same(CARD_CORNER_RADIUS)));
+    }
     painter.rect(
         rect,
         CornerRadius::same(CARD_CORNER_RADIUS),
@@ -157,9 +179,9 @@ pub fn render_item_card(
 
     paint_card_frame(ui.painter(), rect, card_resp.hovered(), selected);
 
-    let badge_size = 36.0;
+    let badge_size = 40.0;
     let badge = Rect::from_min_size(
-        pos2(rect.left() + 10.0, rect.center().y - badge_size * 0.5),
+        pos2(rect.left() + 12.0, rect.center().y - badge_size * 0.5),
         vec2(badge_size, badge_size),
     );
     paint_icon(ui.painter(), badge);
@@ -179,24 +201,26 @@ pub fn render_item_card(
     };
     let max_w = (rect.right() - tx - right_pad).max(40.0);
 
-    let label = ui.painter().layout(
-        title.to_string(),
-        theme::medium(13.0),
-        theme::text_sidebar(),
+    let label = elided(
+        ui.painter(),
+        title,
+        theme::semibold(13.5),
+        theme::text_primary(),
         max_w,
     );
-    ui.painter().galley(
-        pos2(tx, rect.center().y - 16.0),
-        label,
-        theme::text_sidebar(),
-    );
-    ui.painter().text(
-        pos2(tx, rect.center().y + 9.0),
-        Align2::LEFT_CENTER,
+    let detail = elided(
+        ui.painter(),
         subtitle,
-        theme::regular(11.5),
+        theme::regular(12.0),
         theme::text_muted(),
+        max_w,
     );
+    let top = rect.center().y - (label.size().y + 3.0 + detail.size().y) * 0.5;
+    let detail_y = top + label.size().y + 3.0;
+    ui.painter()
+        .galley(pos2(tx, top), label, theme::text_primary());
+    ui.painter()
+        .galley(pos2(tx, detail_y), detail, theme::text_muted());
 
     let actions = if show_edit {
         render_card_actions(

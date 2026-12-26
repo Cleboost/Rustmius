@@ -260,7 +260,10 @@ mod tests {
         };
         let target = ConnectTarget {
             jumps: Vec::new(),
-            hop: Hop { host, key: None },
+            hop: Hop {
+                host,
+                keys: Vec::new(),
+            },
         };
         let rt = tokio::runtime::Handle::current();
         let mut handle = spawn_forward(&rt, Ok(target), rule, Vec::new(), Default::default());

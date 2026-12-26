@@ -51,6 +51,29 @@ impl PendingHost {
         }
     }
 
+    fn fill_from(&mut self, later: PendingHost) {
+        if !self.seen_hostname && later.seen_hostname {
+            self.host.hostname = later.host.hostname.clone();
+            self.seen_hostname = true;
+        }
+        if !self.seen_user && later.seen_user {
+            self.host.username = later.host.username.clone();
+            self.seen_user = true;
+        }
+        if !self.seen_port && later.seen_port {
+            self.host.port = later.host.port;
+            self.seen_port = true;
+        }
+        if !self.seen_identity && later.seen_identity {
+            self.host.auth = later.host.auth.clone();
+            self.seen_identity = true;
+        }
+        if !self.seen_jump && later.seen_jump {
+            self.host.jump = later.host.jump.clone();
+            self.seen_jump = true;
+        }
+    }
+
     fn apply_defaults(&mut self, defaults: &GlobalDefaults) {
         if !self.seen_user
             && let Some(u) = &defaults.user
@@ -276,7 +299,16 @@ fn parse_ssh_config_with_base(content: &str, base_dir: Option<&Path>, depth: u8)
 
     flush(&mut current, &mut pending_all);
 
-    pending_all
+    // A host may be split over several blocks; like OpenSSH, the first value of each wins.
+    let mut merged: Vec<PendingHost> = Vec::new();
+    for p in pending_all {
+        match merged.iter_mut().find(|m| m.host.label == p.host.label) {
+            Some(first) => first.fill_from(p),
+            None => merged.push(p),
+        }
+    }
+
+    merged
         .into_iter()
         .map(|mut p| {
             p.apply_defaults(&defaults);
@@ -289,6 +321,27 @@ fn whoami_fallback() -> String {
     std::env::var("USER")
         .or_else(|_| std::env::var("USERNAME"))
         .unwrap_or_else(|_| "root".to_string())
+}
+
+/// Key files that `~/.ssh/config` names for the address or alias of `host`.
+pub fn identity_files_for(host: &Host) -> Vec<String> {
+    identity_files_in(&find_unimported_ssh_hosts(&Vault::new()), host)
+}
+
+fn identity_files_in(config: &[Host], host: &Host) -> Vec<String> {
+    let mut files = Vec::new();
+    for entry in config {
+        let same = entry.hostname.eq_ignore_ascii_case(&host.hostname)
+            || entry.label == host.hostname
+            || host.ssh_config_alias.as_deref() == Some(entry.label.as_str());
+        if same
+            && let AuthMethod::PrivateKey { path } = &entry.auth
+            && !files.contains(path)
+        {
+            files.push(path.clone());
+        }
+    }
+    files
 }
 
 /// Filters parsed SSH config hosts to those whose alias is not yet in `vault`.
@@ -348,6 +401,20 @@ mod tests {
         assert_eq!(jump("a"), from_config_value("bastion,me@b:2222"));
         assert_eq!(jump("bastion"), None);
         assert_eq!(jump("c"), from_config_value("bastion"));
+    }
+
+    #[test]
+    fn finds_the_key_of_a_host_split_over_several_blocks() {
+        let config = parse_ssh_config(
+            "Host pi\n HostName 10.0.0.5\nHost home\n HostName 10.0.0.5\nHost away\n HostName 100.1.2.3\nHost home away\n User me\n IdentityFile ~/.ssh/home_key\n",
+        );
+        assert_eq!(config.len(), 3);
+        for address in ["10.0.0.5", "100.1.2.3", "home"] {
+            let host = Host::new("Raspberry", address, "me");
+            assert_eq!(identity_files_in(&config, &host), ["~/.ssh/home_key"]);
+        }
+        let other = Host::new("Other", "10.0.0.6", "me");
+        assert!(identity_files_in(&config, &other).is_empty());
     }
 
     #[test]

@@ -30,7 +30,7 @@ cargo run
 ```
 
 El último comando compila la app y la pone en `/Applications`; si ya hay un `Rustmius.app` ahí, lo
-reemplaza. **Nunca se ha ejecutado en una Mac**, así que puede necesitar arreglos.
+reemplaza. Probado en macOS 27 con Apple Silicon.
 
 Revisar:
 

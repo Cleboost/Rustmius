@@ -90,10 +90,8 @@ if command -v dpkg-shlibdeps >/dev/null 2>&1; then
     DEPENDS="$(sed -E 's/^shlibs:Depends=//' "$SHLIB_DIR/out" | head -n1)"
     rm -rf "$SHLIB_DIR"
 fi
-# Fallback if shlibdeps is unavailable.
-if [[ -z "$DEPENDS" ]]; then
-    DEPENDS="libc6, libxkbcommon0, libgl1, libx11-6, libwayland-client0"
-fi
+# The window and OpenGL libraries are loaded at run time, so shlibdeps never sees them.
+DEPENDS="${DEPENDS:-libc6}, libxkbcommon0, libgl1, libx11-6, libwayland-client0"
 echo ">> Depends: $DEPENDS"
 
 # Control file.

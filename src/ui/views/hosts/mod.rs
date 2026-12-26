@@ -107,6 +107,16 @@ fn vertical_gradient(painter: &Painter, rect: Rect, radius: f32, top: Color32, b
     painter.add(Shape::mesh(mesh));
 }
 
+/// `user@host`, with the port only when it is not the default.
+fn host_address(host: &Host) -> String {
+    let address = format!("{}@{}", host.username, host.hostname);
+    if host.port == 22 {
+        address
+    } else {
+        format!("{address}:{}", host.port)
+    }
+}
+
 fn single_line_input(
     ui: &mut Ui,
     rect: Rect,
@@ -152,19 +162,19 @@ fn render_header(
 ) -> (Rect, Rect, Rect, Rect) {
     let painter = ui.painter_at(area);
     let header = Rect::from_min_size(area.min, vec2(area.width(), theme::HEADER_H));
-    painter.rect_filled(header, 0.0, theme::light(46));
-    painter.hline(
-        header.x_range(),
-        header.bottom() - 0.5,
-        Stroke::new(1.0_f32, theme::separator()),
-    );
 
     let (l, r, t) = (area.left(), area.right(), area.top());
 
     // --- Quick connect bar
-    let qc = Rect::from_min_max(pos2(l + 9.0, t + 8.0), pos2(r - 8.0, t + 46.0));
-    painter.rect_filled(qc, CornerRadius::same(6), theme::shade(14));
-    let connect = Rect::from_min_max(pos2(r - 86.0, t + 14.0), pos2(r - 11.0, t + 40.0));
+    let qc = Rect::from_min_max(pos2(l + 20.0, t + 14.0), pos2(r - 20.0, t + 54.0));
+    painter.rect(
+        qc,
+        CornerRadius::same(theme::RADIUS_LG),
+        theme::input_bg(),
+        Stroke::new(1.0_f32, theme::shade(24)),
+        StrokeKind::Inside,
+    );
+    let connect = Rect::from_min_max(pos2(r - 107.0, t + 19.0), pos2(r - 25.0, t + 49.0));
     let enabled = !quick_connect.trim().is_empty();
     let mut cresp = ui.interact(
         connect,
@@ -185,7 +195,7 @@ fn render_header(
     } else {
         theme::shade(22)
     };
-    painter.rect_filled(connect, CornerRadius::same(5), cfill);
+    painter.rect_filled(connect, CornerRadius::same(6), cfill);
     painter.text(
         connect.center(),
         Align2::CENTER_CENTER,
@@ -197,8 +207,16 @@ fn render_header(
             theme::text_disabled()
         },
     );
+    icons::paint(
+        &painter,
+        pos2(qc.left() + 21.0, qc.center().y),
+        regular::TERMINAL_WINDOW,
+        16.0,
+        theme::text_placeholder(),
+        IconStyle::Regular,
+    );
     let input_rect = Rect::from_min_max(
-        pos2(qc.left() + 13.0, qc.top()),
+        pos2(qc.left() + 38.0, qc.top()),
         pos2(connect.left() - 8.0, qc.bottom()),
     );
     let qresp = single_line_input(
@@ -208,19 +226,27 @@ fn render_header(
         &t!("quick_connect_hint"),
         "quick_connect",
     );
+    if qresp.has_focus() {
+        painter.rect_stroke(
+            qc,
+            CornerRadius::same(theme::RADIUS_LG),
+            Stroke::new(1.5_f32, theme::focus_ring()),
+            StrokeKind::Inside,
+        );
+    }
     let submitted = qresp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
     if enabled && (cresp.clicked() || submitted) {
         *action = HostGridAction::QuickConnect(quick_connect.trim().to_string());
     }
 
     // --- Toolbar
-    let cy = t + 79.5;
-    let btn_h = 30.0;
+    let cy = t + 82.0;
+    let btn_h = 32.0;
 
     let split = crate::ui::components::split_button::render_split_button(
         ui,
         "tb_new_host",
-        pos2(l + 13.0, cy - btn_h / 2.0),
+        pos2(l + 20.0, cy - btn_h / 2.0),
         btn_h,
         &t!("new_host"),
         new_host_menu_open,
@@ -280,7 +306,7 @@ fn render_header(
     }
 
     // Right-aligned view toggles
-    let view_btn_rect = Rect::from_center_size(pos2(r - 103.0, cy), vec2(30.0, 30.0));
+    let view_btn_rect = Rect::from_center_size(pos2(r - 72.0, cy), vec2(32.0, 32.0));
     let vresp = ui
         .interact(view_btn_rect, ui.scope_id().with("tb_grid"), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -310,23 +336,7 @@ fn render_header(
         }
     }
 
-    let tags_rect = Rect::from_center_size(pos2(r - 65.0, cy), vec2(30.0, 30.0));
-    let tresp = ui
-        .interact(tags_rect, ui.scope_id().with("tb_tags"), Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    if tresp.hovered() {
-        painter.rect_filled(tags_rect, CornerRadius::same(6), theme::shade(12));
-    }
-    icons::paint(
-        &painter,
-        tags_rect.center(),
-        fill::TAG,
-        15.0,
-        theme::icon(),
-        IconStyle::Fill,
-    );
-
-    let sort_btn_rect = Rect::from_center_size(pos2(r - 27.0, cy), vec2(30.0, 30.0));
+    let sort_btn_rect = Rect::from_center_size(pos2(r - 36.0, cy), vec2(32.0, 32.0));
     let sresp = ui
         .interact(sort_btn_rect, ui.scope_id().with("tb_sort"), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -340,10 +350,10 @@ fn render_header(
     icons::paint(
         &painter,
         sort_btn_rect.center(),
-        fill::CALENDAR,
-        15.0,
+        regular::SORT,
+        16.0,
         theme::icon(),
-        IconStyle::Fill,
+        IconStyle::Regular,
     );
     if sresp.clicked() {
         *sort_menu_open = !*sort_menu_open;
@@ -495,12 +505,12 @@ fn render_cards(
         hosts.sort_by(|a, b| cmp_hosts(a, b, sort_mode));
     }
 
-    let inner = area.shrink2(vec2(13.0, 0.0));
+    let inner = area.shrink2(vec2(20.0, 0.0));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(&mut child, |ui| {
-            ui.add_space(18.0);
+            ui.add_space(14.0);
             ui.label(
                 RichText::new(&*t!("hosts_heading"))
                     .font(theme::semibold(14.0))
@@ -570,7 +580,7 @@ fn render_cards(
                     ("host_card", host.id),
                     rect,
                     &host.label,
-                    &format!("ssh, {}", host.username),
+                    &host_address(host),
                     selected,
                     true,
                     false,
@@ -763,7 +773,7 @@ fn render_cards(
                     let max_w = (import_rect.left() - tx - 8.0).max(40.0);
                     let label = painter.layout(
                         host.label.clone(),
-                        theme::semibold(14.0),
+                        theme::semibold(13.5),
                         theme::text_muted(),
                         max_w,
                     );
@@ -771,7 +781,7 @@ fn render_cards(
                     painter.text(
                         pos2(tx, rect.center().y + 10.0),
                         Align2::LEFT_CENTER,
-                        format!("ssh, {}@{}", host.username, host.hostname),
+                        host_address(host),
                         theme::regular(11.5),
                         theme::text_placeholder(),
                     );

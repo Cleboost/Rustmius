@@ -80,11 +80,21 @@ jobs:
           if [ "${{ runner.os }}" != "Windows" ]; then strip "${{ matrix.bin_name }}" || true; fi
           mv "${{ matrix.bin_name }}" "${{ matrix.artifact_name }}"
 
+      - name: Package Rustmius.app
+        if: runner.os == 'macOS'
+        env:
+          RUSTMIUS_BIN: target/${{ matrix.target }}/release/${{ matrix.artifact_name }}
+        run: |
+          ./packages/macos/install.sh dist
+          ditto -c -k --keepParent dist/Rustmius.app "$RUSTMIUS_BIN.app.zip"
+
       - name: Upload binary artifact
         uses: actions/upload-artifact@v7
         with:
           name: binary-${{ matrix.name }}
-          path: target/${{ matrix.target }}/release/${{ matrix.artifact_name }}
+          path: |
+            target/${{ matrix.target }}/release/${{ matrix.artifact_name }}
+            target/${{ matrix.target }}/release/${{ matrix.artifact_name }}.app.zip
 
   deb:
     name: Build .deb (Debian/Ubuntu, ${{ matrix.arch }})

@@ -8,6 +8,7 @@ use anyhow::{Context, Result};
 use russh::client::{self, Handle};
 use russh::keys::{PrivateKeyWithHashAlg, load_secret_key};
 use russh::{ChannelMsg, Disconnect};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::mpsc;
@@ -223,11 +224,38 @@ pub fn expand_tilde(path: &str) -> PathBuf {
     PathBuf::from(path)
 }
 
+/// OpenSSH servers hang up on the sixth failed attempt, and one is kept for the password.
+// ponytail: keys past the fifth are never tried; reconnect per batch if that becomes a problem.
+const MAX_AUTO_KEYS: usize = 5;
+
+/// Whether automatic login may still offer this key: not offered before and within the limit.
+fn may_offer(tried: &mut HashSet<String>, key: &russh::keys::PublicKey) -> bool {
+    tried.len() < MAX_AUTO_KEYS
+        && tried.insert(key.fingerprint(russh::keys::HashAlg::Sha256).to_string())
+}
+
+/// Offers one key during automatic login. A refused key is not an error.
+async fn try_key(
+    session: &mut Handle<ClientHandler>,
+    username: &str,
+    key: russh::keys::PrivateKey,
+    tried: &mut HashSet<String>,
+) -> Result<bool> {
+    if !may_offer(tried, key.public_key()) {
+        return Ok(false);
+    }
+    let hash_alg = session.best_supported_rsa_hash().await?.flatten();
+    let key = PrivateKeyWithHashAlg::new(Arc::new(key), hash_alg);
+    let res = session.authenticate_publickey(username, key).await?;
+    Ok(res.success())
+}
+
 #[cfg(unix)]
 async fn try_agent_auth<S>(
     session: &mut Handle<ClientHandler>,
     username: &str,
     agent: &mut russh::keys::agent::client::AgentClient<S>,
+    tried: &mut HashSet<String>,
 ) -> Result<bool>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
@@ -237,6 +265,9 @@ where
     };
     let hash_alg = session.best_supported_rsa_hash().await?.flatten();
     for pubkey in identities {
+        if !may_offer(tried, &pubkey.public_key()) {
+            continue;
+        }
         if let Ok(res) = session
             .authenticate_publickey_with(
                 username,
@@ -307,33 +338,41 @@ async fn load_key_with_passphrase(
     }
 }
 
+/// Uses the saved password, or asks for one when there is none.
+async fn authenticate_password(
+    session: &mut Handle<ClientHandler>,
+    host: &Host,
+    evt_tx: &mpsc::Sender<SshEvent>,
+    ctx: &Repaint,
+) -> Result<bool> {
+    let password = if needs_password_prompt(host.password.as_deref()) {
+        let prompt = CredentialPrompt {
+            host: host.hostname.clone(),
+            username: host.username.clone(),
+            kind: CredentialKind::Password,
+        };
+        let Some(pw) = request_credential(evt_tx, ctx, prompt).await else {
+            return Ok(false);
+        };
+        pw
+    } else {
+        host.password.clone().unwrap_or_default()
+    };
+    let res = session
+        .authenticate_password(&host.username, &password)
+        .await?;
+    Ok(res.success())
+}
+
 async fn authenticate(
     session: &mut Handle<ClientHandler>,
     host: &Host,
-    keychain_key: Option<&crate::storage::keychain::SshKeyEntry>,
+    keychain_keys: &[crate::storage::keychain::SshKeyEntry],
     evt_tx: &mpsc::Sender<SshEvent>,
     ctx: &Repaint,
 ) -> Result<bool> {
     match &host.auth {
-        AuthMethod::Password => {
-            let password = if needs_password_prompt(host.password.as_deref()) {
-                let prompt = CredentialPrompt {
-                    host: host.hostname.clone(),
-                    username: host.username.clone(),
-                    kind: CredentialKind::Password,
-                };
-                let Some(pw) = request_credential(evt_tx, ctx, prompt).await else {
-                    return Ok(false);
-                };
-                pw
-            } else {
-                host.password.clone().unwrap_or_default()
-            };
-            let res = session
-                .authenticate_password(&host.username, &password)
-                .await?;
-            Ok(res.success())
-        }
+        AuthMethod::Password => authenticate_password(session, host, evt_tx, ctx).await,
         AuthMethod::PrivateKey { path } => {
             let key_path = expand_tilde(path);
             let key_pair = load_key_with_passphrase(&key_path, host, evt_tx, ctx).await?;
@@ -349,7 +388,7 @@ async fn authenticate(
             Ok(res.success())
         }
         AuthMethod::Keychain { key_id } => {
-            let Some(entry) = keychain_key else {
+            let Some(entry) = keychain_keys.iter().find(|k| k.id == *key_id) else {
                 return Err(anyhow::anyhow!("Keychain key {key_id} not found in vault"));
             };
             let key_pair = match crate::storage::keychain::decode_keychain_secret_key(
@@ -386,11 +425,24 @@ async fn authenticate(
             Ok(res.success())
         }
         AuthMethod::Agent => {
-            // 1. Try system SSH agent (SSH_AUTH_SOCK) then Bitwarden SSH agent socket (Unix only)
+            let mut tried = HashSet::new();
+
+            // 1. The keys ~/.ssh/config names for this address
+            for path in crate::storage::ssh_config::identity_files_for(host) {
+                let path = expand_tilde(&path);
+                if path.exists()
+                    && let Ok(key) = load_key_with_passphrase(&path, host, evt_tx, ctx).await
+                    && try_key(session, &host.username, key, &mut tried).await?
+                {
+                    return Ok(true);
+                }
+            }
+
+            // 2. Try system SSH agent (SSH_AUTH_SOCK) then Bitwarden SSH agent socket (Unix only)
             #[cfg(unix)]
             {
                 if let Ok(mut agent) = russh::keys::agent::client::AgentClient::connect_env().await
-                    && try_agent_auth(session, &host.username, &mut agent).await?
+                    && try_agent_auth(session, &host.username, &mut agent, &mut tried).await?
                 {
                     return Ok(true);
                 }
@@ -398,40 +450,49 @@ async fn authenticate(
                 if bw_sock.exists()
                     && let Ok(mut agent) =
                         russh::keys::agent::client::AgentClient::connect_uds(&bw_sock).await
-                    && try_agent_auth(session, &host.username, &mut agent).await?
+                    && try_agent_auth(session, &host.username, &mut agent, &mut tried).await?
                 {
                     return Ok(true);
                 }
             }
 
-            // 2. Fall back to local keys in ~/.ssh/
-            let candidates = ["~/.ssh/id_ed25519", "~/.ssh/id_rsa", "~/.ssh/id_ecdsa"];
-            for candidate in candidates {
-                let key_path = expand_tilde(candidate);
-                if key_path.exists()
-                    && let Ok(key_pair) =
-                        load_key_with_passphrase(&key_path, host, evt_tx, ctx).await
+            // 3. The keys saved in the app that need no passphrase prompt
+            for entry in keychain_keys {
+                if let Ok(key) = crate::storage::keychain::decode_keychain_secret_key(
+                    &entry.private_key_pem,
+                    entry.passphrase.as_deref(),
+                ) && try_key(session, &host.username, key, &mut tried).await?
                 {
-                    let hash_alg = session.best_supported_rsa_hash().await?.flatten();
-                    if let Ok(res) = session
-                        .authenticate_publickey(
-                            &host.username,
-                            PrivateKeyWithHashAlg::new(Arc::new(key_pair), hash_alg),
-                        )
-                        .await
-                        && res.success()
-                    {
-                        return Ok(true);
-                    }
+                    return Ok(true);
                 }
             }
-            if let Some(pw) = &host.password
-                && !pw.is_empty()
-            {
-                let res = session.authenticate_password(&host.username, pw).await?;
-                return Ok(res.success());
+
+            // 4. Every key in ~/.ssh, then the standard ones that ask for a passphrase
+            let mut locked = Vec::new();
+            for found in crate::storage::keychain::discover_system_ssh_keys() {
+                match load_secret_key(&found.path, None) {
+                    Ok(key) => {
+                        if try_key(session, &host.username, key, &mut tried).await? {
+                            return Ok(true);
+                        }
+                    }
+                    Err(_) if matches!(&*found.name, "id_ed25519" | "id_rsa" | "id_ecdsa") => {
+                        locked.push(found.path);
+                    }
+                    Err(_) => {}
+                }
             }
-            Ok(false)
+            for path in locked {
+                if tried.len() < MAX_AUTO_KEYS
+                    && let Ok(key) = load_key_with_passphrase(&path, host, evt_tx, ctx).await
+                    && try_key(session, &host.username, key, &mut tried).await?
+                {
+                    return Ok(true);
+                }
+            }
+
+            // 5. Like OpenSSH, end with the password: the saved one, or ask for it
+            authenticate_password(session, host, evt_tx, ctx).await
         }
     }
 }
@@ -575,7 +636,7 @@ async fn connect_hop(
     };
     let mut session = connected.with_context(|| format!("SSH handshake failed to {addr}"))?;
 
-    if !authenticate(&mut session, host, hop.key.as_ref(), evt_tx, ctx).await? {
+    if !authenticate(&mut session, host, &hop.keys, evt_tx, ctx).await? {
         anyhow::bail!("SSH authentication failed for {}@{addr}", host.username);
     }
 
@@ -734,6 +795,8 @@ pub(crate) mod test_server {
 
     #[derive(Clone, Default)]
     pub struct TestServer {
+        /// The only public key accepted, if any. Shared so tests can set it after starting.
+        pub accepted_key: Arc<Mutex<Option<russh::keys::PublicKey>>>,
         /// Every `host:port` this server was asked to open a direct-tcpip channel to.
         pub tunneled: Arc<Mutex<Vec<String>>>,
     }
@@ -743,6 +806,22 @@ pub(crate) mod test_server {
 
         async fn auth_password(&mut self, _: &str, password: &str) -> Result<Auth, Self::Error> {
             Ok(if password == PASSWORD {
+                Auth::Accept
+            } else {
+                Auth::reject()
+            })
+        }
+
+        async fn auth_publickey(
+            &mut self,
+            _: &str,
+            key: server::VerifiedPublicKey<'_>,
+        ) -> Result<Auth, Self::Error> {
+            let accepted = self.accepted_key.lock().unwrap();
+            let matches = accepted
+                .as_ref()
+                .is_some_and(|k| k.key_data() == key.public_key.key_data());
+            Ok(if matches {
                 Auth::Accept
             } else {
                 Auth::reject()
@@ -856,7 +935,10 @@ mod tests {
     use super::*;
 
     fn direct(host: Host) -> Hop {
-        Hop { host, key: None }
+        Hop {
+            host,
+            keys: Vec::new(),
+        }
     }
 
     #[tokio::test]
@@ -887,6 +969,67 @@ mod tests {
             [format!("127.0.0.1:{}", ports[2])]
         );
         assert!(last_srv.tunneled.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn automatic_login_asks_for_a_password_when_no_key_works() {
+        let (mut host, _) = test_server::start("auto").await;
+        host.auth = AuthMethod::Agent;
+        host.password = None;
+        let target = ConnectTarget {
+            jumps: Vec::new(),
+            hop: direct(host),
+        };
+        let (evt_tx, mut evt_rx) = mpsc::channel(16);
+        tokio::spawn(async move {
+            while let Some(evt) = evt_rx.recv().await {
+                match evt {
+                    SshEvent::HostKeyVerification(_, reply) => {
+                        let reply = reply.lock().unwrap().take().unwrap();
+                        let _ = reply.send(HostKeyDecision::AllowOnce);
+                    }
+                    SshEvent::CredentialPrompt(prompt, reply) => {
+                        // The computer running the test may hold keys with a passphrase.
+                        let answer = matches!(prompt.kind, CredentialKind::Password)
+                            .then(|| test_server::PASSWORD.to_string());
+                        let _ = reply.lock().unwrap().take().unwrap().send(answer);
+                    }
+                    _ => {}
+                }
+            }
+        });
+        let session =
+            connect_authenticated(&target, Vec::new(), &evt_tx, &Repaint::default()).await;
+        assert!(session.is_ok());
+    }
+
+    #[tokio::test]
+    async fn automatic_login_uses_the_keys_saved_in_the_app() {
+        let (mut host, server) = test_server::start("saved-key").await;
+        host.auth = AuthMethod::Agent;
+        host.password = None;
+        let key =
+            russh::keys::PrivateKey::random(&mut rand::rng(), russh::keys::Algorithm::Ed25519)
+                .unwrap();
+        *server.accepted_key.lock().unwrap() = Some(key.public_key().clone());
+        let pem = key
+            .to_openssh(russh::keys::ssh_key::LineEnding::LF)
+            .unwrap();
+        let entry =
+            crate::storage::keychain::import_ssh_key_pem("mine".into(), &pem, None, false).unwrap();
+        let target = ConnectTarget {
+            jumps: Vec::new(),
+            hop: Hop {
+                host,
+                keys: vec![entry],
+            },
+        };
+        let (evt_tx, evt_rx) = mpsc::channel(16);
+        // Password prompts are dropped unanswered, so only the key can log in.
+        test_server::answer_host_keys(evt_rx, HostKeyDecision::AllowOnce);
+        let session =
+            connect_authenticated(&target, Vec::new(), &evt_tx, &Repaint::default()).await;
+        assert!(session.is_ok());
     }
 
     #[tokio::test]

@@ -102,11 +102,17 @@ pub fn render_titlebar(
         ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
     }
 
-    let left = rect.left();
-    let right = rect.right();
+    // Full screen hides the traffic lights, so their room is given back.
+    let fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+    let left = rect.left()
+        + if fullscreen {
+            0.0
+        } else {
+            theme::TITLEBAR_LEFT_INSET
+        };
     let cy = rect.center().y;
-    let tab_top = rect.top() + 9.0;
-    let tab_bot = rect.top() + 39.0;
+    let tab_top = cy - 15.0;
+    let tab_bot = cy + 15.0;
 
     // Hamburger menu button
     let ham = Rect::from_center_size(pos2(left + 22.0, cy), vec2(30.0, 30.0));
@@ -219,80 +225,15 @@ pub fn render_titlebar(
     let (share_anchor, share_toggled_this_frame) = tabs::render_tab_strip(
         ui,
         &painter,
-        rect,
+        Rect::from_min_max(pos2(left, rect.top()), rect.max),
         active,
         sessions,
         &mut open_share_session,
         &mut action,
     );
 
-    // Right side: notifications + window controls
-    let btn = |dx: f32| Rect::from_center_size(pos2(right - dx, cy), vec2(32.0, 32.0));
-    let _ = icon_button_at(
-        ui,
-        &painter,
-        btn(127.0),
-        "tb_bell",
-        regular::BELL,
-        IconStyle::Regular,
-        15.0,
-        false,
-        true,
-        false,
-    );
-    if icon_button_at(
-        ui,
-        &painter,
-        btn(91.0),
-        "tb_min",
-        regular::MINUS,
-        IconStyle::Regular,
-        14.0,
-        false,
-        true,
-        false,
-    )
-    .clicked()
-    {
-        ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
-    }
-    let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
-    let max_glyph = if maximized {
-        regular::COPY
-    } else {
-        regular::SQUARE
-    };
-    if icon_button_at(
-        ui,
-        &painter,
-        btn(55.0),
-        "tb_max",
-        max_glyph,
-        IconStyle::Regular,
-        13.0,
-        false,
-        true,
-        false,
-    )
-    .clicked()
-    {
-        ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
-    }
-    if icon_button_at(
-        ui,
-        &painter,
-        btn(19.0),
-        "tb_close",
-        regular::X,
-        IconStyle::Regular,
-        14.0,
-        false,
-        true,
-        true,
-    )
-    .clicked()
-    {
-        ctx.send_viewport_cmd(ViewportCommand::Close);
+    if !theme::NATIVE_CONTROLS {
+        render_window_controls(ui, &painter, rect);
     }
 
     if let Some((sid, anchor_right, _session_title)) = share_anchor {
@@ -315,4 +256,29 @@ pub fn render_titlebar(
     }
 
     action
+}
+
+/// Minimize, maximize and close, for platforms where the window has no native frame.
+fn render_window_controls(ui: &mut Ui, painter: &Painter, rect: Rect) {
+    let ctx = ui.ctx().clone();
+    let mut button = |dx: f32, id: &str, glyph: &str, size: f32, close: bool| {
+        let r = Rect::from_center_size(pos2(rect.right() - dx, rect.center().y), vec2(32.0, 32.0));
+        let style = IconStyle::Regular;
+        icon_button_at(ui, painter, r, id, glyph, style, size, false, true, close).clicked()
+    };
+    if button(91.0, "tb_min", regular::MINUS, 14.0, false) {
+        ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+    }
+    let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+    let glyph = if maximized {
+        regular::COPY
+    } else {
+        regular::SQUARE
+    };
+    if button(55.0, "tb_max", glyph, 13.0, false) {
+        ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
+    }
+    if button(19.0, "tb_close", regular::X, 14.0, true) {
+        ctx.send_viewport_cmd(ViewportCommand::Close);
+    }
 }

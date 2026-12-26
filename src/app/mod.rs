@@ -1129,7 +1129,7 @@ impl RustmiusApp {
 
 /// Edge-resize support for the frameless window.
 fn handle_window_resize(ctx: &egui::Context) {
-    if ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
+    if theme::NATIVE_CONTROLS || ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
         return;
     }
     let rect = ctx.content_rect();

@@ -4,12 +4,12 @@ use egui::Color32;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 // ------------------------------------------------------------ title bar ---
-pub const TOPBAR_LEFT: Color32 = Color32::from_rgb(0x24, 0x2A, 0x38);
-pub const TOPBAR_MID: Color32 = Color32::from_rgb(0x2E, 0x37, 0x43);
-pub const TOPBAR_RIGHT: Color32 = Color32::from_rgb(0x2A, 0x30, 0x3E);
-pub const TOPBAR_TAB_ACTIVE: Color32 = Color32::from_rgb(0x3E, 0x43, 0x4F);
-pub const TOPBAR_TAB_INACTIVE: Color32 = Color32::from_rgb(0x2F, 0x33, 0x3E);
-pub const TOPBAR_TAB_HOVER: Color32 = Color32::from_rgb(0x37, 0x3C, 0x48);
+pub const TOPBAR_LEFT: Color32 = Color32::from_rgb(0x1B, 0x1F, 0x2E);
+pub const TOPBAR_MID: Color32 = Color32::from_rgb(0x20, 0x25, 0x36);
+pub const TOPBAR_RIGHT: Color32 = Color32::from_rgb(0x1D, 0x21, 0x31);
+pub const TOPBAR_TAB_ACTIVE: Color32 = Color32::from_rgb(0x38, 0x3E, 0x54);
+pub const TOPBAR_TAB_INACTIVE: Color32 = Color32::from_rgb(0x25, 0x2A, 0x3B);
+pub const TOPBAR_TAB_HOVER: Color32 = Color32::from_rgb(0x2F, 0x35, 0x49);
 pub const TOPBAR_TEXT: Color32 = Color32::from_rgb(0xE8, 0xEA, 0xF0);
 pub const TOPBAR_MUTED: Color32 = Color32::from_rgb(0x96, 0x9A, 0xA5);
 pub const TOPBAR_ICON: Color32 = Color32::from_rgb(0x9A, 0xA0, 0xAC);
@@ -60,13 +60,14 @@ macro_rules! themed {
 }
 
 themed! {
-    bg_base: 0xE6E8EA, 0x171A22;
-    modal_bg: 0xE8EDEF, 0x1F232D;
-    modal_surface_elevated: 0xF4F7F8, 0x272C38;
-    popover_bg: 0xF3F5F6, 0x282D39;
-    card: 0xF6F7F8, 0x20242E;
-    card_hover: 0xFAFBFB, 0x282D39;
-    input_bg: 0xFFFFFF, 0x12151C;
+    bg_base: 0xF0F2F6, 0x161926;
+    sidebar_bg: 0xE6E9F0, 0x121520;
+    modal_bg: 0xF3F5F9, 0x1D2130;
+    modal_surface_elevated: 0xFFFFFF, 0x262B3C;
+    popover_bg: 0xFFFFFF, 0x272C3E;
+    card: 0xFFFFFF, 0x212638;
+    card_hover: 0xFFFFFF, 0x2A3046;
+    input_bg: 0xFFFFFF, 0x0F121C;
 
     text_primary: 0x1B2129, 0xE8EAF0;
     text_sidebar: 0x24292E, 0xD3D7E0;
@@ -145,7 +146,15 @@ mod tests {
     fn text_is_readable_in_both_themes() {
         for dark in [false, true] {
             set_dark(dark);
-            let surfaces = [bg_base(), modal_bg(), popover_bg(), card(), input_bg()];
+            let surfaces = [
+                bg_base(),
+                sidebar_bg(),
+                card_hover(),
+                modal_bg(),
+                popover_bg(),
+                card(),
+                input_bg(),
+            ];
             let texts = [
                 text_primary(),
                 text_sidebar(),

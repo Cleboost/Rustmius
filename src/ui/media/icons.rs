@@ -92,6 +92,7 @@ pub mod regular {
     pub const PLUS: &str = "\u{eb0b}"; // plus
     pub const SEARCH: &str = "\u{eb1c}"; // search
     pub const SHARE_FAT: &str = "\u{eb21}"; // share
+    pub const SORT: &str = "\u{eb5a}"; // arrows-sort
     pub const SQUARE: &str = "\u{eb2c}"; // square
     pub const SQUARES_FOUR: &str = "\u{edba}"; // layout-grid
     pub const TAG: &str = "\u{10096}"; // tag

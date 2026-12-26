@@ -10,7 +10,8 @@ const MAX_JUMPS: usize = 8;
 #[derive(Debug, Clone)]
 pub struct Hop {
     pub host: Host,
-    pub key: Option<SshKeyEntry>,
+    /// The key the host names or, for automatic login, every saved key.
+    pub keys: Vec<SshKeyEntry>,
 }
 
 /// A host plus everything needed to reach it. `jumps` is ordered from the first hop outwards.
@@ -43,11 +44,15 @@ pub fn resolve_target(vault: &Vault, config_hosts: &[Host], host: &Host) -> Resu
 }
 
 fn hop(vault: &Vault, host: Host) -> Hop {
-    let key = match &host.auth {
-        AuthMethod::Keychain { key_id } => vault.keys.iter().find(|k| k.id == *key_id).cloned(),
-        _ => None,
+    let keys = match &host.auth {
+        AuthMethod::Keychain { key_id } => {
+            let named = vault.keys.iter().find(|k| k.id == *key_id);
+            named.cloned().into_iter().collect()
+        }
+        AuthMethod::Agent => vault.keys.clone(),
+        _ => Vec::new(),
     };
-    Hop { host, key }
+    Hop { host, keys }
 }
 
 impl Resolver<'_> {

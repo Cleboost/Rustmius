@@ -254,7 +254,9 @@ pub fn render_terminal(
     let mouse_mode = terminal.is_mouse_mode();
     let sgr_mouse = terminal.is_sgr_mouse();
     let ctrl_link_hovered = ctrl_down && hovered_cell_and_link.is_some();
-    if mouse_mode && !ctrl_link_hovered && !read_only {
+    // Shift selects text even when the remote program (tmux, vim...) captures the mouse.
+    let shift_select = ui.input(|i| i.modifiers.shift);
+    if mouse_mode && !shift_select && !ctrl_link_hovered && !read_only {
         let report_pos = pointer_pos.or_else(|| response.interact_pointer_pos());
         if let Some(pos) = report_pos
             && grid_rect.contains(pos)
@@ -520,6 +522,12 @@ pub fn render_terminal(
         let events = ui.input(|i| i.events.clone());
         for ev in events {
             match ev {
+                // Cmd+C and Cmd+X: macOS keeps Ctrl+C for the interrupt, so these only copy.
+                Event::Copy | Event::Cut if has_focus && cfg!(target_os = "macos") => {
+                    if let Some(selected) = terminal.selection_text() {
+                        ui.ctx().copy_text(selected);
+                    }
+                }
                 Event::Copy if has_focus => {
                     if !read_only {
                         let _ = cmd_tx.send(SshCommand::Data(vec![0x03]));

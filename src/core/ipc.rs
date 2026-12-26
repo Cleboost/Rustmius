@@ -184,7 +184,8 @@ mod imp {
         if !ok {
             return None;
         }
-        Some(dir.join(format!("rustmius-ipc-{label}.sock")))
+        // Short name: macOS caps socket paths at 103 bytes and its temp dir already takes about 50.
+        Some(dir.join("ipc.sock"))
     }
 
     pub fn socket_path() -> Option<PathBuf> {
@@ -503,7 +504,7 @@ mod tests {
         use std::os::unix::net::{UnixListener, UnixStream};
         use std::time::Duration;
 
-        let dir = std::env::temp_dir().join(format!("rustmius-ipc-test-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("ipc-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&dir).unwrap();
         let sock_path = dir.join("test.sock");
 

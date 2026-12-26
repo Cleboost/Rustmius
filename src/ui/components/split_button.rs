@@ -2,7 +2,7 @@
 
 use crate::ui::media::icons::{self, IconStyle, bold};
 use crate::ui::theme;
-use egui::{Align2, CornerRadius, CursorIcon, Rect, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, CursorIcon, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 pub struct SplitButtonResponse {
     pub primary_clicked: bool,
@@ -20,11 +20,8 @@ pub fn render_split_button(
     menu_open: &mut bool,
 ) -> SplitButtonResponse {
     let painter = ui.painter();
-    let label_galley = painter.layout_no_wrap(
-        label.to_string(),
-        theme::medium(13.0),
-        theme::text_primary(),
-    );
+    let label_galley =
+        painter.layout_no_wrap(label.to_string(), theme::semibold(13.0), Color32::WHITE);
     let primary_w = (36.0 + label_galley.size().x + 12.0).max(96.0);
     let primary = Rect::from_min_size(left_top, vec2(primary_w, height));
     let cy = primary.center().y;
@@ -39,15 +36,19 @@ pub fn render_split_button(
     painter.rect_filled(
         primary,
         CornerRadius {
-            nw: 6,
+            nw: 8,
             ne: 2,
-            sw: 6,
+            sw: 8,
             se: 2,
         },
-        theme::shade(if nresp.hovered() { 30 } else { 20 }),
+        if nresp.hovered() {
+            theme::ACCENT_BLUE_BOTTOM
+        } else {
+            theme::ACCENT_BLUE
+        },
     );
     let plus_c = pos2(primary.left() + 14.5, cy);
-    let plus_stroke = Stroke::new(1.7_f32, theme::text_primary());
+    let plus_stroke = Stroke::new(1.7_f32, Color32::WHITE);
     painter.line_segment(
         [
             pos2(plus_c.x - 5.5, plus_c.y),
@@ -66,8 +67,8 @@ pub fn render_split_button(
         pos2(primary.left() + 28.0, cy),
         Align2::LEFT_CENTER,
         label,
-        theme::medium(13.0),
-        theme::text_primary(),
+        theme::semibold(13.0),
+        Color32::WHITE,
     );
 
     let chevron = Rect::from_min_size(
@@ -85,15 +86,15 @@ pub fn render_split_button(
         chevron,
         CornerRadius {
             nw: 2,
-            ne: 6,
+            ne: 8,
             sw: 2,
-            se: 6,
+            se: 8,
         },
-        theme::shade(if chresp.hovered() || *menu_open {
-            30
+        if chresp.hovered() || *menu_open {
+            theme::ACCENT_BLUE_BOTTOM
         } else {
-            20
-        }),
+            theme::ACCENT_BLUE
+        },
     );
     let chevron_t = ui.ctx().animate_bool_with_time(
         ui.scope_id().with((id_salt, "menu_anim")),
@@ -105,7 +106,7 @@ pub fn render_split_button(
         chevron.center() + vec2(0.0, 0.5),
         bold::CARET_DOWN,
         12.0,
-        theme::text_primary(),
+        Color32::WHITE,
         IconStyle::Bold,
         chevron_t * std::f32::consts::PI,
     );

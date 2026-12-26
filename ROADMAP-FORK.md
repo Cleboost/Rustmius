@@ -17,10 +17,10 @@ proyecto original por separado.
 
 ## Lo siguiente, en orden
 
-- [x] Correr `cargo test --workspace` (144 tests en verde en Windows).
-- [x] Correr `cargo clippy --workspace --all-targets -- -D warnings`, que el CI exige (limpio en Windows; falta Linux y macOS).
+- [x] Correr `cargo test --workspace` (146 tests en verde en Linux ARM64 y macOS).
+- [x] Correr `cargo clippy --workspace --all-targets -- -D warnings`, que el CI exige (limpio en Windows, Linux ARM64 y macOS).
 - [x] Abrir la app y revisar la interfaz nueva a mano.
-- [ ] Instalar en la MacBook: pasos en [MACBOOK.md](MACBOOK.md).
+- [x] Instalar en la MacBook y probarla a mano: pasos en [MACBOOK.md](MACBOOK.md).
 - [ ] Importar los datos reales de Termius (`tools/termius/README.md`).
 - [x] Compilar la app Android (`android/README.md`).
 - [ ] Instalar el APK en el Samsung S25 Ultra y probarlo con servidores reales.
@@ -36,6 +36,7 @@ proyecto original por separado.
 
 ## Fase 2: Linux ARM64
 
+- [x] Compilar el binario y el `.deb` ARM64 en una Raspberry Pi
 - [ ] Binario y `.deb` ARM64 en el workflow de release (escrito, nunca ejecutado en GitHub)
 
 ## Fase 3: Jump hosts
@@ -85,8 +86,8 @@ contra un servidor SSH local desechable. En el Galaxy S25 Ultra (Android 17) se 
 
 El código original ya soporta macOS y el release genera binarios para Apple Silicon e Intel.
 
-- [ ] Probar `packages/macos/install.sh`, que compila y crea `Rustmius.app` (escrito, nunca ejecutado)
-- [ ] Generar `Rustmius.app` en el workflow de release
+- [x] Probar `packages/macos/install.sh`, que compila y crea `Rustmius.app` (macOS 27, Apple Silicon)
+- [ ] Generar `Rustmius.app` en el workflow de release (escrito, nunca ejecutado en GitHub)
 
 ## Sincronización
 

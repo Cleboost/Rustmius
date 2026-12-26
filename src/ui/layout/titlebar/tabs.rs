@@ -22,11 +22,11 @@ pub(super) fn render_tab_strip(
     let left = rect.left();
     let right = rect.right();
     let cy = rect.center().y;
-    let tab_top = rect.top() + 9.0;
-    let tab_bot = rect.top() + 39.0;
+    let tab_top = cy - 15.0;
+    let tab_bot = cy + 15.0;
 
     let tabs_left = left + 187.0;
-    let tabs_right_limit = (right - 151.0).max(tabs_left);
+    let tabs_right_limit = (right - theme::TITLEBAR_RIGHT_INSET).max(tabs_left);
     let plus_reserve = 36.0;
     let max_tabs_right = (tabs_right_limit - plus_reserve).max(tabs_left);
     let tabs_clip_rect = Rect::from_min_max(
