@@ -88,16 +88,12 @@ pub fn render_connecting_screen(
         CornerRadius::same(8),
         theme::shade(if lresp.hovered() { 30 } else { 20 }),
     );
-    let logs_label = if show_logs {
-        t!("hide_logs")
-    } else {
-        t!("show_logs")
-    };
-    painter.text(
-        logs_btn.center(),
-        Align2::CENTER_CENTER,
-        &*logs_label,
-        theme::semibold(13.0),
+    painter.galley(
+        pos2(
+            logs_btn.center().x - logs_galley.size().x * 0.5,
+            logs_btn.center().y - logs_galley.size().y * 0.5,
+        ),
+        logs_galley,
         theme::TEXT_PRIMARY,
     );
     if lresp.clicked() {
@@ -132,7 +128,8 @@ pub fn render_connecting_screen(
         arc_pts,
         Stroke::new(3.0_f32, theme::ACCENT_BLUE),
     ));
-    ui.ctx().request_repaint();
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_millis(16));
 
     // Left blue circle + plug icon
     painter.circle_filled(left_c, 14.0, theme::ACCENT_BLUE);

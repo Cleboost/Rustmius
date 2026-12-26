@@ -4,7 +4,7 @@ use super::state::{
     FOLDER_BLUE, PaneSide, PanelState, SftpActionsMenu, SftpContextMenu, SftpDragState,
     SftpUiState, breadcrumb_segments, join_path, parent_path,
 };
-use crate::core::sftp::{FileEntry, SortColumn, entry_kind, format_modified, format_size};
+use crate::core::sftp::{SortColumn, entry_kind, format_modified, format_size};
 use crate::i18n::Language;
 use crate::storage::{HostSource, OsKind};
 use crate::ui::media::icons::{self, IconStyle, bold, fill, regular};
@@ -455,295 +455,341 @@ pub(super) fn render_file_panel(
 
     let has_parent = parent_path(&state.path).is_some();
     let row_h = 42.0;
+    let visible_indices = state.visible_entry_indices();
+    let folder_kind = t!("sftp_kind_folder");
+    let parent_tooltip = t!("sftp_parent_dir");
 
-    egui::ScrollArea::vertical()
-        .id_salt(panel_id.with("scroll"))
-        .auto_shrink([false, false])
-        .show(&mut list_ui, |ui| {
-            ui.set_min_width(body_rect.width());
-            let mut parent_clicked = false;
-            if has_parent {
-                let (row_rect, resp) =
-                    ui.allocate_exact_size(vec2(body_rect.width(), row_h), Sense::click());
-                let resp = resp.on_hover_text(&*t!("sftp_parent_dir"));
-                let p = ui.painter();
-                if state.selected.as_deref() == Some("..") {
-                    p.rect_filled(row_rect, 0.0, theme::ACCENT_BLUE.linear_multiply(0.14));
-                } else if resp.hovered() {
-                    p.rect_filled(row_rect, 0.0, theme::shade(10));
-                }
-                icons::paint(
-                    p,
-                    pos2(row_rect.left() + 24.0, row_rect.center().y),
-                    fill::FOLDER_SIMPLE,
-                    19.0,
-                    FOLDER_BLUE,
-                    IconStyle::Fill,
-                );
-                p.text(
-                    pos2(row_rect.left() + 44.0, row_rect.center().y),
-                    Align2::LEFT_CENTER,
-                    "..",
-                    theme::regular(13.0),
-                    theme::TEXT_PRIMARY,
-                );
-                if resp.clicked() {
-                    parent_clicked = true;
-                    state.selected = Some("..".to_string());
-                    state.selected_items.clear();
-                }
-                if resp.double_clicked()
-                    && let Some(target) = state.up()
-                {
-                    action = PanelAction::Navigate(target);
-                }
-            }
+    let mut parent_clicked = false;
+    let mut double_clicked_dir: Option<String> = None;
+    let mut clicked_name: Option<String> = None;
+    let mut right_clicked_unselected: Option<String> = None;
+    let mut row_right_clicked = false;
 
-            if state.loading && state.entries.is_empty() {
-                ui.add_space(24.0);
-                ui.centered_and_justified(|ui| {
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(&*t!("sftp_loading"))
-                                .font(theme::regular(13.0))
-                                .color(theme::TEXT_MUTED),
-                        )
-                        .selectable(false),
-                    );
-                });
-                return;
-            }
-
-            let visible: Vec<FileEntry> = state.visible_entries().into_iter().cloned().collect();
-            if !state.loading && visible.is_empty() {
-                ui.add_space(24.0);
-                ui.centered_and_justified(|ui| {
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(&*t!("sftp_empty_dir"))
-                                .font(theme::regular(13.0))
-                                .color(theme::TEXT_MUTED),
-                        )
-                        .selectable(false),
-                    );
-                });
-            }
-
-            let mut double_clicked_dir: Option<String> = None;
-            let mut clicked_name: Option<String> = None;
-            let mut right_clicked_unselected: Option<String> = None;
-            let mut row_right_clicked = false;
-
-            for entry in &visible {
-                let (row_rect, resp) =
-                    ui.allocate_exact_size(vec2(body_rect.width(), row_h), Sense::click_and_drag());
-                if !ui.is_rect_visible(row_rect) {
-                    continue;
-                }
-                let p = ui.painter();
-                let is_selected = state.selected.as_deref() == Some(entry.name.as_str())
-                    || state.selected_items.contains(&entry.name);
-                if is_selected {
-                    p.rect_filled(row_rect, 0.0, theme::ACCENT_BLUE);
-                } else if resp.hovered() {
-                    p.rect_filled(row_rect, 0.0, theme::shade(10));
-                }
-
-                let primary_col = if is_selected {
-                    Color32::WHITE
-                } else {
-                    theme::TEXT_PRIMARY
-                };
-                let muted_col = if is_selected {
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 210)
-                } else {
-                    theme::TEXT_MUTED
-                };
-
-                let icon_pos = pos2(row_rect.left() + 24.0, row_rect.center().y);
-                if entry.is_dir {
+    if (state.loading && state.entries.is_empty()) || (!state.loading && visible_indices.is_empty())
+    {
+        egui::ScrollArea::vertical()
+            .id_salt(panel_id.with("scroll"))
+            .auto_shrink([false, false])
+            .show(&mut list_ui, |ui| {
+                ui.set_min_width(body_rect.width());
+                if has_parent {
+                    let (row_rect, resp) =
+                        ui.allocate_exact_size(vec2(body_rect.width(), row_h), Sense::click());
+                    let resp = resp.on_hover_text(&*parent_tooltip);
+                    let p = ui.painter();
+                    if state.selected.as_deref() == Some("..") {
+                        p.rect_filled(row_rect, 0.0, theme::ACCENT_BLUE.linear_multiply(0.14));
+                    } else if resp.hovered() {
+                        p.rect_filled(row_rect, 0.0, theme::shade(10));
+                    }
                     icons::paint(
                         p,
-                        icon_pos,
+                        pos2(row_rect.left() + 24.0, row_rect.center().y),
                         fill::FOLDER_SIMPLE,
                         19.0,
-                        if is_selected {
-                            Color32::from_rgb(0x88, 0xCC, 0xFF)
-                        } else {
-                            FOLDER_BLUE
-                        },
+                        FOLDER_BLUE,
                         IconStyle::Fill,
                     );
-                } else {
-                    icons::paint(
-                        p,
-                        icon_pos,
-                        regular::FILE,
-                        18.0,
-                        muted_col,
-                        IconStyle::Regular,
+                    p.text(
+                        pos2(row_rect.left() + 44.0, row_rect.center().y),
+                        Align2::LEFT_CENTER,
+                        "..",
+                        theme::regular(13.0),
+                        theme::TEXT_PRIMARY,
                     );
-                }
-
-                let name_x = row_rect.left() + 44.0;
-                let max_name_w = (c1 - name_x - 8.0).max(40.0);
-                let name_rect = Rect::from_min_max(
-                    pos2(name_x, row_rect.top()),
-                    pos2(name_x + max_name_w, row_rect.bottom()),
-                );
-                let name_painter = p.with_clip_rect(name_rect);
-                name_painter.text(
-                    pos2(name_x, row_rect.top() + 14.0),
-                    Align2::LEFT_CENTER,
-                    &entry.name,
-                    theme::regular(13.0),
-                    primary_col,
-                );
-                name_painter.text(
-                    pos2(name_x, row_rect.top() + 29.0),
-                    Align2::LEFT_CENTER,
-                    &entry.perms,
-                    theme::regular(10.5),
-                    muted_col,
-                );
-
-                p.text(
-                    pos2(c1 + 14.0, row_rect.center().y),
-                    Align2::LEFT_CENTER,
-                    format_modified(entry.modified),
-                    theme::regular(12.0),
-                    muted_col,
-                );
-                p.text(
-                    pos2(c2 + 14.0, row_rect.center().y),
-                    Align2::LEFT_CENTER,
-                    format_size(entry.size, entry.is_dir),
-                    theme::regular(12.0),
-                    muted_col,
-                );
-                p.text(
-                    pos2(c3 + 14.0, row_rect.center().y),
-                    Align2::LEFT_CENTER,
-                    entry_kind(&entry.name, entry.is_dir, &t!("sftp_kind_folder")),
-                    theme::regular(12.0),
-                    muted_col,
-                );
-
-                if resp.clicked() {
-                    clicked_name = Some(entry.name.clone());
-                }
-                if resp.drag_started() {
-                    let entries = if state.selected_items.contains(&entry.name)
-                        && state.selected_items.len() > 1
-                    {
-                        state.selected_entries()
-                    } else {
-                        clicked_name = Some(entry.name.clone());
-                        vec![entry.clone()]
-                    };
-                    ui_state.dragging = Some(SftpDragState {
-                        from: side,
-                        entries,
-                    });
-                }
-                if resp.secondary_clicked() {
-                    if is_selected {
-                        if !state.selected_items.contains(&entry.name) {
-                            state.selected_items.insert(entry.name.clone());
-                        }
-                    } else {
-                        right_clicked_unselected = Some(entry.name.clone());
+                    if resp.clicked() {
+                        parent_clicked = true;
+                        state.selected = Some("..".to_string());
+                        state.selected_items.clear();
                     }
-                    row_right_clicked = true;
-                    ui_state.actions_menu = None;
-                    if let Some(pos) = ui.ctx().pointer_latest_pos() {
-                        ui_state.context_menu = Some(SftpContextMenu {
-                            side,
-                            pos,
-                            target: Some(entry.clone()),
-                            just_opened: true,
+                    if resp.double_clicked()
+                        && let Some(target) = state.up()
+                    {
+                        action = PanelAction::Navigate(target);
+                    }
+                }
+
+                ui.add_space(24.0);
+                let msg = if state.loading {
+                    t!("sftp_loading")
+                } else {
+                    t!("sftp_empty_dir")
+                };
+                ui.centered_and_justified(|ui| {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(&*msg)
+                                .font(theme::regular(13.0))
+                                .color(theme::TEXT_MUTED),
+                        )
+                        .selectable(false),
+                    );
+                });
+            });
+    } else {
+        let parent_offset = usize::from(has_parent);
+        let total_rows = parent_offset + visible_indices.len();
+        egui::ScrollArea::vertical()
+            .id_salt(panel_id.with("scroll"))
+            .auto_shrink([false, false])
+            .show_rows(&mut list_ui, row_h, total_rows, |ui, row_range| {
+                ui.set_min_width(body_rect.width());
+                for row_idx in row_range {
+                    if has_parent && row_idx == 0 {
+                        let (row_rect, resp) =
+                            ui.allocate_exact_size(vec2(body_rect.width(), row_h), Sense::click());
+                        let resp = resp.on_hover_text(&*parent_tooltip);
+                        let p = ui.painter();
+                        if state.selected.as_deref() == Some("..") {
+                            p.rect_filled(row_rect, 0.0, theme::ACCENT_BLUE.linear_multiply(0.14));
+                        } else if resp.hovered() {
+                            p.rect_filled(row_rect, 0.0, theme::shade(10));
+                        }
+                        icons::paint(
+                            p,
+                            pos2(row_rect.left() + 24.0, row_rect.center().y),
+                            fill::FOLDER_SIMPLE,
+                            19.0,
+                            FOLDER_BLUE,
+                            IconStyle::Fill,
+                        );
+                        p.text(
+                            pos2(row_rect.left() + 44.0, row_rect.center().y),
+                            Align2::LEFT_CENTER,
+                            "..",
+                            theme::regular(13.0),
+                            theme::TEXT_PRIMARY,
+                        );
+                        if resp.clicked() {
+                            parent_clicked = true;
+                            state.selected = Some("..".to_string());
+                            state.selected_items.clear();
+                        }
+                        if resp.double_clicked()
+                            && let Some(target) = state.up()
+                        {
+                            action = PanelAction::Navigate(target);
+                        }
+                        continue;
+                    }
+
+                    let entry_idx = visible_indices[row_idx - parent_offset];
+                    let (row_rect, resp) = ui.allocate_exact_size(
+                        vec2(body_rect.width(), row_h),
+                        Sense::click_and_drag(),
+                    );
+                    let entry = &state.entries[entry_idx];
+                    let p = ui.painter();
+                    let is_selected = state.selected.as_deref() == Some(entry.name.as_str())
+                        || state.selected_items.contains(&entry.name);
+                    if is_selected {
+                        p.rect_filled(row_rect, 0.0, theme::ACCENT_BLUE);
+                    } else if resp.hovered() {
+                        p.rect_filled(row_rect, 0.0, theme::shade(10));
+                    }
+
+                    let primary_col = if is_selected {
+                        Color32::WHITE
+                    } else {
+                        theme::TEXT_PRIMARY
+                    };
+                    let muted_col = if is_selected {
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 210)
+                    } else {
+                        theme::TEXT_MUTED
+                    };
+
+                    let icon_pos = pos2(row_rect.left() + 24.0, row_rect.center().y);
+                    if entry.is_dir {
+                        icons::paint(
+                            p,
+                            icon_pos,
+                            fill::FOLDER_SIMPLE,
+                            19.0,
+                            if is_selected {
+                                Color32::from_rgb(0x88, 0xCC, 0xFF)
+                            } else {
+                                FOLDER_BLUE
+                            },
+                            IconStyle::Fill,
+                        );
+                    } else {
+                        icons::paint(
+                            p,
+                            icon_pos,
+                            regular::FILE,
+                            18.0,
+                            muted_col,
+                            IconStyle::Regular,
+                        );
+                    }
+
+                    let name_x = row_rect.left() + 44.0;
+                    let max_name_w = (c1 - name_x - 8.0).max(40.0);
+                    let name_rect = Rect::from_min_max(
+                        pos2(name_x, row_rect.top()),
+                        pos2(name_x + max_name_w, row_rect.bottom()),
+                    );
+                    let name_painter = p.with_clip_rect(name_rect);
+                    name_painter.text(
+                        pos2(name_x, row_rect.top() + 14.0),
+                        Align2::LEFT_CENTER,
+                        &entry.name,
+                        theme::regular(13.0),
+                        primary_col,
+                    );
+                    name_painter.text(
+                        pos2(name_x, row_rect.top() + 29.0),
+                        Align2::LEFT_CENTER,
+                        &entry.perms,
+                        theme::regular(10.5),
+                        muted_col,
+                    );
+
+                    p.text(
+                        pos2(c1 + 14.0, row_rect.center().y),
+                        Align2::LEFT_CENTER,
+                        format_modified(entry.modified),
+                        theme::regular(12.0),
+                        muted_col,
+                    );
+                    p.text(
+                        pos2(c2 + 14.0, row_rect.center().y),
+                        Align2::LEFT_CENTER,
+                        format_size(entry.size, entry.is_dir),
+                        theme::regular(12.0),
+                        muted_col,
+                    );
+                    p.text(
+                        pos2(c3 + 14.0, row_rect.center().y),
+                        Align2::LEFT_CENTER,
+                        entry_kind(&entry.name, entry.is_dir, &folder_kind),
+                        theme::regular(12.0),
+                        muted_col,
+                    );
+
+                    if resp.clicked() {
+                        clicked_name = Some(entry.name.clone());
+                    }
+                    if resp.drag_started() {
+                        let entries = if state.selected_items.contains(&entry.name)
+                            && state.selected_items.len() > 1
+                        {
+                            state.selected_entries()
+                        } else {
+                            clicked_name = Some(entry.name.clone());
+                            vec![entry.clone()]
+                        };
+                        ui_state.dragging = Some(SftpDragState {
+                            from: side,
+                            entries,
                         });
                     }
+                    if resp.secondary_clicked() {
+                        let entry_name = entry.name.clone();
+                        let entry_clone = entry.clone();
+                        if is_selected {
+                            if !state.selected_items.contains(&entry_name) {
+                                state.selected_items.insert(entry_name);
+                            }
+                        } else {
+                            right_clicked_unselected = Some(entry_name);
+                        }
+                        row_right_clicked = true;
+                        ui_state.actions_menu = None;
+                        if let Some(pos) = ui.ctx().pointer_latest_pos() {
+                            ui_state.context_menu = Some(SftpContextMenu {
+                                side,
+                                pos,
+                                target: Some(entry_clone),
+                                just_opened: true,
+                            });
+                        }
+                    }
+                    if entry.is_dir && resp.double_clicked() {
+                        double_clicked_dir = Some(entry.name.clone());
+                    }
                 }
-                if entry.is_dir && resp.double_clicked() {
-                    double_clicked_dir = Some(entry.name.clone());
+            });
+    }
+
+    let no_overlay = ui_state.dialog.is_none()
+        && ui_state.context_menu.is_none()
+        && ui_state.actions_menu.is_none();
+
+    if no_overlay
+        && !row_right_clicked
+        && !parent_clicked
+        && clicked_name.is_none()
+        && list_ui.input(|i| i.pointer.primary_clicked() || i.pointer.secondary_clicked())
+        && list_ui.rect_contains_pointer(body_rect)
+    {
+        state.selected = None;
+        state.selected_items.clear();
+    }
+
+    if ui_state.dialog.is_none()
+        && !row_right_clicked
+        && list_ui.input(|i| i.pointer.secondary_clicked())
+        && list_ui.rect_contains_pointer(body_rect)
+        && let Some(pos) = list_ui.ctx().pointer_latest_pos()
+    {
+        state.selected = None;
+        state.selected_items.clear();
+        ui_state.actions_menu = None;
+        ui_state.context_menu = Some(SftpContextMenu {
+            side,
+            pos,
+            target: None,
+            just_opened: true,
+        });
+    }
+
+    let shift_held = list_ui.input(|i| i.modifiers.shift);
+    let cmd_held = list_ui.input(|i| i.modifiers.command);
+    if let Some(name) = right_clicked_unselected {
+        state.selected = Some(name.clone());
+        state.selected_items.clear();
+        state.selected_items.insert(name);
+    } else if let Some(name) = clicked_name {
+        if shift_held && let Some(anchor) = &state.selected {
+            let a_idx = visible_indices
+                .iter()
+                .position(|&i| &state.entries[i].name == anchor);
+            let b_idx = visible_indices
+                .iter()
+                .position(|&i| state.entries[i].name == name);
+            if let (Some(a), Some(b)) = (a_idx, b_idx) {
+                let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+                state.selected_items.clear();
+                for &ei in &visible_indices[lo..=hi] {
+                    state.selected_items.insert(state.entries[ei].name.clone());
                 }
-            }
-
-            let no_overlay = ui_state.dialog.is_none()
-                && ui_state.context_menu.is_none()
-                && ui_state.actions_menu.is_none();
-
-            if no_overlay
-                && !row_right_clicked
-                && !parent_clicked
-                && clicked_name.is_none()
-                && ui.input(|i| i.pointer.primary_clicked() || i.pointer.secondary_clicked())
-                && ui.rect_contains_pointer(body_rect)
-            {
-                state.selected = None;
-                state.selected_items.clear();
-            }
-
-            if ui_state.dialog.is_none()
-                && !row_right_clicked
-                && ui.input(|i| i.pointer.secondary_clicked())
-                && ui.rect_contains_pointer(body_rect)
-                && let Some(pos) = ui.ctx().pointer_latest_pos()
-            {
-                state.selected = None;
-                state.selected_items.clear();
-                ui_state.actions_menu = None;
-                ui_state.context_menu = Some(SftpContextMenu {
-                    side,
-                    pos,
-                    target: None,
-                    just_opened: true,
-                });
-            }
-
-            let shift_held = ui.input(|i| i.modifiers.shift);
-            let cmd_held = ui.input(|i| i.modifiers.command);
-            if let Some(name) = right_clicked_unselected {
+            } else {
                 state.selected = Some(name.clone());
                 state.selected_items.clear();
                 state.selected_items.insert(name);
-            } else if let Some(name) = clicked_name {
-                if shift_held && let Some(anchor) = &state.selected {
-                    let a_idx = visible.iter().position(|e| &e.name == anchor);
-                    let b_idx = visible.iter().position(|e| e.name == name);
-                    if let (Some(a), Some(b)) = (a_idx, b_idx) {
-                        let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
-                        state.selected_items.clear();
-                        for e in &visible[lo..=hi] {
-                            state.selected_items.insert(e.name.clone());
-                        }
-                    } else {
-                        state.selected = Some(name.clone());
-                        state.selected_items.clear();
-                        state.selected_items.insert(name);
-                    }
-                } else if cmd_held {
-                    if state.selected_items.remove(&name) {
-                        if state.selected.as_deref() == Some(name.as_str()) {
-                            state.selected = state.selected_items.iter().next().cloned();
-                        }
-                    } else {
-                        state.selected_items.insert(name.clone());
-                        state.selected = Some(name);
-                    }
-                } else {
-                    state.selected = Some(name.clone());
-                    state.selected_items.clear();
-                    state.selected_items.insert(name);
+            }
+        } else if cmd_held {
+            if state.selected_items.remove(&name) {
+                if state.selected.as_deref() == Some(name.as_str()) {
+                    state.selected = state.selected_items.iter().next().cloned();
                 }
+            } else {
+                state.selected_items.insert(name.clone());
+                state.selected = Some(name);
             }
-            if let Some(dir_name) = double_clicked_dir {
-                let next = join_path(&state.path, &dir_name);
-                state.navigate(next.clone());
-                action = PanelAction::Navigate(next);
-            }
-        });
+        } else {
+            state.selected = Some(name.clone());
+            state.selected_items.clear();
+            state.selected_items.insert(name);
+        }
+    }
+    if let Some(dir_name) = double_clicked_dir {
+        let next = join_path(&state.path, &dir_name);
+        state.navigate(next.clone());
+        action = PanelAction::Navigate(next);
+    }
 
     action
 }

@@ -199,32 +199,38 @@ pub enum WireMsg {
     Close,
 }
 
-pub async fn write_frame<W: AsyncWriteExt + Unpin>(w: &mut W, msg: &WireMsg) -> Result<()> {
-    match msg {
-        WireMsg::Data(bytes) => {
-            let frame_len = bytes.len().saturating_add(1);
-            if frame_len > MAX_FRAME_LEN {
-                return Err(anyhow!("frame too large: {frame_len} bytes"));
-            }
-            let len = frame_len as u32;
-            w.write_all(&len.to_le_bytes()).await?;
-            w.write_all(&[FRAME_TAG_DATA]).await?;
-            w.write_all(bytes).await?;
-        }
-        _ => {
-            let payload = serde_json::to_vec(msg).context("serialize WireMsg")?;
-            let frame_len = payload.len().saturating_add(1);
-            if frame_len > MAX_FRAME_LEN {
-                return Err(anyhow!("frame too large: {frame_len} bytes"));
-            }
-            let len = frame_len as u32;
-            w.write_all(&len.to_le_bytes()).await?;
-            w.write_all(&[FRAME_TAG_JSON]).await?;
-            w.write_all(&payload).await?;
-        }
+async fn write_tagged_frame<W: AsyncWriteExt + Unpin>(
+    w: &mut W,
+    tag: u8,
+    payload: &[u8],
+) -> Result<()> {
+    let frame_len = payload.len().saturating_add(1);
+    if frame_len > MAX_FRAME_LEN {
+        return Err(anyhow!("frame too large: {frame_len} bytes"));
+    }
+    let len_bytes = (frame_len as u32).to_le_bytes();
+    let header = [len_bytes[0], len_bytes[1], len_bytes[2], len_bytes[3], tag];
+    if payload.len() <= 4096 {
+        let mut stack_buf = [0u8; 4101];
+        stack_buf[..5].copy_from_slice(&header);
+        stack_buf[5..5 + payload.len()].copy_from_slice(payload);
+        w.write_all(&stack_buf[..5 + payload.len()]).await?;
+    } else {
+        w.write_all(&header).await?;
+        w.write_all(payload).await?;
     }
     w.flush().await?;
     Ok(())
+}
+
+pub async fn write_frame<W: AsyncWriteExt + Unpin>(w: &mut W, msg: &WireMsg) -> Result<()> {
+    match msg {
+        WireMsg::Data(bytes) => write_tagged_frame(w, FRAME_TAG_DATA, bytes).await,
+        _ => {
+            let payload = serde_json::to_vec(msg).context("serialize WireMsg")?;
+            write_tagged_frame(w, FRAME_TAG_JSON, &payload).await
+        }
+    }
 }
 
 pub async fn read_frame<R: AsyncReadExt + Unpin>(r: &mut R) -> Result<Option<WireMsg>> {
@@ -356,15 +362,95 @@ fn is_csi_final(b: u8) -> bool {
     (0x40..=0x7E).contains(&b)
 }
 
-/// Appends `data` to `buf` and trims older bytes so `buf.len()` stays within
-/// `max_bytes` (or slightly shorter when avoiding splitting a UTF-8 character
-/// or short ANSI CSI sequence).
-pub fn push_ring_capped(buf: &mut Vec<u8>, data: &[u8], max_bytes: usize) {
-    buf.extend_from_slice(data);
-    if buf.len() <= max_bytes {
-        return;
+/// Fixed-capacity circular byte buffer that avoids `O(capacity)` `memmove` on
+/// every terminal output chunk while still producing a UTF-8 / CSI-clean snapshot
+/// when a multiplayer share starts.
+pub struct ByteRing {
+    buf: Vec<u8>,
+    max_bytes: usize,
+    write_pos: usize,
+    full: bool,
+}
+
+impl ByteRing {
+    pub fn new(max_bytes: usize) -> Self {
+        Self {
+            buf: Vec::new(),
+            max_bytes,
+            write_pos: 0,
+            full: false,
+        }
     }
-    let mut cut = buf.len() - max_bytes;
+
+    pub fn is_empty(&self) -> bool {
+        self.buf.is_empty()
+    }
+
+    pub fn push(&mut self, data: &[u8]) {
+        if data.is_empty() || self.max_bytes == 0 {
+            return;
+        }
+        if data.len() >= self.max_bytes {
+            let tail = &data[data.len() - self.max_bytes..];
+            self.buf.clear();
+            self.buf.extend_from_slice(tail);
+            self.write_pos = 0;
+            self.full = true;
+            return;
+        }
+        if !self.full {
+            let rem = self.max_bytes - self.buf.len();
+            if data.len() <= rem {
+                self.buf.extend_from_slice(data);
+                if self.buf.len() == self.max_bytes {
+                    self.full = true;
+                    self.write_pos = 0;
+                }
+                return;
+            }
+            let (first, rest) = data.split_at(rem);
+            self.buf.extend_from_slice(first);
+            self.full = true;
+            self.write_pos = 0;
+            self.buf[..rest.len()].copy_from_slice(rest);
+            self.write_pos = rest.len();
+            return;
+        }
+        let first_len = (self.max_bytes - self.write_pos).min(data.len());
+        self.buf[self.write_pos..self.write_pos + first_len].copy_from_slice(&data[..first_len]);
+        let rem = data.len() - first_len;
+        if rem > 0 {
+            self.buf[..rem].copy_from_slice(&data[first_len..]);
+            self.write_pos = rem;
+        } else {
+            self.write_pos += first_len;
+            if self.write_pos == self.max_bytes {
+                self.write_pos = 0;
+            }
+        }
+    }
+
+    pub fn snapshot(&self) -> Vec<u8> {
+        if self.buf.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::with_capacity(self.buf.len());
+        if !self.full || self.write_pos == 0 {
+            out.extend_from_slice(&self.buf);
+        } else {
+            out.extend_from_slice(&self.buf[self.write_pos..]);
+            out.extend_from_slice(&self.buf[..self.write_pos]);
+        }
+        let cut = safe_trim_offset(&out, 0);
+        if cut > 0 {
+            out.drain(..cut);
+        }
+        out
+    }
+}
+
+fn safe_trim_offset(buf: &[u8], initial_cut: usize) -> usize {
+    let mut cut = initial_cut;
     // Never start inside a multi-byte UTF-8 character (skip continuation bytes 10xxxxxx).
     while cut < buf.len() && (buf[cut] & 0b1100_0000) == 0b1000_0000 {
         cut += 1;
@@ -384,10 +470,9 @@ pub fn push_ring_capped(buf: &mut Vec<u8>, data: &[u8], max_bytes: usize) {
             if params_valid {
                 let scan_start = cut.max(params_start);
                 let scan_end = (scan_start + ESC_ADVANCE_LIMIT).min(buf.len());
-                for idx in scan_start..scan_end {
-                    let b = buf[idx];
+                for (offset, &b) in buf[scan_start..scan_end].iter().enumerate() {
                     if is_csi_final(b) {
-                        cut = idx + 1;
+                        cut = scan_start + offset + 1;
                         while cut < buf.len() && (buf[cut] & 0b1100_0000) == 0b1000_0000 {
                             cut += 1;
                         }
@@ -400,6 +485,25 @@ pub fn push_ring_capped(buf: &mut Vec<u8>, data: &[u8], max_bytes: usize) {
             }
         }
     }
+    cut
+}
+
+/// Appends `data` to `buf` and trims older bytes so `buf.len()` stays within
+/// `max_bytes` (or slightly shorter when avoiding splitting a UTF-8 character
+/// or short ANSI CSI sequence).
+pub fn push_ring_capped(buf: &mut Vec<u8>, data: &[u8], max_bytes: usize) {
+    if data.len() >= max_bytes {
+        buf.clear();
+        let start = data.len() - max_bytes;
+        let cut = safe_trim_offset(data, start);
+        buf.extend_from_slice(&data[cut..]);
+        return;
+    }
+    buf.extend_from_slice(data);
+    if buf.len() <= max_bytes {
+        return;
+    }
+    let cut = safe_trim_offset(buf, buf.len() - max_bytes);
     buf.drain(..cut);
 }
 
@@ -633,7 +737,9 @@ impl ShareHost {
         }
         let mut guard = self.ring.lock().unwrap_or_else(|e| e.into_inner());
         push_ring(&mut guard.buf, data);
-        let _ = guard.output_tx.send(data.to_vec());
+        if guard.output_tx.receiver_count() > 0 {
+            let _ = guard.output_tx.send(data.to_vec());
+        }
     }
 
     pub fn broadcast_resize(&self, cols: u32, rows: u32) {
@@ -651,7 +757,7 @@ impl ShareHost {
         if !self.closing.swap(true, Ordering::AcqRel) {
             let ep = self.endpoint.clone();
             self.rt.spawn(async move {
-                ep.close().await;
+                let _ = tokio::time::timeout(Duration::from_secs(2), ep.close()).await;
             });
         }
     }
@@ -1657,7 +1763,7 @@ pub fn spawn_guest_session(
 
         let conn = tokio::select! {
             _ = wait_close_cmd(&mut cmd_rx) => {
-                endpoint.close().await;
+                let _ = tokio::time::timeout(Duration::from_secs(2), endpoint.close()).await;
                 return;
             }
             res = endpoint.connect(ticket.addr, MULTIPLAYER_ALPN) => match res {
@@ -1675,7 +1781,7 @@ pub fn spawn_guest_session(
 
         let (mut send, mut recv) = tokio::select! {
             _ = wait_close_cmd(&mut cmd_rx) => {
-                endpoint.close().await;
+                let _ = tokio::time::timeout(Duration::from_secs(2), endpoint.close()).await;
                 return;
             }
             res = conn.open_bi() => match res {
@@ -1700,7 +1806,7 @@ pub fn spawn_guest_session(
         };
         let hello_res = tokio::select! {
             _ = wait_close_cmd(&mut cmd_rx) => {
-                endpoint.close().await;
+                let _ = tokio::time::timeout(Duration::from_secs(2), endpoint.close()).await;
                 return;
             }
             res = write_frame(&mut send, &hello) => res,
@@ -1721,7 +1827,7 @@ pub fn spawn_guest_session(
                     write_frame(&mut send, &WireMsg::Close),
                 )
                 .await;
-                endpoint.close().await;
+                let _ = tokio::time::timeout(Duration::from_secs(2), endpoint.close()).await;
                 return;
             }
             res = read_frame(&mut recv) => res,
@@ -1748,7 +1854,7 @@ pub fn spawn_guest_session(
                     ))
                     .await;
                 ctx.request_repaint();
-                endpoint.close().await;
+                let _ = tokio::time::timeout(Duration::from_secs(2), endpoint.close()).await;
                 return;
             }
             _ => {
@@ -1756,7 +1862,7 @@ pub fn spawn_guest_session(
                     .send(SshEvent::Error("invalid welcome from host".into()))
                     .await;
                 ctx.request_repaint();
-                endpoint.close().await;
+                let _ = tokio::time::timeout(Duration::from_secs(2), endpoint.close()).await;
                 return;
             }
         };
@@ -1771,7 +1877,7 @@ pub fn spawn_guest_session(
             &ctx,
         )
         .await;
-        endpoint.close().await;
+        let _ = tokio::time::timeout(Duration::from_secs(2), endpoint.close()).await;
     });
 
     Ok((

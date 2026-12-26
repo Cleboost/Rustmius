@@ -48,6 +48,10 @@ pub fn render_known_hosts_view(
                 return;
             }
 
+            let src_vault_os = t!("kh_source_vault_os");
+            let src_os = t!("kh_source_os");
+            let delete_label = t!("kh_delete");
+
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
@@ -74,13 +78,17 @@ pub fn render_known_hosts_view(
 
                                 ui.vertical(|ui| {
                                     ui.horizontal(|ui| {
-                                        let host_label = if entry.port == 22 {
-                                            entry.host.clone()
-                                        } else {
-                                            format!("{}:{}", entry.host, entry.port)
-                                        };
+                                        let host_label: std::borrow::Cow<'_, str> =
+                                            if entry.port == 22 {
+                                                std::borrow::Cow::Borrowed(entry.host.as_str())
+                                            } else {
+                                                std::borrow::Cow::Owned(format!(
+                                                    "{}:{}",
+                                                    entry.host, entry.port
+                                                ))
+                                            };
                                         ui.label(
-                                            RichText::new(host_label)
+                                            RichText::new(host_label.as_ref())
                                                 .font(theme::semibold(13.5))
                                                 .color(theme::TEXT_PRIMARY),
                                         );
@@ -93,18 +101,14 @@ pub fn render_known_hosts_view(
                                         );
                                         let (src_text, src_bg, src_fg) = if *in_vault {
                                             (
-                                                &*t!("kh_source_vault_os"),
+                                                &*src_vault_os,
                                                 Color32::from_rgba_unmultiplied(
                                                     0x24, 0x96, 0xEE, 28,
                                                 ),
                                                 theme::ACCENT_BLUE,
                                             )
                                         } else {
-                                            (
-                                                &*t!("kh_source_os"),
-                                                theme::shade(10),
-                                                theme::TEXT_MUTED,
-                                            )
+                                            (&*src_os, theme::shade(10), theme::TEXT_MUTED)
                                         };
                                         pill_badge(ui, src_text, src_bg, src_fg);
                                     });
@@ -120,7 +124,7 @@ pub fn render_known_hosts_view(
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     if button(
                                         ui,
-                                        &t!("kh_delete"),
+                                        &delete_label,
                                         ButtonVariant::DangerSubtle,
                                         vec2(0.0, 28.0),
                                     )

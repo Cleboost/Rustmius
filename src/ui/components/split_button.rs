@@ -2,7 +2,7 @@
 
 use crate::ui::media::icons::{self, IconStyle, bold};
 use crate::ui::theme;
-use egui::{Align2, CornerRadius, CursorIcon, Rect, Sense, Stroke, Ui, pos2, vec2};
+use egui::{CornerRadius, CursorIcon, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 pub struct SplitButtonResponse {
     pub primary_clicked: bool,
@@ -59,11 +59,9 @@ pub fn render_split_button(
         ],
         plus_stroke,
     );
-    painter.text(
-        pos2(primary.left() + 28.0, cy),
-        Align2::LEFT_CENTER,
-        label,
-        theme::medium(13.0),
+    painter.galley(
+        pos2(primary.left() + 28.0, cy - label_galley.size().y * 0.5),
+        label_galley,
         theme::TEXT_PRIMARY,
     );
 

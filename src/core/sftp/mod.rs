@@ -119,6 +119,18 @@ pub fn entry_kind<'a>(name: &'a str, is_dir: bool, folder_label: &'a str) -> &'a
         .unwrap_or("--")
 }
 
+fn cmp_ignore_case(a: &str, b: &str) -> Ordering {
+    if a.is_ascii() && b.is_ascii() {
+        return a
+            .bytes()
+            .map(|c| c.to_ascii_lowercase())
+            .cmp(b.bytes().map(|c| c.to_ascii_lowercase()));
+    }
+    a.chars()
+        .flat_map(char::to_lowercase)
+        .cmp(b.chars().flat_map(char::to_lowercase))
+}
+
 pub fn sort_entries(entries: &mut [FileEntry], col: SortColumn, asc: bool) {
     entries.sort_by(|a, b| {
         match (a.is_dir, b.is_dir) {
@@ -128,18 +140,22 @@ pub fn sort_entries(entries: &mut [FileEntry], col: SortColumn, asc: bool) {
         }
 
         let ord = match col {
-            SortColumn::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+            SortColumn::Name => cmp_ignore_case(&a.name, &b.name),
             SortColumn::DateModified => a.modified.cmp(&b.modified),
             SortColumn::Size => a.size.unwrap_or(0).cmp(&b.size.unwrap_or(0)),
             SortColumn::Kind => {
-                let ka = entry_kind(&a.name, a.is_dir, "folder").to_lowercase();
-                let kb = entry_kind(&b.name, b.is_dir, "folder").to_lowercase();
-                ka.cmp(&kb)
+                let ka = entry_kind(&a.name, a.is_dir, "folder");
+                let kb = entry_kind(&b.name, b.is_dir, "folder");
+                cmp_ignore_case(ka, kb)
             }
         };
 
         let ord = if asc { ord } else { ord.reverse() };
-        ord.then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        if col == SortColumn::Name {
+            ord
+        } else {
+            ord.then_with(|| cmp_ignore_case(&a.name, &b.name))
+        }
     });
 }
 

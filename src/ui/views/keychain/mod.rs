@@ -111,6 +111,23 @@ const ACCENT_BLUE: Color32 = theme::ACCENT_BLUE;
 const KEY_BADGE_BG: Color32 = theme::KEY_BADGE_BG;
 const PANEL_WIDTH: f32 = 324.0;
 
+fn contains_ignore_ascii_case(haystack: &str, needle_lower: &str) -> bool {
+    if needle_lower.is_empty() {
+        return true;
+    }
+    if haystack.is_ascii() && needle_lower.is_ascii() {
+        let hb = haystack.as_bytes();
+        let nb = needle_lower.as_bytes();
+        if nb.len() > hb.len() {
+            return false;
+        }
+        return hb
+            .windows(nb.len())
+            .any(|w| w.iter().zip(nb).all(|(a, b)| a.to_ascii_lowercase() == *b));
+    }
+    haystack.to_lowercase().contains(needle_lower)
+}
+
 pub fn render_keychain_view(
     ui: &mut Ui,
     keys: &[SshKeyEntry],
@@ -142,13 +159,13 @@ pub fn render_keychain_view(
             |ui| {
                 render_toolbar(ui, state, &mut action);
 
-                let query = state.search_query.trim().to_lowercase();
+                let query = state.search_query.trim().to_ascii_lowercase();
                 let filtered: Vec<&SshKeyEntry> = keys
                     .iter()
                     .filter(|k| {
                         query.is_empty()
-                            || k.label.to_lowercase().contains(&query)
-                            || k.key_type.label().to_lowercase().contains(&query)
+                            || contains_ignore_ascii_case(&k.label, &query)
+                            || contains_ignore_ascii_case(k.key_type.label(), &query)
                     })
                     .collect();
 
@@ -981,9 +998,9 @@ fn render_right_panel(
                 );
                 ui.add_space(2.0);
                 let mut priv_pem = if ui.available_width() >= 260.0 {
-                    entry.private_key_pem.clone()
+                    entry.private_key_pem.as_str()
                 } else {
-                    String::new()
+                    ""
                 };
                 egui::ScrollArea::vertical()
                     .id_salt("edit_priv_key_scroll")
@@ -1006,9 +1023,9 @@ fn render_right_panel(
                 );
                 ui.add_space(2.0);
                 let mut pk = if ui.available_width() >= 260.0 {
-                    entry.public_key.clone()
+                    entry.public_key.as_str()
                 } else {
-                    String::new()
+                    ""
                 };
                 egui::ScrollArea::vertical()
                     .id_salt("edit_pub_key_scroll")

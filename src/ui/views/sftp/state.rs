@@ -123,12 +123,28 @@ impl PanelState {
         sort_entries(&mut self.entries, self.sort.0, self.sort.1);
     }
 
-    pub fn visible_entries(&self) -> Vec<&FileEntry> {
+    pub fn visible_entry_indices(&self) -> Vec<usize> {
         let q = self.filter_query.trim().to_ascii_lowercase();
+        let qb = q.as_bytes();
         self.entries
             .iter()
-            .filter(|e| self.show_hidden || !e.name.starts_with('.'))
-            .filter(|e| q.is_empty() || e.name.to_ascii_lowercase().contains(&q))
+            .enumerate()
+            .filter(|(_, e)| self.show_hidden || !e.name.starts_with('.'))
+            .filter(|(_, e)| {
+                if qb.is_empty() {
+                    return true;
+                }
+                if e.name.is_ascii() && q.is_ascii() {
+                    let hb = e.name.as_bytes();
+                    hb.len() >= qb.len()
+                        && hb
+                            .windows(qb.len())
+                            .any(|w| w.iter().zip(qb).all(|(a, b)| a.to_ascii_lowercase() == *b))
+                } else {
+                    e.name.to_ascii_lowercase().contains(&q)
+                }
+            })
+            .map(|(idx, _)| idx)
             .collect()
     }
 

@@ -35,6 +35,8 @@ struct LinkHoverState {
     last_rendered_link: Option<DetectedLink>,
     last_anchor_rect: Option<Rect>,
     copied_at: Option<f64>,
+    last_link_query: Option<(u64, usize, usize)>,
+    last_link_result: Option<DetectedLink>,
 }
 
 fn ansi_to_color32(color: AnsiColor, is_fg: bool) -> Color32 {
@@ -134,6 +136,23 @@ fn brighten_ansi(color: AnsiColor) -> AnsiColor {
 
 const TERM_PAD: f32 = 12.0;
 
+#[inline]
+fn is_cjk_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x2E80..=0x2FFF
+            | 0x3000..=0x30FF
+            | 0x3130..=0x318F
+            | 0x31F0..=0x31FF
+            | 0x3400..=0x4DBF
+            | 0x4E00..=0x9FFF
+            | 0xAC00..=0xD7AF
+            | 0xF900..=0xFAFF
+            | 0xFF00..=0xFFEF
+            | 0x20000..=0x2FA1F
+    )
+}
+
 pub fn compute_grid_size(avail: Vec2, cell_w: f32, cell_h: f32) -> (usize, usize) {
     let inner_w = (avail.x - TERM_PAD * 2.0).max(cell_w * 10.0);
     let inner_h = (avail.y - TERM_PAD * 2.0).max(cell_h * 4.0);
@@ -150,6 +169,275 @@ pub fn estimate_terminal_grid(ctx: &egui::Context, font_size: f32, avail: Vec2) 
         (w.max(6.0), h.max(12.0))
     });
     compute_grid_size(avail, cell_w, cell_h)
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct TerminalGridCacheKey {
+    generation: u64,
+    fonts_generation: u64,
+    cols: usize,
+    rows: usize,
+    font_size_bits: u32,
+    bright_bold: bool,
+    origin_x_bits: u32,
+    origin_y_bits: u32,
+    ppp_bits: u32,
+}
+
+#[derive(Clone)]
+struct TerminalGridCache {
+    key: TerminalGridCacheKey,
+    shapes: Vec<egui::Shape>,
+    cursor_rect: Option<Rect>,
+}
+
+fn flush_ascii_run(
+    ui: &Ui,
+    shapes: &mut Vec<egui::Shape>,
+    run_pos: Pos2,
+    job: &mut egui::text::LayoutJob,
+) {
+    if job.text.is_empty() {
+        return;
+    }
+    let taken = std::mem::take(job);
+    let galley = ui.fonts_mut(|f| f.layout_job(taken));
+    shapes.push(egui::Shape::galley(run_pos, galley, Color32::WHITE));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_terminal_grid_shapes(
+    ui: &Ui,
+    terminal: &TerminalState,
+    origin: Pos2,
+    cols: usize,
+    rows: usize,
+    cell_w: f32,
+    cell_h: f32,
+    font_id: &FontId,
+    bright_bold: bool,
+) -> (Vec<egui::Shape>, Option<Rect>) {
+    let content = terminal.term().renderable_content();
+    let display_offset = content.display_offset as i32;
+    let cursor_point = content.cursor.point;
+    let selection = content.selection;
+
+    let mut bg_shapes: Vec<egui::Shape> = Vec::new();
+    let mut fg_shapes: Vec<egui::Shape> = Vec::with_capacity(rows * 2);
+
+    let mut cur_row: Option<usize> = None;
+    let mut bg_run: Option<(usize, usize, usize, Color32)> = None; // (row, start_col, end_col, color)
+
+    let mut text_run_start: Option<(usize, usize)> = None; // (row, start_col)
+    let mut text_run_next_col: usize = 0;
+    let mut text_job = egui::text::LayoutJob::default();
+    let mut last_fg: Option<Color32> = None;
+    let mut pending_spaces: usize = 0;
+
+    let flush_bg = |bg_shapes: &mut Vec<egui::Shape>,
+                    bg_run: &mut Option<(usize, usize, usize, Color32)>| {
+        if let Some((r, c0, c1, color)) = bg_run.take() {
+            let rect = Rect::from_min_size(
+                Pos2::new(origin.x + c0 as f32 * cell_w, origin.y + r as f32 * cell_h),
+                Vec2::new((c1 - c0 + 1) as f32 * cell_w, cell_h),
+            );
+            bg_shapes.push(egui::Shape::rect_filled(rect, 0.0, color));
+        }
+    };
+
+    let flush_text = |ui: &Ui,
+                      fg_shapes: &mut Vec<egui::Shape>,
+                      text_run_start: &mut Option<(usize, usize)>,
+                      text_job: &mut egui::text::LayoutJob,
+                      last_fg: &mut Option<Color32>,
+                      pending_spaces: &mut usize| {
+        if let Some((r, c0)) = text_run_start.take() {
+            let pos = Pos2::new(origin.x + c0 as f32 * cell_w, origin.y + r as f32 * cell_h);
+            flush_ascii_run(ui, fg_shapes, pos, text_job);
+        }
+        *last_fg = None;
+        *pending_spaces = 0;
+    };
+
+    for indexed in content.display_iter {
+        let row_idx = indexed.point.line.0 + display_offset;
+        if row_idx < 0 || row_idx >= rows as i32 {
+            continue;
+        }
+        let r = row_idx as usize;
+        let col_idx = indexed.point.column.0;
+        if col_idx >= cols {
+            continue;
+        }
+
+        if cur_row != Some(r) {
+            flush_bg(&mut bg_shapes, &mut bg_run);
+            flush_text(
+                ui,
+                &mut fg_shapes,
+                &mut text_run_start,
+                &mut text_job,
+                &mut last_fg,
+                &mut pending_spaces,
+            );
+            cur_row = Some(r);
+        }
+
+        let fg_ansi = if bright_bold && indexed.flags.contains(Flags::BOLD) {
+            brighten_ansi(indexed.fg)
+        } else {
+            indexed.fg
+        };
+        let mut fg = ansi_to_color32(fg_ansi, true);
+        let mut bg = ansi_to_color32(indexed.bg, false);
+        if indexed.flags.contains(Flags::INVERSE) {
+            std::mem::swap(&mut fg, &mut bg);
+        }
+
+        let is_selected = selection
+            .map(|s| s.contains_cell(&indexed, cursor_point, content.cursor.shape))
+            .unwrap_or(false);
+        let effective_bg = if is_selected {
+            Some(theme::ACCENT_BLUE.linear_multiply(0.4))
+        } else if bg != theme::TERM_BG {
+            Some(bg)
+        } else {
+            None
+        };
+
+        match (effective_bg, &mut bg_run) {
+            (Some(c), Some((br, _, end_c, bc)))
+                if *br == r && *end_c + 1 == col_idx && *bc == c =>
+            {
+                *end_c = col_idx;
+            }
+            (Some(c), _) => {
+                flush_bg(&mut bg_shapes, &mut bg_run);
+                bg_run = Some((r, col_idx, col_idx, c));
+            }
+            (None, _) => {
+                flush_bg(&mut bg_shapes, &mut bg_run);
+            }
+        }
+
+        let ch = indexed.c;
+        if ch == ' ' || ch == '\0' {
+            if text_run_start.is_some() && col_idx == text_run_next_col {
+                pending_spaces += 1;
+                text_run_next_col += 1;
+            }
+            continue;
+        }
+
+        let x = origin.x + col_idx as f32 * cell_w;
+        let y = origin.y + r as f32 * cell_h;
+        let cell_rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(cell_w, cell_h));
+
+        if ch.is_ascii_graphic() {
+            if text_run_start.is_none() || col_idx != text_run_next_col {
+                flush_text(
+                    ui,
+                    &mut fg_shapes,
+                    &mut text_run_start,
+                    &mut text_job,
+                    &mut last_fg,
+                    &mut pending_spaces,
+                );
+                text_run_start = Some((r, col_idx));
+            }
+            if pending_spaces > 0 {
+                let start_byte = text_job.text.len();
+                for _ in 0..pending_spaces {
+                    text_job.text.push(' ');
+                }
+                let end_byte = text_job.text.len();
+                if let Some(last_sec) = text_job.sections.last_mut() {
+                    last_sec.byte_range.end = egui::text::ByteIndex(end_byte);
+                } else {
+                    text_job.sections.push(egui::text::LayoutSection {
+                        leading_space: 0.0,
+                        wrap_indent: 0.0,
+                        byte_range: egui::text::ByteIndex(start_byte)
+                            ..egui::text::ByteIndex(end_byte),
+                        format: egui::TextFormat::simple(font_id.clone(), fg),
+                    });
+                    last_fg = Some(fg);
+                }
+                pending_spaces = 0;
+            }
+            let start_byte = text_job.text.len();
+            text_job.text.push(ch);
+            let end_byte = text_job.text.len();
+            if last_fg == Some(fg)
+                && let Some(last_sec) = text_job.sections.last_mut()
+            {
+                last_sec.byte_range.end = egui::text::ByteIndex(end_byte);
+            } else {
+                text_job.sections.push(egui::text::LayoutSection {
+                    leading_space: 0.0,
+                    wrap_indent: 0.0,
+                    byte_range: egui::text::ByteIndex(start_byte)..egui::text::ByteIndex(end_byte),
+                    format: egui::TextFormat::simple(font_id.clone(), fg),
+                });
+                last_fg = Some(fg);
+            }
+            text_run_next_col = col_idx + 1;
+        } else {
+            flush_text(
+                ui,
+                &mut fg_shapes,
+                &mut text_run_start,
+                &mut text_job,
+                &mut last_fg,
+                &mut pending_spaces,
+            );
+            if ('\u{2800}'..='\u{28FF}').contains(&ch) {
+                paint_braille_shapes(&mut fg_shapes, cell_rect, ch, fg);
+            } else if ('\u{2500}'..='\u{257F}').contains(&ch)
+                && paint_box_drawing_shapes(&mut fg_shapes, cell_rect, ch, fg)
+            {
+                // Rendered as crisp cell-aligned vector primitives.
+            } else if ('\u{2580}'..='\u{259F}').contains(&ch)
+                && paint_block_element_shapes(&mut fg_shapes, cell_rect, ch, fg)
+            {
+                // Rendered as crisp cell-aligned block primitives.
+            } else {
+                if is_cjk_char(ch) {
+                    theme::ensure_cjk_fonts_loaded(ui.ctx());
+                }
+                let mut buf = [0u8; 4];
+                let s = ch.encode_utf8(&mut buf);
+                let galley = ui.fonts_mut(|f| f.layout_no_wrap(s.to_owned(), font_id.clone(), fg));
+                fg_shapes.push(egui::Shape::galley(Pos2::new(x, y), galley, fg));
+            }
+        }
+    }
+
+    flush_bg(&mut bg_shapes, &mut bg_run);
+    flush_text(
+        ui,
+        &mut fg_shapes,
+        &mut text_run_start,
+        &mut text_job,
+        &mut last_fg,
+        &mut pending_spaces,
+    );
+
+    bg_shapes.extend(fg_shapes);
+
+    let cur_row = cursor_point.line.0 + display_offset;
+    let cursor_rect = if cur_row >= 0 && cur_row < rows as i32 && cursor_point.column.0 < cols {
+        let cx = origin.x + cursor_point.column.0 as f32 * cell_w;
+        let cy = origin.y + cur_row as f32 * cell_h;
+        Some(Rect::from_min_size(
+            Pos2::new(cx, cy),
+            Vec2::new(cell_w, cell_h),
+        ))
+    } else {
+        None
+    };
+
+    (bg_shapes, cursor_rect)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -269,7 +557,12 @@ pub fn render_terminal(
             .filter(|p| grid_rect.contains(*p) && response.hovered())
             .and_then(|p| {
                 let (col, row) = pos_to_cell(p);
-                terminal.link_at(col, row).map(|link| (row, link))
+                let query = (terminal.generation(), col, row);
+                if link_state.last_link_query != Some(query) {
+                    link_state.last_link_query = Some(query);
+                    link_state.last_link_result = terminal.link_at(col, row);
+                }
+                link_state.last_link_result.clone().map(|link| (row, link))
             })
     } else {
         None
@@ -442,68 +735,48 @@ pub fn render_terminal(
         link_state.leave_since = None;
     }
 
-    // Cell rendering
-    let content = terminal.term().renderable_content();
-    let display_offset = content.display_offset as i32;
-    let cursor_point = content.cursor.point;
-    let selection = content.selection;
-
-    for indexed in content.display_iter {
-        let row_idx = indexed.point.line.0 + display_offset;
-        if row_idx < 0 || row_idx >= rows as i32 {
-            continue;
-        }
-        let col_idx = indexed.point.column.0;
-        if col_idx >= cols {
-            continue;
-        }
-
-        let x = origin.x + col_idx as f32 * cell_w;
-        let y = origin.y + row_idx as f32 * cell_h;
-        let cell_rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(cell_w, cell_h));
-
-        let fg_ansi = if bright_bold && indexed.flags.contains(Flags::BOLD) {
-            brighten_ansi(indexed.fg)
-        } else {
-            indexed.fg
-        };
-        let mut fg = ansi_to_color32(fg_ansi, true);
-        let mut bg = ansi_to_color32(indexed.bg, false);
-        if indexed.flags.contains(Flags::INVERSE) {
-            std::mem::swap(&mut fg, &mut bg);
-        }
-
-        let is_selected = selection
-            .map(|s| s.contains_cell(&indexed, cursor_point, content.cursor.shape))
-            .unwrap_or(false);
-        if is_selected {
-            painter.rect_filled(cell_rect, 0.0, theme::ACCENT_BLUE.linear_multiply(0.4));
-        } else if bg != theme::TERM_BG {
-            painter.rect_filled(cell_rect, 0.0, bg);
-        }
-
-        if ('\u{2800}'..='\u{28FF}').contains(&indexed.c) {
-            paint_braille(&painter, cell_rect, indexed.c, fg);
-        } else if ('\u{2500}'..='\u{257F}').contains(&indexed.c)
-            && paint_box_drawing(&painter, cell_rect, indexed.c, fg)
-        {
-            // Rendered as crisp cell-aligned vector primitives.
-        } else if ('\u{2580}'..='\u{259F}').contains(&indexed.c)
-            && paint_block_element(&painter, cell_rect, indexed.c, fg)
-        {
-            // Rendered as crisp cell-aligned block primitives.
-        } else if indexed.c != ' ' && indexed.c != '\0' {
-            let mut buf = [0u8; 4];
-            let s = indexed.c.encode_utf8(&mut buf);
-            painter.text(
-                Pos2::new(x, y),
-                egui::Align2::LEFT_TOP,
-                s,
-                font_id.clone(),
-                fg,
+    // Cell rendering (batched per row & cached across idle frames)
+    let grid_cache_id = response.id.with("terminal_grid_cache");
+    let cache_key = TerminalGridCacheKey {
+        generation: terminal.generation(),
+        fonts_generation: theme::fonts_generation(),
+        cols,
+        rows,
+        font_size_bits: font_size.to_bits(),
+        bright_bold,
+        origin_x_bits: origin.x.to_bits(),
+        origin_y_bits: origin.y.to_bits(),
+        ppp_bits: ui.ctx().pixels_per_point().to_bits(),
+    };
+    let cached: Option<TerminalGridCache> = ui.data(|d| d.get_temp(grid_cache_id));
+    let (grid_shapes, cursor_rect) = match cached {
+        Some(c) if c.key == cache_key => (c.shapes, c.cursor_rect),
+        _ => {
+            let (shapes, cursor_rect) = build_terminal_grid_shapes(
+                ui,
+                terminal,
+                origin,
+                cols,
+                rows,
+                cell_w,
+                cell_h,
+                &font_id,
+                bright_bold,
             );
+            ui.data_mut(|d| {
+                d.insert_temp(
+                    grid_cache_id,
+                    TerminalGridCache {
+                        key: cache_key,
+                        shapes: shapes.clone(),
+                        cursor_rect,
+                    },
+                );
+            });
+            (shapes, cursor_rect)
         }
-    }
+    };
+    painter.extend(grid_shapes);
 
     // Hovered link highlight & underline
     if let Some(ref link) = link_state.active_link {
@@ -539,11 +812,7 @@ pub fn render_terminal(
     }
 
     // Cursor
-    let cur_row = cursor_point.line.0 + display_offset;
-    if cur_row >= 0 && cur_row < rows as i32 && cursor_point.column.0 < cols {
-        let cx = origin.x + cursor_point.column.0 as f32 * cell_w;
-        let cy = origin.y + cur_row as f32 * cell_h;
-        let cur_rect = Rect::from_min_size(Pos2::new(cx, cy), Vec2::new(cell_w, cell_h));
+    if let Some(cur_rect) = cursor_rect {
         painter.rect_filled(cur_rect, 0.0, theme::ACCENT_GREEN.linear_multiply(0.55));
     }
 
@@ -1051,7 +1320,7 @@ fn render_link_popover(
     state.popover_rect = Some(area_resp.response.rect);
 }
 
-fn paint_braille(painter: &egui::Painter, cell: Rect, ch: char, fg: Color32) {
+fn paint_braille_shapes(shapes: &mut Vec<egui::Shape>, cell: Rect, ch: char, fg: Color32) {
     let bits = (ch as u32) - 0x2800;
     if bits == 0 {
         return;
@@ -1073,7 +1342,7 @@ fn paint_braille(painter: &egui::Painter, cell: Rect, ch: char, fg: Color32) {
                 cell.min.x + cell.width() * fx,
                 cell.min.y + cell.height() * fy,
             );
-            painter.circle_filled(p, r, fg);
+            shapes.push(egui::Shape::circle_filled(p, r, fg));
         }
     }
 }
@@ -1086,7 +1355,12 @@ enum LineWeight {
     Double,
 }
 
-fn paint_box_drawing(painter: &egui::Painter, cell: Rect, ch: char, fg: Color32) -> bool {
+fn paint_box_drawing_shapes(
+    shapes: &mut Vec<egui::Shape>,
+    cell: Rect,
+    ch: char,
+    fg: Color32,
+) -> bool {
     use LineWeight::{Double, Heavy, Light, None};
 
     let l = cell.min.x;
@@ -1130,20 +1404,32 @@ fn paint_box_drawing(painter: &egui::Painter, cell: Rect, ch: char, fg: Color32)
                 ],
                 _ => unreachable!(),
             };
-            painter.add(egui::Shape::line(pts, Stroke::new(light_w, fg)));
+            shapes.push(egui::Shape::line(pts, Stroke::new(light_w, fg)));
             return true;
         }
         '╱' => {
-            painter.line_segment([pos2(l, b), pos2(r, t)], Stroke::new(light_w, fg));
+            shapes.push(egui::Shape::line_segment(
+                [pos2(l, b), pos2(r, t)],
+                Stroke::new(light_w, fg),
+            ));
             return true;
         }
         '╲' => {
-            painter.line_segment([pos2(l, t), pos2(r, b)], Stroke::new(light_w, fg));
+            shapes.push(egui::Shape::line_segment(
+                [pos2(l, t), pos2(r, b)],
+                Stroke::new(light_w, fg),
+            ));
             return true;
         }
         '╳' => {
-            painter.line_segment([pos2(l, b), pos2(r, t)], Stroke::new(light_w, fg));
-            painter.line_segment([pos2(l, t), pos2(r, b)], Stroke::new(light_w, fg));
+            shapes.push(egui::Shape::line_segment(
+                [pos2(l, b), pos2(r, t)],
+                Stroke::new(light_w, fg),
+            ));
+            shapes.push(egui::Shape::line_segment(
+                [pos2(l, t), pos2(r, b)],
+                Stroke::new(light_w, fg),
+            ));
             return true;
         }
         _ => {}
@@ -1263,54 +1549,71 @@ fn paint_box_drawing(painter: &egui::Painter, cell: Rect, ch: char, fg: Color32)
         _ => return false,
     };
 
-    let draw_h = |x0: f32, x1: f32, w: LineWeight| match w {
+    let mut draw_h = |x0: f32, x1: f32, w: LineWeight| match w {
         None => {}
         Light => {
-            painter.line_segment([pos2(x0, cy), pos2(x1, cy)], Stroke::new(light_w, fg));
+            shapes.push(egui::Shape::line_segment(
+                [pos2(x0, cy), pos2(x1, cy)],
+                Stroke::new(light_w, fg),
+            ));
         }
         Heavy => {
-            painter.line_segment([pos2(x0, cy), pos2(x1, cy)], Stroke::new(heavy_w, fg));
+            shapes.push(egui::Shape::line_segment(
+                [pos2(x0, cy), pos2(x1, cy)],
+                Stroke::new(heavy_w, fg),
+            ));
         }
         Double => {
-            painter.line_segment(
+            shapes.push(egui::Shape::line_segment(
                 [pos2(x0, cy - dbl_gap), pos2(x1, cy - dbl_gap)],
                 Stroke::new(light_w, fg),
-            );
-            painter.line_segment(
+            ));
+            shapes.push(egui::Shape::line_segment(
                 [pos2(x0, cy + dbl_gap), pos2(x1, cy + dbl_gap)],
                 Stroke::new(light_w, fg),
-            );
+            ));
         }
     };
-    let draw_v = |y0: f32, y1: f32, w: LineWeight| match w {
-        None => {}
-        Light => {
-            painter.line_segment([pos2(cx, y0), pos2(cx, y1)], Stroke::new(light_w, fg));
-        }
-        Heavy => {
-            painter.line_segment([pos2(cx, y0), pos2(cx, y1)], Stroke::new(heavy_w, fg));
-        }
-        Double => {
-            painter.line_segment(
-                [pos2(cx - dbl_gap, y0), pos2(cx - dbl_gap, y1)],
-                Stroke::new(light_w, fg),
-            );
-            painter.line_segment(
-                [pos2(cx + dbl_gap, y0), pos2(cx + dbl_gap, y1)],
-                Stroke::new(light_w, fg),
-            );
-        }
-    };
-
     let (wl, wr, wu, wd) = arms;
     draw_h(l, cx, wl);
     draw_h(cx, r, wr);
+
+    let mut draw_v = |y0: f32, y1: f32, w: LineWeight| match w {
+        None => {}
+        Light => {
+            shapes.push(egui::Shape::line_segment(
+                [pos2(cx, y0), pos2(cx, y1)],
+                Stroke::new(light_w, fg),
+            ));
+        }
+        Heavy => {
+            shapes.push(egui::Shape::line_segment(
+                [pos2(cx, y0), pos2(cx, y1)],
+                Stroke::new(heavy_w, fg),
+            ));
+        }
+        Double => {
+            shapes.push(egui::Shape::line_segment(
+                [pos2(cx - dbl_gap, y0), pos2(cx - dbl_gap, y1)],
+                Stroke::new(light_w, fg),
+            ));
+            shapes.push(egui::Shape::line_segment(
+                [pos2(cx + dbl_gap, y0), pos2(cx + dbl_gap, y1)],
+                Stroke::new(light_w, fg),
+            ));
+        }
+    };
     draw_v(t, cy, wu);
     draw_v(cy, b, wd);
     true
 }
 
-fn paint_block_element(painter: &egui::Painter, cell: Rect, ch: char, fg: Color32) -> bool {
+fn paint_block_element_shapes(
+    shapes: &mut Vec<egui::Shape>,
+    cell: Rect,
+    ch: char,
+    fg: Color32,
+) -> bool {
     let l = cell.min.x;
     let r = cell.max.x;
     let t = cell.min.y;
@@ -1320,8 +1623,8 @@ fn paint_block_element(painter: &egui::Painter, cell: Rect, ch: char, fg: Color3
     let cx = cell.center().x;
     let cy = cell.center().y;
 
-    let fill = |rect: Rect, color: Color32| {
-        painter.rect_filled(rect, 0.0, color);
+    let mut fill = |rect: Rect, color: Color32| {
+        shapes.push(egui::Shape::rect_filled(rect, 0.0, color));
     };
     match ch {
         '▀' => fill(Rect::from_min_max(pos2(l, t), pos2(r, cy)), fg),

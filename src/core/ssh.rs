@@ -410,6 +410,7 @@ fn ssh_client_config() -> client::Config {
     client::Config {
         keepalive_interval: Some(KEEPALIVE_INTERVAL),
         keepalive_max: KEEPALIVE_MAX,
+        nodelay: true,
         ..Default::default()
     }
 }
@@ -421,20 +422,27 @@ async fn handle_channel_msg(
     evt_tx: &mpsc::Sender<SshEvent>,
     ctx: &egui::Context,
     last_repaint: &mut std::time::Instant,
+    repaint_scheduled: &mut bool,
 ) -> bool {
     match msg {
         Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, .. }) => {
-            let was_empty = evt_tx.capacity() == SSH_EVENT_CHANNEL_CAPACITY;
             let _ = evt_tx.send(SshEvent::Output(data.to_vec())).await;
-            if was_empty || last_repaint.elapsed() >= REPAINT_COALESCE_INTERVAL {
+            let elapsed = last_repaint.elapsed();
+            if elapsed >= REPAINT_COALESCE_INTERVAL {
                 ctx.request_repaint();
                 *last_repaint = std::time::Instant::now();
+                *repaint_scheduled = false;
+            } else if !*repaint_scheduled {
+                ctx.request_repaint_after(REPAINT_COALESCE_INTERVAL - elapsed);
+                *repaint_scheduled = true;
             }
             true
         }
         Some(ChannelMsg::ExitStatus { exit_status }) => {
             let _ = evt_tx.send(SshEvent::ExitStatus(exit_status)).await;
             ctx.request_repaint();
+            *last_repaint = std::time::Instant::now();
+            *repaint_scheduled = false;
             true
         }
         Some(ChannelMsg::Close) | None => false,
@@ -446,7 +454,7 @@ async fn connect_tcp_with_timeout(
     addr: &str,
     timeout_dur: std::time::Duration,
 ) -> Result<tokio::net::TcpStream> {
-    tokio::time::timeout(timeout_dur, tokio::net::TcpStream::connect(addr))
+    let stream = tokio::time::timeout(timeout_dur, tokio::net::TcpStream::connect(addr))
         .await
         .map_err(|_| {
             anyhow::anyhow!(
@@ -454,7 +462,9 @@ async fn connect_tcp_with_timeout(
                 timeout_dur.as_secs()
             )
         })?
-        .with_context(|| format!("TCP connection failed to {addr}"))
+        .with_context(|| format!("TCP connection failed to {addr}"))?;
+    let _ = stream.set_nodelay(true);
+    Ok(stream)
 }
 
 pub(crate) async fn connect_authenticated(
@@ -504,6 +514,9 @@ async fn run_ssh(
         &ctx,
     )
     .await?;
+    let cached_os = host.os;
+    drop(host);
+    drop(keychain_key);
 
     let mut channel = session.channel_open_session().await?;
     channel
@@ -514,18 +527,16 @@ async fn run_ssh(
     let _ = evt_tx.send(SshEvent::Connected).await;
     ctx.request_repaint();
     let mut last_repaint = std::time::Instant::now() - REPAINT_COALESCE_INTERVAL;
+    let mut repaint_scheduled = false;
 
-    if should_detect_remote_os(host.os)
-        && let Some(os) = detect_remote_os(&mut session).await
-    {
-        let _ = evt_tx.send(SshEvent::OsDetected(os)).await;
-        ctx.request_repaint();
+    if should_detect_remote_os(cached_os) {
+        spawn_detect_remote_os(&mut session, evt_tx.clone(), ctx.clone()).await;
     }
 
     loop {
         tokio::select! {
             msg = channel.wait() => {
-                if !handle_channel_msg(msg, &evt_tx, &ctx, &mut last_repaint).await {
+                if !handle_channel_msg(msg, &evt_tx, &ctx, &mut last_repaint, &mut repaint_scheduled).await {
                     break;
                 }
             }
@@ -554,10 +565,9 @@ pub(crate) fn should_detect_remote_os(cached_os: OsKind) -> bool {
     cached_os == OsKind::Unknown
 }
 
-pub(crate) async fn detect_remote_os(session: &mut Handle<ClientHandler>) -> Option<OsKind> {
-    let Ok(mut ch) = session.channel_open_session().await else {
-        return None;
-    };
+pub(crate) async fn detect_remote_os_on_channel(
+    mut ch: russh::Channel<russh::client::Msg>,
+) -> Option<OsKind> {
     if ch
         .exec(
             true,
@@ -588,6 +598,22 @@ pub(crate) async fn detect_remote_os(session: &mut Handle<ClientHandler>) -> Opt
     } else {
         Some(os)
     }
+}
+
+pub(crate) async fn spawn_detect_remote_os(
+    session: &mut Handle<ClientHandler>,
+    evt_tx: mpsc::Sender<SshEvent>,
+    ctx: egui::Context,
+) {
+    let Ok(ch) = session.channel_open_session().await else {
+        return;
+    };
+    tokio::spawn(async move {
+        if let Some(os) = detect_remote_os_on_channel(ch).await {
+            let _ = evt_tx.send(SshEvent::OsDetected(os)).await;
+            ctx.request_repaint();
+        }
+    });
 }
 
 pub fn parse_os_release(output: &str) -> OsKind {
@@ -653,8 +679,18 @@ mod tests {
         let (evt_tx, mut evt_rx) = mpsc::channel(SSH_EVENT_CHANNEL_CAPACITY);
         let ctx = egui::Context::default();
         let mut last_repaint = std::time::Instant::now();
+        let mut repaint_scheduled = false;
 
-        assert!(handle_channel_msg(Some(ChannelMsg::Eof), &evt_tx, &ctx, &mut last_repaint).await);
+        assert!(
+            handle_channel_msg(
+                Some(ChannelMsg::Eof),
+                &evt_tx,
+                &ctx,
+                &mut last_repaint,
+                &mut repaint_scheduled
+            )
+            .await
+        );
         assert!(
             handle_channel_msg(
                 Some(ChannelMsg::ExtendedData {
@@ -664,6 +700,7 @@ mod tests {
                 &evt_tx,
                 &ctx,
                 &mut last_repaint,
+                &mut repaint_scheduled,
             )
             .await
         );
@@ -673,11 +710,19 @@ mod tests {
                 &evt_tx,
                 &ctx,
                 &mut last_repaint,
+                &mut repaint_scheduled,
             )
             .await
         );
         assert!(
-            !handle_channel_msg(Some(ChannelMsg::Close), &evt_tx, &ctx, &mut last_repaint).await
+            !handle_channel_msg(
+                Some(ChannelMsg::Close),
+                &evt_tx,
+                &ctx,
+                &mut last_repaint,
+                &mut repaint_scheduled
+            )
+            .await
         );
 
         assert!(matches!(evt_rx.try_recv(), Ok(SshEvent::Output(b)) if b == b"err"));

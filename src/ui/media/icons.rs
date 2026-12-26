@@ -10,12 +10,17 @@ pub enum IconStyle {
     Bold,
 }
 
+static TI_REGULAR_FAMILY: std::sync::LazyLock<FontFamily> =
+    std::sync::LazyLock::new(|| FontFamily::Name(theme::TI_REGULAR.into()));
+static TI_FILLED_FAMILY: std::sync::LazyLock<FontFamily> =
+    std::sync::LazyLock::new(|| FontFamily::Name(theme::TI_FILLED.into()));
+
 pub fn font(size: f32, style: IconStyle) -> FontId {
     let family = match style {
-        IconStyle::Regular | IconStyle::Bold => theme::TI_REGULAR,
-        IconStyle::Fill => theme::TI_FILLED,
+        IconStyle::Regular | IconStyle::Bold => TI_REGULAR_FAMILY.clone(),
+        IconStyle::Fill => TI_FILLED_FAMILY.clone(),
     };
-    FontId::new(size, FontFamily::Name(family.into()))
+    FontId::new(size, family)
 }
 
 /// Paints a Tabler icon glyph centered on `center`.

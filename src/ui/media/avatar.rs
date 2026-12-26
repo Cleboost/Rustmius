@@ -47,7 +47,7 @@ fn get_runtime_handle(ctx: &egui::Context) -> Option<tokio::runtime::Handle> {
 /// Validate and normalize a GitHub username according to GitHub's rules:
 /// `[A-Za-z0-9-]`, max 39 chars, no leading/trailing `-`, no consecutive `--`,
 /// after trimming surrounding whitespace and leading `@`.
-pub fn sanitize_github_username(username: &str) -> Option<String> {
+pub fn sanitize_github_username_str(username: &str) -> Option<&str> {
     let cleaned = username.trim().trim_start_matches('@');
     if cleaned.is_empty() || cleaned.len() > MAX_GITHUB_USERNAME_LEN {
         return None;
@@ -61,7 +61,12 @@ pub fn sanitize_github_username(username: &str) -> Option<String> {
     {
         return None;
     }
-    Some(cleaned.to_owned())
+    Some(cleaned)
+}
+
+#[cfg(test)]
+pub fn sanitize_github_username(username: &str) -> Option<String> {
+    sanitize_github_username_str(username).map(str::to_owned)
 }
 
 /// Paint the initials fallback badge when an avatar is unavailable or loading.
@@ -73,11 +78,12 @@ pub fn paint_avatar_fallback(
     fallback_font: FontId,
 ) {
     ui.painter().rect_filled(rect, corner_radius, FALLBACK_BG);
+    let mut buf = [0u8; 4];
     let initial = fallback_label
         .chars()
         .next()
-        .map(|c| c.to_ascii_uppercase().to_string())
-        .unwrap_or_else(|| "?".to_string());
+        .map(|c| c.to_ascii_uppercase().encode_utf8(&mut buf) as &str)
+        .unwrap_or("?");
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
@@ -114,13 +120,13 @@ pub fn paint_github_avatar(
     fallback_label: &str,
     fallback_font: FontId,
 ) {
-    let Some(clean_name) = sanitize_github_username(username) else {
+    let Some(clean_name) = sanitize_github_username_str(username) else {
         paint_avatar_fallback(ui, rect, corner_radius, fallback_label, fallback_font);
         return;
     };
 
     let ctx = ui.ctx();
-    let avatar_key = egui::Id::unique(("gh_avatar_tex", clean_name.clone()));
+    let avatar_key = egui::Id::unique(("gh_avatar_tex", clean_name));
     let state: Option<AvatarState> = ctx.data(|d| d.get_temp(avatar_key));
     let now = ctx.input(|i| i.time);
 
@@ -143,11 +149,12 @@ pub fn paint_github_avatar(
                     d.insert_temp(avatar_key, AvatarState::Loading);
                 });
                 let ctx_bg = ctx.clone();
+                let clean_owned = clean_name.to_owned();
                 handle.spawn(async move {
-                    let url = crate::core::multiplayer::github_avatar_url(&clean_name);
+                    let url = crate::core::multiplayer::github_avatar_url(&clean_owned);
                     let tex = fetch_and_decode_avatar(&url).await.map(|color_img| {
                         ctx_bg.load_texture(
-                            format!("gh_avatar_{clean_name}"),
+                            format!("gh_avatar_{clean_owned}"),
                             color_img,
                             egui::TextureOptions::LINEAR,
                         )

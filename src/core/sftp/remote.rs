@@ -3,7 +3,7 @@
 use super::local::local_delete;
 use super::{FileEntry, format_perms, parse_id_name_map};
 use crate::core::ssh::{
-    SshEvent, connect_authenticated, detect_remote_os, should_detect_remote_os,
+    SshEvent, connect_authenticated, detect_remote_os_on_channel, should_detect_remote_os,
 };
 use crate::storage::Host;
 use crate::storage::known_hosts::KnownHostEntry;
@@ -14,6 +14,7 @@ use russh_sftp::client::SftpSession;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
@@ -168,7 +169,7 @@ async fn run_sftp(
     let (ssh_tx, mut ssh_rx) = mpsc::channel(64);
     let fwd_tx = evt_tx.clone();
     let fwd_ctx = ctx.clone();
-    let _fwd_handle = tokio::spawn(async move {
+    let fwd_handle = tokio::spawn(async move {
         while let Some(ev) = ssh_rx.recv().await {
             if fwd_tx.send(SftpEvent::Ssh(ev)).await.is_err() {
                 break;
@@ -182,15 +183,20 @@ async fn run_sftp(
         .await;
     ctx.request_repaint();
 
-    let mut session = connect_authenticated(
+    let session_res = connect_authenticated(
         &host,
         vault_known_hosts,
         keychain_key.as_ref(),
         &ssh_tx,
         &ctx,
     )
-    .await?;
+    .await;
     drop(ssh_tx);
+    fwd_handle.abort();
+    let session = session_res?;
+    let cached_os = host.os;
+    drop(host);
+    drop(keychain_key);
 
     let _ = evt_tx
         .send(SftpEvent::Log(
@@ -218,38 +224,44 @@ async fn run_sftp(
         .await;
     ctx.request_repaint();
 
-    let sftp = tokio::time::timeout(step_timeout, SftpSession::new(ch.into_stream()))
-        .await
-        .map_err(|_| anyhow::anyhow!("Timed out initializing SFTP session"))?
-        .map_err(|e| anyhow::anyhow!("SFTP initialization failed: {e}"))?;
+    let sftp = Arc::new(
+        tokio::time::timeout(step_timeout, SftpSession::new(ch.into_stream()))
+            .await
+            .map_err(|_| anyhow::anyhow!("Timed out initializing SFTP session"))?
+            .map_err(|e| anyhow::anyhow!("SFTP initialization failed: {e}"))?,
+    );
 
     let _ = evt_tx.send(SftpEvent::Ssh(SshEvent::Connected)).await;
     ctx.request_repaint();
 
-    if should_detect_remote_os(host.os)
-        && let Some(os) = detect_remote_os(&mut session).await
+    if should_detect_remote_os(cached_os)
+        && let Ok(os_ch) = session.channel_open_session().await
     {
-        let _ = evt_tx.send(SftpEvent::Ssh(SshEvent::OsDetected(os))).await;
-        ctx.request_repaint();
+        let os_tx = evt_tx.clone();
+        let os_ctx = ctx.clone();
+        tokio::spawn(async move {
+            if let Some(os) = detect_remote_os_on_channel(os_ch).await {
+                let _ = os_tx.send(SftpEvent::Ssh(SshEvent::OsDetected(os))).await;
+                os_ctx.request_repaint();
+            }
+        });
     }
 
-    let home = sftp
-        .canonicalize(".")
-        .await
-        .unwrap_or_else(|_| "/".to_string());
+    let (home_res, passwd_res, group_res) = tokio::join!(
+        sftp.canonicalize("."),
+        sftp.read("/etc/passwd"),
+        sftp.read("/etc/group"),
+    );
+    let home = home_res.unwrap_or_else(|_| "/".to_string());
     let _ = evt_tx.send(SftpEvent::Home(home.clone())).await;
     ctx.request_repaint();
 
-    let remote_users = sftp
-        .read("/etc/passwd")
-        .await
+    let remote_users = passwd_res
         .ok()
         .and_then(|b| String::from_utf8(b).ok())
         .map(|s| parse_id_name_map(&s))
         .unwrap_or_default();
-    let remote_groups = sftp
-        .read("/etc/group")
-        .await
+    let remote_groups = group_res
         .ok()
         .and_then(|b| String::from_utf8(b).ok())
         .map(|s| parse_id_name_map(&s))
@@ -443,7 +455,7 @@ async fn run_sftp(
 }
 
 async fn send_remote_listing(
-    sftp: &SftpSession,
+    sftp: &Arc<SftpSession>,
     path: String,
     users: &HashMap<u32, String>,
     groups: &HashMap<u32, String>,
@@ -466,8 +478,10 @@ async fn send_remote_listing(
     ctx.request_repaint();
 }
 
+const SFTP_PIPELINE_CONCURRENCY: usize = 16;
+
 async fn list_remote_dir(
-    sftp: &SftpSession,
+    sftp: &Arc<SftpSession>,
     path: &str,
     users: &HashMap<u32, String>,
     groups: &HashMap<u32, String>,
@@ -476,15 +490,50 @@ async fn list_remote_dir(
         .read_dir(path)
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;
-    let mut entries = Vec::new();
+    let mut raw_entries: Vec<(String, String, russh_sftp::protocol::FileAttributes, bool)> =
+        Vec::new();
+    let mut symlinks: Vec<(usize, String)> = Vec::new();
     for entry in dir {
         let name = entry.file_name();
+        let full_path = entry.path();
         let meta = entry.metadata();
         let is_symlink = meta.is_symlink();
+        if is_symlink {
+            symlinks.push((raw_entries.len(), full_path.clone()));
+        }
+        raw_entries.push((name, full_path, meta, is_symlink));
+    }
+
+    // Pipeline symlink `metadata()` lookups with bounded concurrency instead of N+1 sequential RTTs.
+    let mut resolved: HashMap<usize, russh_sftp::protocol::FileAttributes> =
+        HashMap::with_capacity(symlinks.len());
+    if !symlinks.is_empty() {
+        let mut join_set = tokio::task::JoinSet::new();
+        let mut iter = symlinks.into_iter();
+        for _ in 0..SFTP_PIPELINE_CONCURRENCY {
+            if let Some((idx, link_path)) = iter.next() {
+                let sftp_c = Arc::clone(sftp);
+                join_set.spawn(async move { (idx, sftp_c.metadata(link_path).await.ok()) });
+            }
+        }
+        while let Some(res) = join_set.join_next().await {
+            if let Ok((idx, Some(meta))) = res {
+                resolved.insert(idx, meta);
+            }
+            if let Some((idx, link_path)) = iter.next() {
+                let sftp_c = Arc::clone(sftp);
+                join_set.spawn(async move { (idx, sftp_c.metadata(link_path).await.ok()) });
+            }
+        }
+    }
+
+    let mut entries = Vec::with_capacity(raw_entries.len());
+    for (idx, (name, _full_path, meta, is_symlink)) in raw_entries.into_iter().enumerate() {
         let (is_dir, effective_meta) = if is_symlink {
-            match sftp.metadata(entry.path()).await {
-                Ok(target_meta) => (target_meta.is_dir(), target_meta),
-                Err(_) => (false, meta),
+            if let Some(target_meta) = resolved.remove(&idx) {
+                (target_meta.is_dir(), target_meta)
+            } else {
+                (false, meta)
             }
         } else {
             (meta.is_dir(), meta)
@@ -521,20 +570,50 @@ async fn list_remote_dir(
     Ok(entries)
 }
 
-async fn remove_remote_dir_recursive(sftp: &SftpSession, path: &str) -> Result<()> {
+async fn remove_remote_dir_recursive(sftp: &Arc<SftpSession>, path: &str) -> Result<()> {
     let entries = sftp
         .read_dir(path)
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let mut subdirs = Vec::new();
+    let mut files = Vec::new();
     for entry in entries {
         let child_path = entry.path();
         if entry.file_type().is_dir() {
-            Box::pin(remove_remote_dir_recursive(sftp, &child_path)).await?;
+            subdirs.push(child_path);
         } else {
-            sftp.remove_file(&child_path)
-                .await
-                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            files.push(child_path);
         }
+    }
+    if !files.is_empty() {
+        let mut join_set = tokio::task::JoinSet::new();
+        let mut iter = files.into_iter();
+        for _ in 0..SFTP_PIPELINE_CONCURRENCY {
+            if let Some(f) = iter.next() {
+                let sftp_c = Arc::clone(sftp);
+                join_set.spawn(async move {
+                    sftp_c
+                        .remove_file(&f)
+                        .await
+                        .map_err(|e| anyhow::anyhow!("{e}"))
+                });
+            }
+        }
+        while let Some(res) = join_set.join_next().await {
+            res.map_err(|e| anyhow::anyhow!("{e}"))??;
+            if let Some(f) = iter.next() {
+                let sftp_c = Arc::clone(sftp);
+                join_set.spawn(async move {
+                    sftp_c
+                        .remove_file(&f)
+                        .await
+                        .map_err(|e| anyhow::anyhow!("{e}"))
+                });
+            }
+        }
+    }
+    for sub in subdirs {
+        Box::pin(remove_remote_dir_recursive(sftp, &sub)).await?;
     }
     sftp.remove_dir(path)
         .await
@@ -560,9 +639,10 @@ async fn upload_file(
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;
 
-    let mut buf = vec![0u8; 64 * 1024];
+    let mut buf = vec![0u8; 128 * 1024];
     let mut transferred = 0u64;
-    let mut last_reported = 0u64;
+    let progress_interval = std::time::Duration::from_millis(50);
+    let mut last_report_at = std::time::Instant::now() - progress_interval;
 
     loop {
         if CANCELLED_TRANSFER_ID.load(Ordering::Relaxed) == id {
@@ -577,8 +657,8 @@ async fn upload_file(
         }
         dst.write_all(&buf[..n]).await?;
         transferred += n as u64;
-        if transferred - last_reported >= 128 * 1024 || transferred == total {
-            last_reported = transferred;
+        if last_report_at.elapsed() >= progress_interval || transferred >= total {
+            last_report_at = std::time::Instant::now();
             let _ = evt_tx
                 .send(SftpEvent::TransferProgress {
                     id,
@@ -651,9 +731,10 @@ async fn download_file(
         .map_err(|e| anyhow::anyhow!("{e}"))?;
     let mut dst = std::fs::File::create(local_path)?;
 
-    let mut buf = vec![0u8; 64 * 1024];
+    let mut buf = vec![0u8; 128 * 1024];
     let mut transferred = 0u64;
-    let mut last_reported = 0u64;
+    let progress_interval = std::time::Duration::from_millis(50);
+    let mut last_report_at = std::time::Instant::now() - progress_interval;
 
     loop {
         if CANCELLED_TRANSFER_ID.load(Ordering::Relaxed) == id {
@@ -668,8 +749,8 @@ async fn download_file(
         }
         dst.write_all(&buf[..n])?;
         transferred += n as u64;
-        if transferred - last_reported >= 128 * 1024 || (total > 0 && transferred >= total) {
-            last_reported = transferred;
+        if last_report_at.elapsed() >= progress_interval || (total > 0 && transferred >= total) {
+            last_report_at = std::time::Instant::now();
             let _ = evt_tx
                 .send(SftpEvent::TransferProgress {
                     id,

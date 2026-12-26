@@ -67,12 +67,6 @@ impl SftpPaneState {
         }
     }
 
-    fn new_local() -> Self {
-        let mut s = Self::new_empty();
-        s.open_local();
-        s
-    }
-
     fn open_local(&mut self) {
         let mut panel = PanelState::new_local();
         let initial_path = panel.path.clone();
@@ -105,16 +99,27 @@ pub(super) struct SftpTabState {
     pub(super) ui_state: SftpUiState,
     watched_files: Vec<WatchedOpenFile>,
     last_watch_check: std::time::Instant,
+    initialized_local: bool,
 }
 
 impl SftpTabState {
     pub(super) fn new() -> Self {
         Self {
-            left: SftpPaneState::new_local(),
+            left: SftpPaneState::new_empty(),
             right: SftpPaneState::new_empty(),
             ui_state: SftpUiState::default(),
             watched_files: Vec::new(),
             last_watch_check: std::time::Instant::now(),
+            initialized_local: false,
+        }
+    }
+
+    pub(super) fn ensure_initialized(&mut self) {
+        if !self.initialized_local {
+            self.initialized_local = true;
+            if self.left.status == PaneStatus::NoHost {
+                self.left.open_local();
+            }
         }
     }
 
@@ -185,6 +190,7 @@ impl RustmiusApp {
         let tab_id = sftp_tab_id(side);
         self.pending_host_keys.retain(|p| p.tab_id != tab_id);
         self.pending_credentials.retain(|c| c.tab_id != tab_id);
+        self.sftp.watched_files.retain(|w| w.side != side);
         let pane = self.sftp.pane_mut(side);
         if let Some(handle) = pane.handle.take() {
             if pane.status == PaneStatus::Connected {

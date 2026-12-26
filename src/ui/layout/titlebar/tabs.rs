@@ -5,7 +5,7 @@ use crate::storage::OsKind;
 use crate::ui::media::icons::{self, IconStyle, fill, regular};
 use crate::ui::media::os_icons::paint_os_mini_badge;
 use crate::ui::theme;
-use egui::{Align2, Color32, CornerRadius, CursorIcon, Painter, Pos2, Rect, Sense, Ui, pos2, vec2};
+use egui::{Color32, CornerRadius, CursorIcon, Painter, Pos2, Rect, Sense, Ui, pos2, vec2};
 use rust_i18n::t;
 use uuid::Uuid;
 
@@ -34,7 +34,8 @@ pub(super) fn render_tab_strip(
         pos2(max_tabs_right, rect.bottom()),
     );
     let scroll_id = ui.scope_id().with("titlebar_tabs_scroll_x");
-    let mut scroll_x = ctx.data_mut(|d| d.get_temp::<f32>(scroll_id).unwrap_or(0.0));
+    let prev_scroll_x = ctx.data(|d| d.get_temp::<f32>(scroll_id).unwrap_or(0.0));
+    let mut scroll_x = prev_scroll_x;
     if ui.rect_contains_pointer(tabs_clip_rect) {
         let delta = ctx.input(|i| i.smooth_scroll_delta);
         let wheel = if delta.x.abs() > delta.y.abs() {
@@ -65,20 +66,22 @@ pub(super) fn render_tab_strip(
                    is_sharing: bool,
                    peer_count: usize|
      -> (bool, bool, f32) {
+        let fg = if is_active {
+            theme::TOPBAR_TEXT
+        } else {
+            theme::TOPBAR_MUTED
+        };
         let font = theme::medium(13.0);
-        let tw = tab_painter
-            .layout_no_wrap(title.to_owned(), font.clone(), Color32::WHITE)
-            .size()
-            .x;
-        let badge_text = (is_sharing && peer_count > 0).then(|| peer_count.to_string());
-        let badge_font = theme::medium(10.5);
-        let badge_w = badge_text.as_ref().map(|bt| {
-            let btw = tab_painter
-                .layout_no_wrap(bt.clone(), badge_font.clone(), Color32::WHITE)
-                .size()
-                .x;
-            (btw + 8.0).max(16.0)
+        let title_galley = tab_painter.layout_no_wrap(title.to_owned(), font, fg);
+        let tw = title_galley.size().x;
+        let badge_galley = (is_sharing && peer_count > 0).then(|| {
+            tab_painter.layout_no_wrap(
+                peer_count.to_string(),
+                theme::medium(10.5),
+                theme::DARK_RO_FG,
+            )
         });
+        let badge_w = badge_galley.as_ref().map(|g| (g.size().x + 8.0).max(16.0));
         let badge_reserve = badge_w.map(|w| w + 4.0).unwrap_or(0.0);
         let width = if closable {
             32.0 + tw + 34.0 + badge_reserve
@@ -124,11 +127,6 @@ pub(super) fn render_tab_strip(
 
         if hit_r.width() > 0.0 {
             tab_painter.rect_filled(r, CornerRadius::same(theme::RADIUS_SM), bg);
-            let fg = if is_active {
-                theme::TOPBAR_TEXT
-            } else {
-                theme::TOPBAR_MUTED
-            };
             if show_close {
                 if cresp_hovered {
                     tab_painter.rect_filled(cr, CornerRadius::same(4), theme::TOPBAR_TAB_HOVER);
@@ -162,7 +160,11 @@ pub(super) fn render_tab_strip(
                     }
                 }
             }
-            tab_painter.text(pos2(x + 32.0, cy), Align2::LEFT_CENTER, title, font, fg);
+            tab_painter.galley(
+                pos2(x + 32.0, cy - title_galley.size().y * 0.5),
+                title_galley,
+                fg,
+            );
         }
 
         let mut share_clicked = false;
@@ -196,15 +198,16 @@ pub(super) fn render_tab_strip(
                     IconStyle::Regular,
                 );
             }
-            if let (Some(bt), Some(bw)) = (badge_text, badge_w) {
+            if let (Some(bg_galley), Some(bw)) = (badge_galley, badge_w) {
                 let br =
                     Rect::from_center_size(pos2(sr.left() - bw * 0.5 - 2.0, cy), vec2(bw, 16.0));
                 tab_painter.rect_filled(br, CornerRadius::same(8), theme::DARK_RO_BG);
-                tab_painter.text(
-                    br.center(),
-                    Align2::CENTER_CENTER,
-                    bt,
-                    badge_font,
+                tab_painter.galley(
+                    pos2(
+                        br.center().x - bg_galley.size().x * 0.5,
+                        br.center().y - bg_galley.size().y * 0.5,
+                    ),
+                    bg_galley,
                     theme::DARK_RO_FG,
                 );
             }
@@ -270,7 +273,9 @@ pub(super) fn render_tab_strip(
 
     let max_scroll = (total_tabs_width - 4.0 - tabs_clip_rect.width()).max(0.0);
     let clamped_scroll = scroll_x.clamp(0.0, max_scroll);
-    ctx.data_mut(|d| d.insert_temp(scroll_id, clamped_scroll));
+    if clamped_scroll != prev_scroll_x {
+        ctx.data_mut(|d| d.insert_temp(scroll_id, clamped_scroll));
+    }
 
     // "+" new tab
     let plus_cx = (end_x - 4.0 + 23.0).min(tabs_right_limit - 13.0);

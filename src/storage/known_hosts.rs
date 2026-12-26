@@ -267,16 +267,6 @@ fn load_os_known_hosts_for_str(content: &str, host: &str, port: u16) -> Vec<Know
     entries
 }
 
-fn load_os_known_hosts_for(host: &str, port: u16) -> Vec<KnownHostEntry> {
-    let Some(path) = os_known_hosts_path() else {
-        return Vec::new();
-    };
-    let Ok(content) = std::fs::read_to_string(path) else {
-        return Vec::new();
-    };
-    load_os_known_hosts_for_str(&content, host, port)
-}
-
 fn check_entries_for_host(
     entries: &[KnownHostEntry],
     host: &str,
@@ -302,6 +292,7 @@ fn check_entries_for_host(
     })
 }
 
+#[cfg(test)]
 pub fn verify_host_key_with_os(
     host: &str,
     port: u16,
@@ -330,9 +321,9 @@ pub fn verify_host_key(
 ) -> HostKeyCheckResult {
     let (algo, key_b64, _fp) = extract_key_info(key);
 
-    if let Some(path) = os_known_hosts_path()
-        && let Ok(content) = std::fs::read_to_string(path)
-        && is_key_revoked_in_str(&content, host, port, &algo, &key_b64)
+    let os_content = os_known_hosts_path().and_then(|p| std::fs::read_to_string(p).ok());
+    if let Some(ref content) = os_content
+        && is_key_revoked_in_str(content, host, port, &algo, &key_b64)
     {
         return HostKeyCheckResult::Changed {
             old_fingerprint: "REVOKED".to_string(),
@@ -340,8 +331,18 @@ pub fn verify_host_key(
         };
     }
 
-    let os_hosts = load_os_known_hosts_for(host, port);
-    verify_host_key_with_os(host, port, key, vault_hosts, &os_hosts)
+    if let Some(res) = check_entries_for_host(vault_hosts, host, port, &algo, &key_b64) {
+        return res;
+    }
+
+    if let Some(ref content) = os_content {
+        let os_hosts = load_os_known_hosts_for_str(content, host, port);
+        if let Some(res) = check_entries_for_host(&os_hosts, host, port, &algo, &key_b64) {
+            return res;
+        }
+    }
+
+    HostKeyCheckResult::Unknown
 }
 
 fn line_matches_host_and_algo(line: &str, host: &str, port: u16, algorithm: &str) -> bool {

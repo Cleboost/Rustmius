@@ -12,22 +12,32 @@ pub fn default_local_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/"))
 }
 
+#[cfg(unix)]
+fn cached_local_id_maps() -> &'static (HashMap<u32, String>, HashMap<u32, String>) {
+    static MAPS: std::sync::OnceLock<(HashMap<u32, String>, HashMap<u32, String>)> =
+        std::sync::OnceLock::new();
+    MAPS.get_or_init(|| {
+        (
+            std::fs::read_to_string("/etc/passwd")
+                .ok()
+                .map(|s| parse_id_name_map(&s))
+                .unwrap_or_default(),
+            std::fs::read_to_string("/etc/group")
+                .ok()
+                .map(|s| parse_id_name_map(&s))
+                .unwrap_or_default(),
+        )
+    })
+}
+
 pub fn list_local_dir(path: &Path) -> Result<Vec<FileEntry>> {
     let rd = std::fs::read_dir(path)?;
     #[cfg(unix)]
-    let (users, groups) = (
-        std::fs::read_to_string("/etc/passwd")
-            .ok()
-            .map(|s| parse_id_name_map(&s))
-            .unwrap_or_default(),
-        std::fs::read_to_string("/etc/group")
-            .ok()
-            .map(|s| parse_id_name_map(&s))
-            .unwrap_or_default(),
-    );
+    let (users, groups) = cached_local_id_maps();
     #[cfg(not(unix))]
-    let (users, groups): (HashMap<u32, String>, HashMap<u32, String>) =
-        (HashMap::new(), HashMap::new());
+    let empty: (HashMap<u32, String>, HashMap<u32, String>) = (HashMap::new(), HashMap::new());
+    #[cfg(not(unix))]
+    let (users, groups) = (&empty.0, &empty.1);
 
     let mut entries = Vec::new();
     for item in rd {
@@ -35,17 +45,20 @@ pub fn list_local_dir(path: &Path) -> Result<Vec<FileEntry>> {
             continue;
         };
         let name = entry.file_name().to_string_lossy().into_owned();
-        let meta = entry
-            .path()
-            .metadata()
-            .or_else(|_| entry.path().symlink_metadata());
+        let meta = match entry.file_type() {
+            Ok(ft) if ft.is_symlink() => {
+                let p = entry.path();
+                p.metadata().or_else(|_| p.symlink_metadata())
+            }
+            _ => entry.metadata(),
+        };
         let (is_dir, size, modified, perms, owner, group) = match meta {
             Ok(m) => {
                 let is_dir = m.is_dir();
                 let size = if is_dir { None } else { Some(m.len()) };
                 let modified = m.modified().ok().map(DateTime::<Local>::from);
                 let perms = local_perms(&m, is_dir);
-                let (owner, group) = local_owner_group(&m, &users, &groups);
+                let (owner, group) = local_owner_group(&m, users, groups);
                 (is_dir, size, modified, perms, owner, group)
             }
             Err(_) => (false, None, None, "--".to_string(), None, None),
@@ -89,7 +102,11 @@ pub fn local_copy(src: &Path, dst: &Path, is_dir: bool) -> Result<()> {
             let entry = entry?;
             let child_src = entry.path();
             let child_dst = dst.join(entry.file_name());
-            if child_src.is_dir() {
+            let child_is_dir = entry
+                .file_type()
+                .map(|ft| ft.is_dir())
+                .unwrap_or_else(|_| child_src.is_dir());
+            if child_is_dir {
                 local_copy(&child_src, &child_dst, true)?;
             } else {
                 std::fs::copy(&child_src, &child_dst)?;

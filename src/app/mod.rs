@@ -92,7 +92,8 @@ struct TerminalTab {
     transport: SessionTransport,
     share_host: Option<crate::core::multiplayer::ShareHost>,
     share_starting: bool,
-    raw_history: Vec<u8>,
+    share_start_abort: Option<tokio::task::AbortHandle>,
+    raw_history: crate::core::multiplayer::ByteRing,
     is_guest: bool,
     guest_room_state:
         Option<std::sync::Arc<std::sync::Mutex<Option<crate::core::multiplayer::RoomState>>>>,
@@ -161,6 +162,7 @@ pub struct RustmiusApp {
     push_tx: mpsc::UnboundedSender<PushRequest>,
     pending_host_keys: std::collections::VecDeque<PendingHostKey>,
     os_known_hosts_cache: Option<Vec<KnownHostEntry>>,
+    combined_known_hosts_cache: Option<(usize, Vec<(KnownHostEntry, bool)>)>,
     pending_credentials: std::collections::VecDeque<PendingCredential>,
     sftp: SftpTabState,
     ipc_rx: std::sync::mpsc::Receiver<String>,
@@ -191,7 +193,14 @@ impl RustmiusApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> anyhow::Result<Self> {
         egui_extras::install_image_loaders(&cc.egui_ctx);
         theme::apply_termius_theme(&cc.egui_ctx);
-        let rt = Runtime::new().context("Failed to start Tokio runtime")?;
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get().clamp(2, 4))
+            .unwrap_or(2);
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(workers)
+            .enable_all()
+            .build()
+            .context("Failed to start Tokio runtime")?;
         crate::ui::media::avatar::store_runtime_handle(&cc.egui_ctx, rt.handle().clone());
         let (vault_path, sync_path, settings_path) = resolve_startup_paths()?;
         let app_settings = load_app_settings(&settings_path);
@@ -264,6 +273,7 @@ impl RustmiusApp {
             push_tx,
             pending_host_keys: std::collections::VecDeque::new(),
             os_known_hosts_cache: None,
+            combined_known_hosts_cache: None,
             pending_credentials: std::collections::VecDeque::new(),
             sftp: SftpTabState::new(),
             ipc_rx: {
@@ -367,7 +377,8 @@ impl RustmiusApp {
             transport: SessionTransport::Ssh(ssh),
             share_host: None,
             share_starting: false,
-            raw_history: Vec::new(),
+            share_start_abort: None,
+            raw_history: crate::core::multiplayer::ByteRing::new(64 * 1024),
             is_guest: false,
             guest_room_state: None,
         });
@@ -401,7 +412,8 @@ impl RustmiusApp {
             },
             share_host: None,
             share_starting: false,
-            raw_history: Vec::new(),
+            share_start_abort: None,
+            raw_history: crate::core::multiplayer::ByteRing::new(64 * 1024),
             is_guest: false,
             guest_room_state: None,
         });
@@ -466,7 +478,7 @@ impl RustmiusApp {
         let join_req_tx = self.join_req_tx.clone();
         let share_start_tx = self.share_start_tx.clone();
         let ctx_clone = ctx.clone();
-        self.rt.spawn(async move {
+        let join_handle = self.rt.spawn(async move {
             let result = crate::core::multiplayer::start_host(
                 id,
                 title,
@@ -483,6 +495,7 @@ impl RustmiusApp {
             let _ = share_start_tx.send((id, result));
             ctx_clone.request_repaint();
         });
+        tab.share_start_abort = Some(join_handle.abort_handle());
     }
 
     fn drain_share_start_events(&mut self, ctx: &egui::Context) {
@@ -493,7 +506,15 @@ impl RustmiusApp {
                 }
                 continue;
             };
+            let was_starting = tab.share_starting;
             tab.share_starting = false;
+            tab.share_start_abort = None;
+            if !was_starting || !tab.state.is_connected() {
+                if let Ok(host) = result {
+                    host.stop();
+                }
+                continue;
+            }
             match result {
                 Ok(host) => {
                     {
@@ -502,7 +523,8 @@ impl RustmiusApp {
                         host.broadcast_resize(term.columns() as u32, term.screen_lines() as u32);
                     }
                     if !tab.raw_history.is_empty() {
-                        host.broadcast_output(&tab.raw_history);
+                        let snapshot = tab.raw_history.snapshot();
+                        host.broadcast_output(&snapshot);
                     }
                     let url = host.share_url();
                     ctx.copy_text(url.clone());
@@ -639,7 +661,8 @@ impl RustmiusApp {
                     transport: SessionTransport::Ssh(ssh),
                     share_host: None,
                     share_starting: false,
-                    raw_history: Vec::new(),
+                    share_start_abort: None,
+                    raw_history: crate::core::multiplayer::ByteRing::new(0),
                     is_guest: true,
                     guest_room_state: None,
                 });
@@ -663,19 +686,37 @@ impl RustmiusApp {
             transport: SessionTransport::Ssh(ssh),
             share_host: None,
             share_starting: false,
-            raw_history: Vec::new(),
+            share_start_abort: None,
+            raw_history: crate::core::multiplayer::ByteRing::new(0),
             is_guest: true,
             guest_room_state: Some(room_state),
         });
         self.active = ActiveTab::Session(id);
     }
 
-    fn close_session(&mut self, id: Uuid) {
+    fn close_session(&mut self, id: Uuid, ctx: &egui::Context) {
         if let Some(pos) = self.tabs.iter().position(|t| t.id == id) {
             let removed = self.tabs.remove(pos);
             self.pending_host_keys.retain(|p| p.tab_id != id);
             self.pending_credentials.retain(|c| c.tab_id != id);
             self.pending_join_requests.retain(|r| r.tab_id != id);
+            ctx.data_mut(|d| {
+                d.remove::<bool>(egui::Id::unique(("titlebar_can_share_tab", id)));
+                d.remove::<bool>(egui::Id::unique(("titlebar_is_sharing_tab", id)));
+                d.remove::<Vec<(Uuid, String, Option<String>, bool)>>(egui::Id::unique((
+                    "titlebar_share_peers",
+                    id,
+                )));
+                d.remove::<Option<(String, Option<String>)>>(egui::Id::unique((
+                    "titlebar_guest_host",
+                    id,
+                )));
+                d.remove::<bool>(egui::Id::unique(("titlebar_guest_my_mode", id)));
+                d.remove::<bool>(egui::Id::unique(("titlebar_share_mode_rw", id)));
+            });
+            if let Some(abort) = removed.share_start_abort {
+                abort.abort();
+            }
             if let Some(host) = removed.share_host {
                 host.stop();
             }
@@ -706,6 +747,9 @@ impl RustmiusApp {
         let mut hosts = Vec::new();
         let mut guest_handles = Vec::new();
         for tab in self.tabs.drain(..) {
+            if let Some(abort) = tab.share_start_abort {
+                abort.abort();
+            }
             if let Some(host) = tab.share_host {
                 hosts.push(host);
             }
@@ -771,13 +815,10 @@ impl RustmiusApp {
                                 os_updates.push((tab.host_id, os));
                             }
                             SshEvent::Output(bytes) => {
-                                crate::core::multiplayer::push_ring_capped(
-                                    &mut tab.raw_history,
-                                    &bytes,
-                                    64 * 1024,
-                                );
                                 if let Some(host) = &tab.share_host {
                                     host.broadcast_output(&bytes);
+                                } else if !tab.is_guest {
+                                    tab.raw_history.push(&bytes);
                                 }
                                 tab.state.on_connected();
                                 tab.terminal.feed_bytes(&bytes);
@@ -807,6 +848,9 @@ impl RustmiusApp {
                             SshEvent::Error(err) => {
                                 tab.state.on_disconnected();
                                 if !tab.is_guest {
+                                    if let Some(abort) = tab.share_start_abort.take() {
+                                        abort.abort();
+                                    }
                                     teardown_tab_share(
                                         tab.id,
                                         &mut tab.share_host,
@@ -828,6 +872,9 @@ impl RustmiusApp {
                             SshEvent::Closed => {
                                 tab.state.on_disconnected();
                                 if !tab.is_guest {
+                                    if let Some(abort) = tab.share_start_abort.take() {
+                                        abort.abort();
+                                    }
                                     teardown_tab_share(
                                         tab.id,
                                         &mut tab.share_host,
@@ -880,13 +927,10 @@ impl RustmiusApp {
                                 tab.logs.push("Serial port opened.".to_string());
                             }
                             SerialEvent::Output(bytes) => {
-                                crate::core::multiplayer::push_ring_capped(
-                                    &mut tab.raw_history,
-                                    &bytes,
-                                    64 * 1024,
-                                );
                                 if let Some(host) = &tab.share_host {
                                     host.broadcast_output(&bytes);
+                                } else {
+                                    tab.raw_history.push(&bytes);
                                 }
                                 tab.state.on_connected();
                                 tab.terminal.feed_bytes(&bytes);
@@ -906,6 +950,9 @@ impl RustmiusApp {
                             }
                             SerialEvent::Error(err) => {
                                 tab.state.on_disconnected();
+                                if let Some(abort) = tab.share_start_abort.take() {
+                                    abort.abort();
+                                }
                                 teardown_tab_share(
                                     tab.id,
                                     &mut tab.share_host,
@@ -919,6 +966,9 @@ impl RustmiusApp {
                             }
                             SerialEvent::Closed => {
                                 tab.state.on_disconnected();
+                                if let Some(abort) = tab.share_start_abort.take() {
+                                    abort.abort();
+                                }
                                 teardown_tab_share(
                                     tab.id,
                                     &mut tab.share_host,
@@ -1099,50 +1149,77 @@ impl eframe::App for RustmiusApp {
         }
         paint_backdrop(ctx, ctx.content_rect());
 
-        // ---- Title bar
-        let nickname_key = egui::Id::unique("titlebar_share_nickname");
-        let gh_saved_name_key = egui::Id::unique("titlebar_share_github_saved_name");
-        ctx.data_mut(|d| {
-            match &self.app_settings.multiplayer_nickname {
-                Some(nick) if !nick.is_empty() => {
-                    d.insert_temp(nickname_key, nick.clone());
-                }
-                _ => d.remove::<String>(nickname_key),
-            }
-            match &self.app_settings.multiplayer_github {
-                Some(gh) if !gh.is_empty() => {
-                    d.insert_temp(gh_saved_name_key, gh.clone());
-                }
-                _ => d.remove::<String>(gh_saved_name_key),
-            }
-        });
-        for t in &self.tabs {
-            let can_share_key = egui::Id::unique(("titlebar_can_share_tab", t.id));
-            let is_sharing_key = egui::Id::unique(("titlebar_is_sharing_tab", t.id));
+        // ---- Title bar: only sync share popover state into ctx.data when popover is open
+        let share_popover_sid: Option<Uuid> =
+            ctx.data(|d| d.get_temp(egui::Id::unique("titlebar_share_popover_session")));
+        if let Some(open_sid) = share_popover_sid {
+            let nickname_key = egui::Id::unique("titlebar_share_nickname");
+            let gh_saved_name_key = egui::Id::unique("titlebar_share_github_saved_name");
             ctx.data_mut(|d| {
-                d.insert_temp(can_share_key, !t.is_guest);
-                d.insert_temp(is_sharing_key, t.share_host.is_some());
+                match &self.app_settings.multiplayer_nickname {
+                    Some(nick) if !nick.is_empty() => {
+                        d.insert_temp(nickname_key, nick.clone());
+                    }
+                    _ => d.remove::<String>(nickname_key),
+                }
+                match &self.app_settings.multiplayer_github {
+                    Some(gh) if !gh.is_empty() => {
+                        d.insert_temp(gh_saved_name_key, gh.clone());
+                    }
+                    _ => d.remove::<String>(gh_saved_name_key),
+                }
             });
-            let peers_key = egui::Id::unique(("titlebar_share_peers", t.id));
-            let guest_host_key = egui::Id::unique(("titlebar_guest_host", t.id));
-            let guest_my_mode_key = egui::Id::unique(("titlebar_guest_my_mode", t.id));
-            if t.is_guest {
-                let room = t
-                    .guest_room_state
-                    .as_ref()
-                    .and_then(|rs| rs.lock().unwrap_or_else(|e| e.into_inner()).clone());
-                #[allow(clippy::type_complexity)]
-                let (guest_host, peers, guest_my_mode_rw): (
-                    Option<(String, Option<String>)>,
-                    Vec<(Uuid, String, Option<String>, bool)>,
-                    bool,
-                ) = match room {
-                    Some(rs) => {
-                        let host = (!rs.host_nickname.is_empty())
-                            .then_some((rs.host_nickname, rs.host_github));
-                        (
-                            host,
-                            rs.peers
+            if let Some(t) = self.tabs.iter().find(|t| t.id == open_sid) {
+                let can_share_key = egui::Id::unique(("titlebar_can_share_tab", t.id));
+                let is_sharing_key = egui::Id::unique(("titlebar_is_sharing_tab", t.id));
+                let peers_key = egui::Id::unique(("titlebar_share_peers", t.id));
+                let guest_host_key = egui::Id::unique(("titlebar_guest_host", t.id));
+                let guest_my_mode_key = egui::Id::unique(("titlebar_guest_my_mode", t.id));
+                if t.is_guest {
+                    let room = t
+                        .guest_room_state
+                        .as_ref()
+                        .and_then(|rs| rs.lock().unwrap_or_else(|e| e.into_inner()).clone());
+                    #[allow(clippy::type_complexity)]
+                    let (guest_host, peers, guest_my_mode_rw): (
+                        Option<(String, Option<String>)>,
+                        Vec<(Uuid, String, Option<String>, bool)>,
+                        bool,
+                    ) = match room {
+                        Some(rs) => {
+                            let host = (!rs.host_nickname.is_empty())
+                                .then_some((rs.host_nickname, rs.host_github));
+                            (
+                                host,
+                                rs.peers
+                                    .into_iter()
+                                    .map(|p| {
+                                        (
+                                            p.id,
+                                            p.nickname,
+                                            p.github_username,
+                                            p.mode == crate::core::multiplayer::ShareMode::Rw,
+                                        )
+                                    })
+                                    .collect(),
+                                rs.my_mode == crate::core::multiplayer::ShareMode::Rw,
+                            )
+                        }
+                        None => (None, Vec::new(), false),
+                    };
+                    ctx.data_mut(|d| {
+                        d.insert_temp(can_share_key, false);
+                        d.insert_temp(is_sharing_key, false);
+                        d.insert_temp(guest_host_key, guest_host);
+                        d.insert_temp(peers_key, peers);
+                        d.insert_temp(guest_my_mode_key, guest_my_mode_rw);
+                    });
+                } else {
+                    let peers: Vec<(Uuid, String, Option<String>, bool)> = t
+                        .share_host
+                        .as_ref()
+                        .map(|h| {
+                            h.peers()
                                 .into_iter()
                                 .map(|p| {
                                     (
@@ -1152,47 +1229,25 @@ impl eframe::App for RustmiusApp {
                                         p.mode == crate::core::multiplayer::ShareMode::Rw,
                                     )
                                 })
-                                .collect(),
-                            rs.my_mode == crate::core::multiplayer::ShareMode::Rw,
-                        )
-                    }
-                    None => (None, Vec::new(), false),
-                };
-                ctx.data_mut(|d| {
-                    d.insert_temp(guest_host_key, guest_host);
-                    d.insert_temp(peers_key, peers);
-                    d.insert_temp(guest_my_mode_key, guest_my_mode_rw);
-                });
-            } else {
-                let peers: Vec<(Uuid, String, Option<String>, bool)> = t
-                    .share_host
-                    .as_ref()
-                    .map(|h| {
-                        h.peers()
-                            .into_iter()
-                            .map(|p| {
-                                (
-                                    p.id,
-                                    p.nickname,
-                                    p.github_username,
-                                    p.mode == crate::core::multiplayer::ShareMode::Rw,
-                                )
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                ctx.data_mut(|d| {
-                    d.remove::<Option<(String, Option<String>)>>(guest_host_key);
-                    d.remove::<bool>(guest_my_mode_key);
-                    d.insert_temp(peers_key, peers);
-                });
-            }
-            if let Some(h) = &t.share_host {
-                let mode_key = egui::Id::unique(("titlebar_share_mode_rw", t.id));
-                let is_rw = h.default_mode() == crate::core::multiplayer::ShareMode::Rw;
-                ctx.data_mut(|d| {
-                    d.insert_temp(mode_key, is_rw);
-                });
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let is_rw = t
+                        .share_host
+                        .as_ref()
+                        .map(|h| h.default_mode() == crate::core::multiplayer::ShareMode::Rw);
+                    let mode_key = egui::Id::unique(("titlebar_share_mode_rw", t.id));
+                    ctx.data_mut(|d| {
+                        d.insert_temp(can_share_key, true);
+                        d.insert_temp(is_sharing_key, t.share_host.is_some());
+                        d.remove::<Option<(String, Option<String>)>>(guest_host_key);
+                        d.remove::<bool>(guest_my_mode_key);
+                        d.insert_temp(peers_key, peers);
+                        if let Some(rw) = is_rw {
+                            d.insert_temp(mode_key, rw);
+                        }
+                    });
+                }
             }
         }
         let sessions: Vec<(Uuid, OsKind, bool, String, bool, usize, bool)> = self
@@ -1200,7 +1255,7 @@ impl eframe::App for RustmiusApp {
             .iter()
             .map(|t| {
                 let is_sharing = t.share_host.is_some();
-                let peer_count = t.share_host.as_ref().map(|h| h.peers().len()).unwrap_or(0);
+                let peer_count = t.share_host.as_ref().map(|h| h.peer_count()).unwrap_or(0);
                 (
                     t.id,
                     t.os,
@@ -1264,7 +1319,7 @@ impl eframe::App for RustmiusApp {
         match tb_action {
             TitlebarAction::Select(ActiveTab::Settings) => self.settings_modal.open = true,
             TitlebarAction::Select(tab) => self.active = tab,
-            TitlebarAction::CloseSession(id) => self.close_session(id),
+            TitlebarAction::CloseSession(id) => self.close_session(id, ctx),
             TitlebarAction::CopyShareLink(id) => {
                 if self
                     .tabs
@@ -1325,6 +1380,9 @@ impl eframe::App for RustmiusApp {
             }
             TitlebarAction::StopSharing(id) => {
                 if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
+                    if let Some(abort) = tab.share_start_abort.take() {
+                        abort.abort();
+                    }
                     if let Some(host) = tab.share_host.take() {
                         host.stop();
                     }
@@ -1499,6 +1557,7 @@ impl eframe::App for RustmiusApp {
                     }
                 }
                 ActiveTab::Sftp => {
+                    self.sftp.ensure_initialized();
                     let left_info = PaneViewInfo {
                         status: &self.sftp.left.status,
                         title: &self.sftp.left.title,
@@ -1665,7 +1724,7 @@ impl eframe::App for RustmiusApp {
         self.handle_host_action(host_action, ctx);
         self.handle_sftp_action(sftp_action, ctx);
         if let Some(cid) = close_tab_id {
-            self.close_session(cid);
+            self.close_session(cid, ctx);
         }
 
         let (sync_action, settings_changed) = render_settings_modal(
