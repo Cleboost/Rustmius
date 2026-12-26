@@ -1,0 +1,5 @@
+<resources>
+    <style name="Theme.Rustmius" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0F1117</item>
+    </style>
+</resources>
