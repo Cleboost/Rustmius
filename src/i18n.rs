@@ -1,35 +1,9 @@
 //! Internationalization helpers backed by `rust-i18n` and `locales/*.yml`.
 
-use serde::{Deserialize, Serialize};
+pub use rustmius_core::language::Language;
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
-pub enum Language {
-    #[default]
-    En,
-    Fr,
-    Es,
-}
-
-impl Language {
-    pub fn code(self) -> &'static str {
-        match self {
-            Language::En => "en",
-            Language::Fr => "fr",
-            Language::Es => "es",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Language::En => "English",
-            Language::Fr => "Français",
-            Language::Es => "Español",
-        }
-    }
-
-    pub fn apply(self) {
-        rust_i18n::set_locale(self.code());
-    }
+pub fn apply(language: Language) {
+    rust_i18n::set_locale(language.code());
 }
 
 #[cfg(test)]

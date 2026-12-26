@@ -160,7 +160,7 @@ impl RustmiusApp {
             self.rt.handle(),
             target,
             self.vault.known_hosts.clone(),
-            ctx.clone(),
+            super::repaint(ctx),
         );
         let pane = self.sftp.pane_mut(side);
         pane.os = host.os;

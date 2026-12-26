@@ -5,6 +5,7 @@ use super::{FileEntry, format_perms, parse_id_name_map};
 use crate::core::ssh::{
     SshEvent, connect_authenticated, detect_remote_os, should_detect_remote_os,
 };
+use crate::repaint::Repaint;
 use crate::storage::jump::ConnectTarget;
 use crate::storage::known_hosts::KnownHostEntry;
 use anyhow::Result;
@@ -124,7 +125,7 @@ pub fn spawn_sftp_session(
     rt: &tokio::runtime::Handle,
     target: Result<ConnectTarget>,
     vault_known_hosts: Vec<KnownHostEntry>,
-    ctx: egui::Context,
+    ctx: Repaint,
 ) -> SftpHandle {
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
     let (evt_tx, evt_rx) = mpsc::channel(SFTP_EVENT_CHANNEL_CAPACITY);
@@ -160,7 +161,7 @@ async fn run_sftp(
     vault_known_hosts: Vec<KnownHostEntry>,
     mut cmd_rx: mpsc::UnboundedReceiver<SftpCommand>,
     evt_tx: mpsc::Sender<SftpEvent>,
-    ctx: egui::Context,
+    ctx: Repaint,
 ) -> Result<()> {
     let (ssh_tx, mut ssh_rx) = mpsc::channel(64);
     let fwd_tx = evt_tx.clone();
@@ -439,7 +440,7 @@ async fn send_remote_listing(
     users: &HashMap<u32, String>,
     groups: &HashMap<u32, String>,
     evt_tx: &mpsc::Sender<SftpEvent>,
-    ctx: &egui::Context,
+    ctx: &Repaint,
 ) {
     match list_remote_dir(sftp, &path, users, groups).await {
         Ok(entries) => {
@@ -537,7 +538,7 @@ async fn upload_file(
     local_path: &Path,
     remote_path: &str,
     evt_tx: &mpsc::Sender<SftpEvent>,
-    ctx: &egui::Context,
+    ctx: &Repaint,
 ) -> Result<()> {
     let total = std::fs::metadata(local_path)?.len();
     let file_name = local_path
@@ -593,7 +594,7 @@ async fn upload_dir_recursive(
     local_dir: &Path,
     remote_dir: &str,
     evt_tx: &mpsc::Sender<SftpEvent>,
-    ctx: &egui::Context,
+    ctx: &Repaint,
 ) -> Result<()> {
     let _ = sftp.create_dir(remote_dir).await;
     for entry in std::fs::read_dir(local_dir)? {
@@ -623,7 +624,7 @@ async fn download_file(
     remote_path: &str,
     local_path: &Path,
     evt_tx: &mpsc::Sender<SftpEvent>,
-    ctx: &egui::Context,
+    ctx: &Repaint,
 ) -> Result<()> {
     let total = sftp
         .metadata(remote_path)
@@ -684,7 +685,7 @@ async fn download_dir_recursive(
     remote_dir: &str,
     local_dir: &Path,
     evt_tx: &mpsc::Sender<SftpEvent>,
-    ctx: &egui::Context,
+    ctx: &Repaint,
 ) -> Result<()> {
     std::fs::create_dir_all(local_dir)?;
     let entries = sftp

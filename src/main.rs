@@ -3,8 +3,9 @@
 mod app;
 mod core;
 mod i18n;
-mod storage;
 mod ui;
+
+use rustmius_core::storage;
 
 rust_i18n::i18n!("locales", fallback = "en");
 

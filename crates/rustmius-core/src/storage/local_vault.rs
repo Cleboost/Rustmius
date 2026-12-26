@@ -35,8 +35,10 @@ pub trait SecretStore {
     fn delete(&self, name: &str) -> Result<()>;
 }
 
+#[cfg(not(target_os = "android"))]
 pub struct OsKeyring;
 
+#[cfg(not(target_os = "android"))]
 impl SecretStore for OsKeyring {
     fn get(&self, name: &str) -> Result<Option<Zeroizing<Vec<u8>>>> {
         match keyring::Entry::new(SERVICE, name)?.get_secret() {

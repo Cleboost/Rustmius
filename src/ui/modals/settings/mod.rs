@@ -405,7 +405,7 @@ pub fn render_settings_modal(
                         };
                         if settings.language != next {
                             settings.language = next;
-                            next.apply();
+                            crate::i18n::apply(next);
                             settings_changed = true;
                         }
                     }

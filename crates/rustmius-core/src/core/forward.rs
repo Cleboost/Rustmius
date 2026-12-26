@@ -1,6 +1,7 @@
 //! Port forwarding over SSH: local (`-L`), remote (`-R`) and dynamic SOCKS5 (`-D`).
 
 use crate::core::ssh::{Connection, SshEvent, connect_authenticated};
+use crate::repaint::Repaint;
 use crate::storage::forward::{ForwardKind, ForwardRule};
 use crate::storage::jump::ConnectTarget;
 use crate::storage::known_hosts::KnownHostEntry;
@@ -26,7 +27,7 @@ pub fn spawn_forward(
     target: Result<ConnectTarget>,
     rule: ForwardRule,
     vault_known_hosts: Vec<KnownHostEntry>,
-    ctx: egui::Context,
+    ctx: Repaint,
 ) -> ForwardHandle {
     let (evt_tx, evt_rx) = mpsc::channel(16);
     let (stop, stopped) = oneshot::channel();
@@ -49,7 +50,7 @@ async fn run(
     vault_known_hosts: Vec<KnownHostEntry>,
     mut stopped: oneshot::Receiver<()>,
     evt_tx: &mpsc::Sender<SshEvent>,
-    ctx: &egui::Context,
+    ctx: &Repaint,
 ) -> Result<()> {
     let target = target?;
     // Bind first: a busy port should fail before the user is asked for credentials.

@@ -1,3 +1,4 @@
+use crate::repaint::Repaint;
 use crate::storage::jump::{ConnectTarget, Hop};
 use crate::storage::known_hosts::{
     HostKeyCheckResult, KnownHostEntry, extract_key_info, upsert_os_known_host, verify_host_key,
@@ -72,7 +73,7 @@ const REPAINT_COALESCE_INTERVAL: std::time::Duration = std::time::Duration::from
 pub struct SshSession {
     pub cmd_tx: mpsc::UnboundedSender<SshCommand>,
     pub evt_rx: mpsc::Receiver<SshEvent>,
-    pub(crate) abort_handle: tokio::task::AbortHandle,
+    pub abort_handle: tokio::task::AbortHandle,
 }
 
 impl SshSession {
@@ -86,7 +87,7 @@ pub(crate) struct ClientHandler {
     port: u16,
     vault_known_hosts: Vec<KnownHostEntry>,
     evt_tx: mpsc::Sender<SshEvent>,
-    ctx: egui::Context,
+    ctx: Repaint,
     forward_to: ForwardDestination,
 }
 
@@ -182,7 +183,7 @@ pub fn spawn_ssh_session(
     cols: u32,
     rows: u32,
     vault_known_hosts: Vec<KnownHostEntry>,
-    ctx: egui::Context,
+    ctx: Repaint,
 ) -> SshSession {
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
     let (evt_tx, evt_rx) = mpsc::channel(SSH_EVENT_CHANNEL_CAPACITY);
@@ -213,7 +214,7 @@ pub fn spawn_ssh_session(
     }
 }
 
-pub(crate) fn expand_tilde(path: &str) -> PathBuf {
+pub fn expand_tilde(path: &str) -> PathBuf {
     if let Some(stripped) = path.strip_prefix("~/")
         && let Some(dirs) = directories::UserDirs::new()
     {
@@ -257,7 +258,7 @@ fn needs_password_prompt(password: Option<&str>) -> bool {
 
 async fn request_credential(
     evt_tx: &mpsc::Sender<SshEvent>,
-    ctx: &egui::Context,
+    ctx: &Repaint,
     prompt: CredentialPrompt,
 ) -> Option<String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -277,7 +278,7 @@ async fn load_key_with_passphrase(
     key_path: &std::path::Path,
     host: &Host,
     evt_tx: &mpsc::Sender<SshEvent>,
-    ctx: &egui::Context,
+    ctx: &Repaint,
 ) -> Result<russh::keys::PrivateKey> {
     match load_secret_key(key_path, None) {
         Ok(k) => Ok(k),
@@ -310,7 +311,7 @@ async fn authenticate(
     host: &Host,
     keychain_key: Option<&crate::storage::keychain::SshKeyEntry>,
     evt_tx: &mpsc::Sender<SshEvent>,
-    ctx: &egui::Context,
+    ctx: &Repaint,
 ) -> Result<bool> {
     match &host.auth {
         AuthMethod::Password => {
@@ -451,7 +452,7 @@ fn ssh_client_config() -> client::Config {
 async fn handle_channel_msg(
     msg: Option<ChannelMsg>,
     evt_tx: &mpsc::Sender<SshEvent>,
-    ctx: &egui::Context,
+    ctx: &Repaint,
     last_repaint: &mut std::time::Instant,
 ) -> bool {
     match msg {
@@ -518,7 +519,7 @@ pub(crate) async fn connect_authenticated(
     target: &ConnectTarget,
     vault_known_hosts: Vec<KnownHostEntry>,
     evt_tx: &mpsc::Sender<SshEvent>,
-    ctx: &egui::Context,
+    ctx: &Repaint,
 ) -> Result<Connection> {
     let mut jumps: Vec<Handle<ClientHandler>> = Vec::new();
     for hop in &target.jumps {
@@ -541,7 +542,7 @@ async fn connect_hop(
     via: Option<&Handle<ClientHandler>>,
     vault_known_hosts: &[KnownHostEntry],
     evt_tx: &mpsc::Sender<SshEvent>,
-    ctx: &egui::Context,
+    ctx: &Repaint,
 ) -> Result<(Handle<ClientHandler>, ForwardDestination)> {
     let host = &hop.host;
     let forward_to = ForwardDestination::default();
@@ -588,7 +589,7 @@ async fn run_ssh(
     vault_known_hosts: Vec<KnownHostEntry>,
     mut cmd_rx: mpsc::UnboundedReceiver<SshCommand>,
     evt_tx: mpsc::Sender<SshEvent>,
-    ctx: egui::Context,
+    ctx: Repaint,
 ) -> Result<()> {
     let target = target?;
     let session = connect_authenticated(&target, vault_known_hosts, &evt_tx, &ctx).await?;
@@ -869,7 +870,7 @@ mod tests {
         };
         let (evt_tx, evt_rx) = mpsc::channel(16);
         let asked = test_server::answer_host_keys(evt_rx, HostKeyDecision::AllowOnce);
-        let ctx = egui::Context::default();
+        let ctx = Repaint::default();
 
         let session = connect_authenticated(&target, Vec::new(), &evt_tx, &ctx)
             .await
@@ -898,7 +899,7 @@ mod tests {
         };
         let (evt_tx, evt_rx) = mpsc::channel(16);
         let asked = test_server::answer_host_keys(evt_rx, HostKeyDecision::Cancel);
-        let ctx = egui::Context::default();
+        let ctx = Repaint::default();
 
         let result = connect_authenticated(&target, Vec::new(), &evt_tx, &ctx).await;
         assert!(result.is_err());
@@ -921,7 +922,7 @@ mod tests {
     #[tokio::test]
     async fn channel_loop_continues_past_eof_to_capture_stderr_and_exit_status() {
         let (evt_tx, mut evt_rx) = mpsc::channel(SSH_EVENT_CHANNEL_CAPACITY);
-        let ctx = egui::Context::default();
+        let ctx = Repaint::default();
         let mut last_repaint = std::time::Instant::now();
 
         assert!(handle_channel_msg(Some(ChannelMsg::Eof), &evt_tx, &ctx, &mut last_repaint).await);
@@ -1005,7 +1006,7 @@ mod tests {
 
         let host = Host::new("test", "127.0.0.1", "root");
         let (evt_tx, mut evt_rx) = mpsc::channel(SSH_EVENT_CHANNEL_CAPACITY);
-        let ctx = egui::Context::default();
+        let ctx = Repaint::default();
 
         let responder = tokio::spawn(async move {
             if let Some(SshEvent::CredentialPrompt(prompt, reply)) = evt_rx.recv().await {

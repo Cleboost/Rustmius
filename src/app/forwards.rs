@@ -77,7 +77,7 @@ impl RustmiusApp {
             target,
             rule,
             self.vault.known_hosts.clone(),
-            ctx.clone(),
+            super::repaint(ctx),
         );
         self.forwards.runs.insert(
             id,

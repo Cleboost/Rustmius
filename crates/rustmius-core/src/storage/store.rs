@@ -1,4 +1,4 @@
-use crate::i18n::Language;
+use crate::language::Language;
 use crate::storage::Vault;
 use aes_gcm::{
     Aes256Gcm, Key, Nonce,
@@ -35,6 +35,16 @@ pub fn default_vault_path() -> Result<PathBuf> {
     Ok(data_dir.join("vault.enc"))
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum HostSortMode {
+    #[default]
+    Custom,
+    Az,
+    Za,
+    NewestFirst,
+    OldestFirst,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
@@ -47,7 +57,7 @@ pub struct AppSettings {
     /// Legacy plaintext copy, only read so it can be moved into the OS keyring.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_unlock_password: Option<String>,
-    pub host_sort_mode: crate::ui::views::hosts::HostSortMode,
+    pub host_sort_mode: HostSortMode,
     #[serde(default)]
     pub multiplayer_nickname: Option<String>,
     #[serde(default)]
@@ -63,7 +73,7 @@ impl Default for AppSettings {
             bright_bold: false,
             auto_unlock: false,
             auto_unlock_password: None,
-            host_sort_mode: crate::ui::views::hosts::HostSortMode::Custom,
+            host_sort_mode: HostSortMode::Custom,
             multiplayer_nickname: None,
             multiplayer_github: None,
         }
@@ -561,10 +571,7 @@ mod tests {
         assert_eq!(loaded.language, Language::Fr);
         assert_eq!(loaded.text_size, 15.0);
         assert!(loaded.copy_on_select);
-        assert_eq!(
-            loaded.host_sort_mode,
-            crate::ui::views::hosts::HostSortMode::Custom
-        );
+        assert_eq!(loaded.host_sort_mode, HostSortMode::Custom);
 
         let _ = fs::remove_dir_all(&dir);
     }

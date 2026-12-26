@@ -39,6 +39,7 @@ use egui::{Align2, CursorIcon, ResizeDirection, ViewportCommand};
 use modals::{PendingCredential, PendingHostKey};
 use quick_connect::parse_quick_connect;
 use rust_i18n::t;
+use rustmius_core::repaint::Repaint;
 use sftp::SftpTabState;
 use std::path::PathBuf;
 use sync::{PushRequest, SyncEvent};
@@ -231,6 +232,12 @@ fn import_hosts_file(vault: &mut Vault, data: &[u8]) -> anyhow::Result<String> {
     .into_owned())
 }
 
+/// Wakes the interface from background tasks.
+fn repaint(ctx: &egui::Context) -> Repaint {
+    let ctx = ctx.clone();
+    Repaint::new(move || ctx.request_repaint())
+}
+
 fn resolve_startup_paths() -> anyhow::Result<(PathBuf, PathBuf, PathBuf)> {
     let vault_path = default_vault_path().context("Failed to resolve vault.enc path")?;
     let sync_path = default_sync_config_path().context("Failed to resolve sync.enc path")?;
@@ -246,7 +253,7 @@ impl RustmiusApp {
         crate::ui::media::avatar::store_runtime_handle(&cc.egui_ctx, rt.handle().clone());
         let (vault_path, sync_path, settings_path) = resolve_startup_paths()?;
         let mut app_settings = load_app_settings(&settings_path);
-        app_settings.language.apply();
+        crate::i18n::apply(app_settings.language);
         let mut sync_locked = sync_path.exists();
         let mut sync_cfg = None;
         let mut master_password = None;
@@ -407,7 +414,7 @@ impl RustmiusApp {
             cols as u32,
             rows as u32,
             self.vault.known_hosts.clone(),
-            ctx.clone(),
+            repaint(ctx),
         );
         let initial_log = format!(
             "Connecting to {}@{}:{}...",

@@ -272,11 +272,19 @@ fn github_client(token: &str) -> Result<reqwest::Client> {
         reqwest::header::AUTHORIZATION,
         reqwest::header::HeaderValue::from_str(&auth).context("Invalid GitHub token")?,
     );
-    Ok(reqwest::Client::builder()
+    let builder = reqwest::Client::builder()
         .default_headers(headers)
         .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(20))
-        .build()?)
+        .timeout(Duration::from_secs(20));
+    // The system verifier needs a Java context there, so Mozilla's roots are bundled instead.
+    #[cfg(target_os = "android")]
+    let builder = builder.tls_certs_only(
+        webpki_root_certs::TLS_SERVER_ROOT_CERTS
+            .iter()
+            .map(|cert| reqwest::Certificate::from_der(cert))
+            .collect::<reqwest::Result<Vec<_>>>()?,
+    );
+    Ok(builder.build()?)
 }
 
 #[derive(Deserialize)]

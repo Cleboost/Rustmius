@@ -35,15 +35,7 @@ pub enum HostViewMode {
     List,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum HostSortMode {
-    #[default]
-    Custom,
-    Az,
-    Za,
-    NewestFirst,
-    OldestFirst,
-}
+pub use crate::storage::store::HostSortMode;
 
 pub enum HostGridAction {
     None,
