@@ -19,11 +19,15 @@ pub struct CardActionsResponse {
 
 pub struct ItemCardResponse {
     pub clicked: bool,
+    #[allow(dead_code)]
     pub double_clicked: bool,
+    #[allow(dead_code)]
     pub secondary_clicked: bool,
     pub edit_clicked: bool,
     pub delete_clicked: bool,
+    #[allow(dead_code)]
     pub drag_started: bool,
+    #[allow(dead_code)]
     pub drag_stopped: bool,
     #[allow(dead_code)]
     pub hovered: bool,

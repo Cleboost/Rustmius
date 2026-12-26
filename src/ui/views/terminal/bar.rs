@@ -19,6 +19,7 @@ pub enum TermBarAction {
     Reconnect,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn bar_button(
     ui: &mut Ui,
     id: egui::Id,
