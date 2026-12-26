@@ -23,6 +23,11 @@ jobs:
             target: x86_64-unknown-linux-gnu
             artifact_name: rustmius-x86_64
             bin_name: rustmius
+          - name: linux-aarch64
+            os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            artifact_name: rustmius-aarch64
+            bin_name: rustmius
           - name: windows-x86_64
             os: windows-latest
             target: x86_64-pc-windows-msvc
@@ -82,11 +87,19 @@ jobs:
           path: target/${{ matrix.target }}/release/${{ matrix.artifact_name }}
 
   deb:
-    name: Build .deb (Debian/Ubuntu)
+    name: Build .deb (Debian/Ubuntu, ${{ matrix.arch }})
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            os: ubuntu-latest
+          - arch: aarch64
+            os: ubuntu-24.04-arm
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -108,11 +121,11 @@ jobs:
       - name: Download generic binary
         uses: actions/download-artifact@v8
         with:
-          name: binary-linux-x86_64
+          name: binary-linux-${{ matrix.arch }}
           path: prebuilt
 
       - name: Stage binary
-        run: install -Dm755 prebuilt/rustmius-x86_64 target/release/rustmius
+        run: install -Dm755 prebuilt/rustmius-${{ matrix.arch }} target/release/rustmius
 
       - name: Build .deb package
         env:
@@ -122,7 +135,7 @@ jobs:
       - name: Upload .deb artifact
         uses: actions/upload-artifact@v7
         with:
-          name: deb
+          name: deb-${{ matrix.arch }}
           path: dist/*.deb
 
   windows-installer:
