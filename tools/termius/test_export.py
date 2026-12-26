@@ -15,7 +15,7 @@ class ExportTest(unittest.TestCase):
         used = NS(label="k1", private_key="B", passphrase="p")
         forward = NS(label="f", type="Local", bound_address="127.0.0.1", local_port=1,
                      target_host="db", target_port=2)
-        host = dict(label="", port=22, username="u", password="")
+        host = dict(label="", group="Prod", port=22, username="u", password="")
         hosts = [NS(address="a", key=None, forwards=[], **host),
                  NS(address="b", key=used, forwards=[forward], **host)]
         model = NS(keys=[unused, used], hosts=hosts,
@@ -24,6 +24,7 @@ class ExportTest(unittest.TestCase):
 
         payload = build_payload(model, rows)
         self.assertEqual([h["key"] for h in payload["hosts"]], [None, 1])
+        self.assertEqual(payload["hosts"][0]["group"], "Prod")
         self.assertEqual(payload["forwards"][0]["host"], 1)
         self.assertEqual(payload["snippets"], [{"label": "", "command": "ls"}])
         self.assertEqual(payload["known_hosts"], ["b ssh-ed25519 AAAA"])

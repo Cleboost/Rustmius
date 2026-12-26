@@ -26,6 +26,7 @@ pub fn import_csv(vault: &mut Vault, data: &[u8]) -> Result<CsvImport> {
     };
     let address = column(&["Hostname/IP", "Hostname", "Address", "Host", "IP"])
         .context("The CSV needs a \"Hostname/IP\" column")?;
+    let group = column(&["Groups", "Group"]);
     let label = column(&["Label", "Name", "Alias"]);
     let protocol = column(&["Protocol"]);
     let port = column(&["Port"]);
@@ -35,6 +36,7 @@ pub fn import_csv(vault: &mut Vault, data: &[u8]) -> Result<CsvImport> {
     // Parse every row before touching the vault, so a malformed file changes nothing.
     let mut result = CsvImport::default();
     let mut hosts: Vec<Host> = Vec::new();
+    let mut groups: Vec<String> = Vec::new();
     for row in reader.records() {
         let row = row.context("The CSV file is malformed")?;
         let raw = |i: Option<usize>| i.and_then(|i| row.get(i)).unwrap_or("");
@@ -73,9 +75,13 @@ pub fn import_csv(vault: &mut Vault, data: &[u8]) -> Result<CsvImport> {
             host.password = Some(password.to_string());
         }
         hosts.push(host);
+        groups.push(cell(group).to_string());
     }
     result.added = hosts.len();
-    vault.hosts.extend(hosts);
+    for (mut host, group) in hosts.into_iter().zip(groups) {
+        host.group_id = vault.group_named(&group);
+        vault.hosts.push(host);
+    }
     Ok(result)
 }
 
@@ -108,7 +114,9 @@ mod tests {
         assert_eq!((web.label.as_str(), web.port), ("Web, main", 2222));
         assert_eq!(web.password.as_deref(), Some(" p\"w "));
         assert_eq!(web.auth, AuthMethod::Password);
+        assert_eq!(vault.group_name(web.group_id), Some("Prod"));
         let short = &vault.hosts[2];
+        assert_eq!(short.group_id, None);
         assert_eq!((short.username.as_str(), short.port), ("root", 22));
         assert_eq!(short.auth, AuthMethod::Agent);
     }

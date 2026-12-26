@@ -1,8 +1,9 @@
 use alacritty_terminal::event::{Event as AlacrittyEvent, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
-use alacritty_terminal::index::{Column, Line, Point, Side};
+use alacritty_terminal::index::{Boundary, Column, Direction, Line, Point, Side};
 use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::search::RegexSearch;
 use alacritty_terminal::term::{Config, Term, TermMode, test::TermSize};
 use alacritty_terminal::vte::ansi::Processor;
 use std::sync::{Arc, Mutex};
@@ -188,6 +189,54 @@ impl TerminalState {
         self.term.selection_to_string().filter(|s| !s.is_empty())
     }
 
+    /// Selects the next match of `text`, older than the selected one or newer, and brings it into
+    /// view. Starts from the newest, wraps around at the ends, and ignores case unless `text` has
+    /// capitals. Returns whether there is any.
+    pub fn find(&mut self, text: &str, older: bool) -> bool {
+        let range = self
+            .term
+            .selection
+            .as_ref()
+            .and_then(|s| s.to_range(&self.term));
+        self.clear_selection();
+        if text.is_empty() {
+            return false;
+        }
+        let mut pattern = String::with_capacity(text.len());
+        for c in text.chars() {
+            if c.is_ascii_punctuation() {
+                pattern.push('\\');
+            }
+            pattern.push(c);
+        }
+        let Ok(mut regex) = RegexSearch::new(&pattern) else {
+            return false;
+        };
+        let newest = Point::new(self.term.bottommost_line(), self.term.last_column());
+        let (origin, direction) = match (range, older) {
+            (Some(r), true) => (r.start.sub(&self.term, Boundary::None, 1), Direction::Left),
+            (Some(r), false) => (r.end.add(&self.term, Boundary::None, 1), Direction::Right),
+            (None, _) => (newest, Direction::Left),
+        };
+        let found = self
+            .term
+            .search_next(&mut regex, origin, direction, Side::Left, None);
+        let Some(found) = found else {
+            return false;
+        };
+        let mut selection = Selection::new(SelectionType::Simple, *found.start(), Side::Left);
+        selection.update(*found.end(), Side::Right);
+        self.term.selection = Some(selection);
+
+        // Away from the edges, where the search box could cover it.
+        let line = found.start().line.0;
+        let row = line + self.term.grid().display_offset() as i32;
+        if row < 3 || row >= self.rows as i32 {
+            self.scroll_to_offset((self.rows as i32 / 2 - line).max(0) as usize);
+        }
+        true
+    }
+
     pub fn is_bracketed_paste(&self) -> bool {
         self.term.mode().contains(TermMode::BRACKETED_PASTE)
     }
@@ -196,6 +245,21 @@ impl TerminalState {
         self.term.mode().intersects(
             TermMode::MOUSE_REPORT_CLICK | TermMode::MOUSE_DRAG | TermMode::MOUSE_MOTION,
         )
+    }
+
+    /// Button code to report when the mouse moves to another cell with this button held, if the
+    /// program asked for it. Programs that select text themselves depend on it.
+    pub fn mouse_motion_code(&self, held: Option<u8>) -> Option<u8> {
+        const MOTION: u8 = 32;
+        const NO_BUTTON: u8 = 3;
+        let mode = self.term.mode();
+        if mode.contains(TermMode::MOUSE_MOTION) {
+            Some(MOTION + held.unwrap_or(NO_BUTTON))
+        } else if mode.contains(TermMode::MOUSE_DRAG) {
+            held.map(|button| MOTION + button)
+        } else {
+            None
+        }
     }
 
     pub fn is_sgr_mouse(&self) -> bool {
@@ -526,6 +590,49 @@ pub fn encode_mouse_event(btn: u8, col: usize, row: usize, pressed: bool, sgr: b
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reports_mouse_motion_only_as_requested() {
+        let mut t = TerminalState::new(20, 5);
+        let codes = |t: &TerminalState| (t.mouse_motion_code(Some(0)), t.mouse_motion_code(None));
+        t.feed_bytes(b"\x1b[?1000h");
+        assert_eq!(codes(&t), (None, None));
+        t.feed_bytes(b"\x1b[?1002h");
+        assert_eq!(codes(&t), (Some(32), None));
+        t.feed_bytes(b"\x1b[?1003h");
+        assert_eq!(codes(&t), (Some(32), Some(35)));
+    }
+
+    #[test]
+    fn finds_text_from_the_newest_match_and_wraps_around() {
+        let mut t = TerminalState::new(20, 5);
+        for i in 0..40 {
+            let text = if i % 10 == 0 { "Error a.b" } else { "a-b" };
+            t.feed_bytes(format!("{i} {text}\r\n").as_bytes());
+        }
+        // The line of the selected match, read through the word before it.
+        let line = |t: &TerminalState| {
+            let start = t.term.selection.as_ref().unwrap().to_range(&t.term);
+            let start = start.unwrap().start.line;
+            t.term.grid()[start][Column(0)].c
+        };
+        for expected in ['3', '2', '1', '0', '3'] {
+            assert!(t.find("error", true));
+            assert_eq!(t.selection_text().as_deref(), Some("Error"));
+            assert_eq!(line(&t), expected);
+        }
+        assert!(t.find("error", false));
+        assert_eq!(line(&t), '0');
+        let (offset, history, _) = t.scroll_info();
+        assert!(offset > 0 && offset <= history);
+
+        t.clear_selection();
+        assert!(t.find("a.b", true), "punctuation is literal");
+        assert_eq!(t.selection_text().as_deref(), Some("a.b"));
+        assert!(!t.find("ERROR", true), "capitals make it exact");
+        assert!(!t.find("", true));
+        assert_eq!(t.selection_text(), None);
+    }
 
     #[test]
     fn encodes_sgr_and_x10_mouse_events() {

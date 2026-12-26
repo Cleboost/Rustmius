@@ -8,6 +8,7 @@ use crate::ui::media::os_icons::paint_os_tile;
 use crate::ui::theme;
 use egui::{Align2, Color32, CornerRadius, Rect, Sense, Stroke, Ui, pos2, vec2};
 use rust_i18n::t;
+use uuid::Uuid;
 
 pub enum ConnectingAction {
     None,
@@ -22,9 +23,9 @@ pub enum DisconnectedAction {
 }
 
 /// Bar under the terminal of a session that ended, with the ways out of it.
-pub fn render_disconnected_bar(ui: &mut Ui, hostname: &str) -> DisconnectedAction {
+pub fn render_disconnected_bar(ui: &mut Ui, id: Uuid, hostname: &str) -> DisconnectedAction {
     let mut action = DisconnectedAction::None;
-    egui::Panel::bottom("disconnected_bar")
+    egui::Panel::bottom(egui::Id::unique(("disconnected_bar", id)))
         .exact_size(52.0)
         .show_separator_line(false)
         .frame(

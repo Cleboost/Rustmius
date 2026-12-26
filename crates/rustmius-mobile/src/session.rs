@@ -208,6 +208,11 @@ impl Session {
         self.sync().terminal.clear_selection();
     }
 
+    /// Selects the next match, older or newer than the selected one. Returns whether there is any.
+    pub fn find(&self, text: &str, older: bool) -> bool {
+        self.sync().terminal.find(text, older)
+    }
+
     pub fn selected_text(&self) -> Option<String> {
         self.sync().terminal.selection_text()
     }

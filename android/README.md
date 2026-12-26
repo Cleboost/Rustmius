@@ -14,6 +14,7 @@ In the terminal:
 - Slide to scroll. In tmux, vim or less, the program receives it as its own scrolling.
 - Press, hold and slide to send arrow keys.
 - Press, hold and release to select a word; slide to extend it, then tap Copy.
+- Menu → Find in terminal looks through the whole history, from the newest line up.
 
 Settings can import the file made by [`tools/termius`](../tools/termius/README.md) or a CSV. Android
 does not let an app read the data of another one, so it cannot be taken from the Termius app.
@@ -49,6 +50,25 @@ On Windows, run the same commands from Git Bash, with `ANDROID_HOME=$LOCALAPPDAT
 
 To use the emulator on a PC, also run `rustup target add x86_64-linux-android` and
 `ABI=x86_64 ./android/build-rust.sh`. Only debug APKs include that library.
+
+## Signed release
+
+Android only updates an app with another one signed by the same key, so keep a copy of that key and
+its password in a safe place. Without them, the app has to be uninstalled, which erases its data.
+
+Create the key once, outside the repository:
+
+```bash
+mkdir -p ~/.rustmius-signing
+keytool -genkeypair -keystore ~/.rustmius-signing/release.p12 -storetype PKCS12 \
+  -alias rustmius -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Rustmius"
+```
+
+Then write `~/.rustmius-signing/signing.properties`, or a file named by `RUSTMIUS_SIGNING`, with
+`storeFile` (its full path, with `/`), `storePassword` and `keyAlias=rustmius`, and run
+`./gradlew :app:assembleRelease`. Without that file, the release APK is left unsigned.
+
+A signed release cannot replace a debug build: uninstall the debug one first.
 
 ## Icons
 

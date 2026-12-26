@@ -117,4 +117,9 @@
     <string name="import_text">Choose the file exported on your computer</string>
     <string name="import_result">Added: %1$d hosts and %2$d keys. Already saved: %3$d. Skipped: %4$d.\n\nDelete the exported file now: a Termius export holds your passwords unencrypted.</string>
     <string name="to_bottom">Go to the end</string>
+    <string name="group_optional">Group (optional)</string>
+    <string name="find">Find in terminal</string>
+    <string name="find_none">No matches</string>
+    <string name="find_older">Previous match</string>
+    <string name="find_newer">Next match</string>
 </resources>

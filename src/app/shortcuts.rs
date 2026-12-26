@@ -7,6 +7,10 @@ pub(super) enum Shortcut {
     /// Go to the hosts with the cursor in the search bar.
     FindHost,
     CloseTab,
+    /// Open the search box of the terminal.
+    FindText,
+    /// Show another session beside this one, or stop doing so.
+    Split,
     /// Position in the title bar, starting at 0.
     SelectTab(usize),
 }
@@ -40,6 +44,8 @@ fn shortcut_for(key: Key, modifiers: Modifiers) -> Option<Shortcut> {
         match key {
             Key::T | Key::K => return Some(Shortcut::FindHost),
             Key::W => return Some(Shortcut::CloseTab),
+            Key::F => return Some(Shortcut::FindText),
+            Key::D => return Some(Shortcut::Split),
             _ => {}
         }
     }
@@ -115,8 +121,11 @@ mod tests {
             (Key::K, letter, Some(Shortcut::FindHost)),
             (Key::T, letter, Some(Shortcut::FindHost)),
             (Key::W, letter, Some(Shortcut::CloseTab)),
+            (Key::F, letter, Some(Shortcut::FindText)),
+            (Key::D, letter, Some(Shortcut::Split)),
             (Key::Num3, command(), Some(Shortcut::SelectTab(2))),
             (Key::W, ctrl, None),
+            (Key::D, ctrl, None),
             (Key::K, Modifiers::NONE, None),
         ] {
             input.events = vec![press(key, modifiers, false)];

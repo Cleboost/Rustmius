@@ -117,4 +117,9 @@
     <string name="import_text">Elige el archivo exportado en tu computadora</string>
     <string name="import_result">Agregados: %1$d hosts y %2$d llaves. Ya guardados: %3$d. Omitidos: %4$d.\n\nBorra ahora el archivo exportado: el de Termius guarda tus contraseñas sin cifrar.</string>
     <string name="to_bottom">Ir al final</string>
+    <string name="group_optional">Grupo (opcional)</string>
+    <string name="find">Buscar en la terminal</string>
+    <string name="find_none">Sin coincidencias</string>
+    <string name="find_older">Coincidencia anterior</string>
+    <string name="find_newer">Coincidencia siguiente</string>
 </resources>

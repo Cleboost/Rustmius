@@ -31,11 +31,12 @@ Then, in Rustmius: **New host ▾ → Import from Termius or CSV**, and enter `~
 | Data | Imported |
 | :--- | :--- |
 | Hosts, including values inherited from groups | Yes |
+| Groups | Yes. A nested one is named with its path, such as `Prod/Web` |
 | Passwords, private keys and passphrases | Yes |
 | Port forwarding rules | Yes |
 | Snippets | Yes |
 | Known hosts | Yes, except hashed, wildcard, revoked and CA entries |
-| HTTP / SOCKS proxies, host chains, tags, group folders | No. The script warns only about proxies |
+| HTTP / SOCKS proxies, host chains, tags | No. The script warns only about proxies |
 
 The database reading and decryption are done by
 [termius-export](https://github.com/y01and3/termius-export) (MIT), pinned to a fixed revision.

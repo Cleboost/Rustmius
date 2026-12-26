@@ -31,6 +31,9 @@ struct Key {
 #[derive(Deserialize)]
 struct ExportedHost {
     label: String,
+    /// Missing in files made before groups were exported.
+    #[serde(default)]
+    group: String,
     address: String,
     port: u32,
     username: String,
@@ -132,6 +135,7 @@ pub fn import_termius(vault: &mut Vault, data: &[u8]) -> Result<TermiusImport> {
         };
         let mut host = Host::new(label, address, username);
         host.port = port;
+        host.group_id = vault.group_named(&item.group);
         if !item.password.is_empty() {
             host.auth = AuthMethod::Password;
             host.password = Some(item.password);
@@ -250,7 +254,7 @@ mod tests {
                 {"label": "main", "private_key": pem, "passphrase": ""},
             ],
             "hosts": [
-                {"label": "", "address": "a.example", "port": 2222, "username": "me",
+                {"label": "", "group": "Prod/Web", "address": "a.example", "port": 2222, "username": "me",
                  "password": "", "key": 1},
                 {"label": "b", "address": "b.example", "port": 22, "username": "",
                  "password": "pw", "key": 0},
@@ -294,6 +298,8 @@ mod tests {
         );
         let (a, b) = (&vault.hosts[0], &vault.hosts[1]);
         assert_eq!(a.label, "a.example");
+        assert_eq!(vault.group_name(a.group_id), Some("Prod/Web"));
+        assert_eq!(b.group_id, None);
         assert_eq!(
             a.auth,
             AuthMethod::Keychain {

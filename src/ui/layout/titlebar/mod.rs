@@ -32,8 +32,19 @@ pub enum ActiveTab {
     Session(Uuid),
 }
 
+/// Second session shown beside the current one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SplitWith {
+    /// A new one, to the same host.
+    New,
+    Session(Uuid),
+    Nothing,
+}
+
 pub enum TitlebarAction {
     None,
+    FindText,
+    Split(SplitWith),
     Select(ActiveTab),
     CloseSession(Uuid),
     CopyShareLink(Uuid),
@@ -52,6 +63,8 @@ pub struct SessionTabView<'a> {
     pub is_sharing: bool,
     pub peer_count: usize,
     pub is_connected: bool,
+    /// Whether another session to the same host can be opened.
+    pub can_repeat: bool,
 }
 
 fn paint_gradient(painter: &Painter, rect: Rect) {
@@ -81,6 +94,7 @@ pub fn render_titlebar(
     menu_open: &mut bool,
     lang: Language,
     gist_sync: GistSyncState,
+    split: bool,
 ) -> TitlebarAction {
     let mut action = TitlebarAction::None;
     let rect = ui.max_rect();
@@ -133,20 +147,56 @@ pub fn render_titlebar(
         *menu_open = !*menu_open;
     }
     let settings_label = t!("menu_settings");
-    if let Some(0) = render_popover_menu(
+    // What the menu offers for the session on screen, in the order of its entries.
+    let mut offers: Vec<(String, &str, SplitWith)> = Vec::new();
+    let current = sessions.iter().find(|s| active == ActiveTab::Session(s.id));
+    if let Some(current) = current {
+        if split {
+            let label = t!("split_close").into_owned();
+            offers.push((label, regular::X, SplitWith::Nothing));
+        } else {
+            if current.can_repeat {
+                let label = t!("split_new").into_owned();
+                offers.push((label, regular::COLUMNS, SplitWith::New));
+            }
+            for other in sessions.iter().filter(|s| s.id != current.id).take(8) {
+                let title: String = other.title.chars().take(20).collect();
+                let label = t!("split_with", title = title).into_owned();
+                offers.push((label, regular::COLUMNS, SplitWith::Session(other.id)));
+            }
+        }
+    }
+    let find_label = t!("term_find");
+    let mut entries = Vec::new();
+    if current.is_some() {
+        let icon = MenuIcon::Phosphor(regular::SEARCH, IconStyle::Regular);
+        entries.push(MenuEntry::item(1, icon, &find_label, false));
+        for (i, (label, glyph, _)) in offers.iter().enumerate() {
+            let icon = MenuIcon::Phosphor(glyph, IconStyle::Regular);
+            entries.push(MenuEntry::item(2 + i, icon, label, false));
+        }
+        entries.push(MenuEntry::Separator);
+    }
+    entries.push(MenuEntry::item(
+        0,
+        MenuIcon::Phosphor(regular::GEAR, IconStyle::Regular),
+        &settings_label,
+        active == ActiveTab::Settings,
+    ));
+    let width = if current.is_some() { 280.0 } else { 170.0 };
+    if let Some(id) = render_popover_menu(
         ui.ctx(),
         "titlebar_menu_popover",
         ham,
-        170.0,
+        width,
         menu_open,
-        &[MenuEntry::item(
-            0,
-            MenuIcon::Phosphor(regular::GEAR, IconStyle::Regular),
-            &settings_label,
-            active == ActiveTab::Settings,
-        )],
+        &entries,
     ) {
-        action = TitlebarAction::Select(ActiveTab::Settings);
+        action = match id {
+            0 => TitlebarAction::Select(ActiveTab::Settings),
+            1 => TitlebarAction::FindText,
+            n => TitlebarAction::Split(offers[n - 2].2),
+        };
     }
 
     // Vaults tab

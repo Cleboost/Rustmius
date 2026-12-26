@@ -108,10 +108,10 @@ fun Entry(
 
 /** Actions of a row, behind a three-dot button. */
 @Composable
-fun Menu(vararg actions: Triple<String, Int, () -> Unit>) {
+fun Menu(vararg actions: Triple<String, Int, () -> Unit>, tint: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
     var open by remember { mutableStateOf(false) }
     Box {
-        GlyphButton(Glyphs.More, R.string.more, MaterialTheme.colorScheme.onSurfaceVariant) { open = true }
+        GlyphButton(Glyphs.More, R.string.more, tint) { open = true }
         DropdownMenu(open, { open = false }) {
             actions.forEach { (glyph, label, action) ->
                 val color = if (label == R.string.delete) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface

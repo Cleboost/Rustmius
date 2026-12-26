@@ -83,6 +83,8 @@ pub struct HostItem {
     pub has_password: bool,
     /// Detected system in lower case, such as `ubuntu`, or `unknown`. Ignored when saving.
     pub os: String,
+    /// Name of its group, or empty. Saving a new name creates the group.
+    pub group: String,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -244,9 +246,10 @@ impl Rustmius {
                 },
                 has_password: h.password.is_some(),
                 os: format!("{:?}", h.os).to_lowercase(),
+                group: open.vault.group_name(h.group_id).unwrap_or_default().into(),
             })
             .collect();
-        hosts.sort_by_key(|h| h.label.to_lowercase());
+        hosts.sort_by_key(|h| (h.group.to_lowercase(), h.label.to_lowercase()));
         hosts
     }
 
@@ -273,6 +276,7 @@ impl Rustmius {
                 }
                 HostAuth::Unavailable => None,
             };
+            let group_id = vault.group_named(&item.group);
             let index = if item.id.is_empty() {
                 vault.hosts.push(Host::new(label, hostname, username));
                 vault.hosts.len() - 1
@@ -286,6 +290,7 @@ impl Rustmius {
             host.hostname = hostname.to_string();
             host.username = username.to_string();
             host.port = item.port;
+            host.group_id = group_id;
             if let Some(auth) = auth {
                 host.auth = auth;
             }
@@ -607,6 +612,7 @@ mod tests {
             auth: HostAuth::Password,
             has_password: false,
             os: String::new(),
+            group: "Prod".into(),
         }
     }
 
@@ -624,11 +630,14 @@ mod tests {
         let mut saved = app.hosts().remove(0);
         assert_eq!((saved.label.as_str(), saved.port), ("a.example", 2222));
         assert!(saved.has_password);
+        assert_eq!(saved.group, "Prod");
 
+        saved.group.clear();
         saved.label = "renamed".into();
         saved.auth = HostAuth::Unavailable;
         app.save_host(saved, None).unwrap();
         assert_eq!(app.hosts()[0].auth, HostAuth::Password);
+        assert_eq!(app.hosts()[0].group, "");
         assert!(app.hosts()[0].has_password);
 
         let bad = HostItem { port: 0, ..item() };

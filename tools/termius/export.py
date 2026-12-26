@@ -23,6 +23,7 @@ def build_payload(model, snippet_rows):
         "hosts": [
             {
                 "label": h.label,
+                "group": h.group,
                 "address": h.address,
                 "port": h.port,
                 "username": h.username,

@@ -17,7 +17,7 @@ proyecto original por separado.
 
 ## Lo siguiente, en orden
 
-- [x] Correr `cargo test --workspace` (146 tests en verde en Linux ARM64 y macOS).
+- [x] Correr `cargo test --workspace` (154 tests en verde en Windows).
 - [x] Correr `cargo clippy --workspace --all-targets -- -D warnings`, que el CI exige (limpio en Windows, Linux ARM64 y macOS).
 - [x] Abrir la app y revisar la interfaz nueva a mano.
 - [x] Instalar en la MacBook y probarla a mano: pasos en [MACBOOK.md](MACBOOK.md).
@@ -56,8 +56,10 @@ proyecto original por separado.
 - [x] Traducción al español
 - [x] Buscador de hosts, atajos de teclado y botón Reconectar en el escritorio
 - [x] Editar un host conserva su grupo
-- [ ] Grupos de hosts en la pantalla, también en Android
-- [ ] Buscar texto en la terminal y dividir la pantalla
+- [x] Grupos de hosts en la pantalla, también en Android y al importar de Termius o CSV
+- [x] Buscar texto en la terminal, en el escritorio y en Android
+- [x] Dividir la pantalla del escritorio en dos sesiones
+- [x] Seleccionar con el ratón dentro de programas que lo capturan (Claude Code, tmux, vim), o con Mayús+arrastrar
 - [x] Tema claro, oscuro o del sistema, y 24 temas de terminal (Dracula, Tokyo Night, Nord...)
 - [x] Exportar de Termius (`tools/termius/export.py`), probado con una base ficticia cifrada
 - [x] Importar en Rustmius: hosts, llaves, contraseñas, túneles, snippets y known hosts
@@ -66,8 +68,8 @@ proyecto original por separado.
 
 ## Fase 6: Core compartido
 
-- [x] `crates/rustmius-core`: SSH, SFTP, túneles, terminal, vault y sync, sin `egui` (86 tests)
-- [x] `crates/rustmius-mobile`: puente para Kotlin (8 tests, más uno contra un servidor SSH desechable)
+- [x] `crates/rustmius-core`: SSH, SFTP, túneles, terminal, vault y sync, sin `egui` (94 tests)
+- [x] `crates/rustmius-mobile`: puente para Kotlin (10 tests, más uno contra un servidor SSH desechable)
 - [x] Tests de la app de escritorio tras la separación
 
 ## Fase 7: Android
@@ -85,10 +87,13 @@ contra un servidor SSH local desechable. En el Galaxy S25 Ultra (Android 17) se 
 - [x] Desplazar en tmux, vim y similares, con inercia y botón para ir al final
 - [x] Mantener presionado y deslizar para enviar flechas, y repetir las flechas de la barra
 - [x] Importar el archivo de Termius o CSV desde Ajustes
+- [x] Probar esos gestos en el emulador: historial, `less`, modo ratón y flechas
+- [x] Probar en el emulador: importar, túneles remoto y SOCKS5 y cancelar una descarga
 - [ ] Probar esos gestos y la importación en un teléfono
 - [ ] Probar snippets y sync (necesitan un token de GitHub)
 - [ ] Repetir las pruebas en el Samsung S25 Ultra (la app ya está instalada ahí)
-- [ ] Firmar el APK de release: falta crear la llave de firma y guardarla fuera del repositorio
+- [x] Firmar el APK de release, con la llave fuera del repositorio (`android/README.md`)
+- [ ] Guardar una copia de la llave de firma en otro lugar y cambiar el APK de depuración del teléfono por el firmado
 
 ## Fase 8: macOS
 

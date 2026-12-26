@@ -36,6 +36,15 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -74,12 +83,14 @@ internal fun TerminalScreen(app: App, core: Rustmius, tab: TerminalTab, open: (C
     var alt by remember { mutableStateOf(false) }
     var snippets by remember { mutableStateOf(false) }
     var themes by remember { mutableStateOf(false) }
+    var searching by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     if (themes) {
         ThemeGallery(app.appearance) { themes = false }
         return
     }
-    BackHandler(onBack = back)
+    val stopSearching = { searching = false; view?.showKeyboard(); Unit }
+    BackHandler { if (searching) stopSearching() else back() }
     DisposableEffect(Unit) { onDispose { keyboard?.hide() } }
     // New output over the selected text removes the selection: do not offer to copy nothing.
     LaunchedEffect(version, selected) { if (selected && tab.session.selectedText() == null) view?.clearSelection() }
@@ -90,7 +101,8 @@ internal fun TerminalScreen(app: App, core: Rustmius, tab: TerminalTab, open: (C
     SystemBars(background.luminance() < 0.4f, MaterialTheme.colorScheme.background.luminance() < 0.4f)
     CompositionLocalProvider(LocalContentColor provides foreground) {
         Column(Modifier.fillMaxSize().background(background).safeDrawingPadding()) {
-            Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (searching) FindBar(foreground, stopSearching) { text, older -> view?.find(text, older) ?: false }
+            else Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
                 GlyphButton(Glyphs.Back, R.string.back, action = back)
                 HostTile(remember(version) { core.hosts().find { it.id == tab.hostId }?.os ?: "" }, 32.dp)
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
@@ -110,8 +122,12 @@ internal fun TerminalScreen(app: App, core: Rustmius, tab: TerminalTab, open: (C
                     runCatching { core.hosts().first { it.id == tab.hostId }.let(app::openFiles) }.onSuccess(open).onFailure { error = reason(it) }
                 }
                 GlyphButton(Glyphs.Snippet, R.string.snippets) { snippets = true }
-                GlyphButton(Glyphs.Palette, R.string.terminal_theme) { keyboard?.hide(); themes = true }
                 GlyphButton(Glyphs.Disconnect, R.string.disconnect) { app.close(tab) }
+                Menu(
+                    Triple(Glyphs.Search, R.string.find) { searching = true },
+                    Triple(Glyphs.Palette, R.string.terminal_theme) { keyboard?.hide(); themes = true },
+                    tint = foreground,
+                )
             }
             if (state is SessionState.Connecting) LinearProgressIndicator(Modifier.fillMaxWidth(), trackColor = raised) else HorizontalDivider(color = raised)
             (state as? SessionState.Closed)?.error?.let { Problem(it, Modifier.padding(8.dp)) }
@@ -173,6 +189,34 @@ internal fun TerminalScreen(app: App, core: Rustmius, tab: TerminalTab, open: (C
     }
     error?.let { Message(it) { error = null } }
 }
+
+/** Takes the place of the title while looking for text. [find] goes to an older or a newer match. */
+@Composable
+private fun FindBar(color: Color, close: () -> Unit, find: (String, Boolean) -> Boolean) =
+    Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+        var text by remember { mutableStateOf("") }
+        var missing by remember { mutableStateOf(false) }
+        val focus = remember { FocusRequester() }
+        LaunchedEffect(Unit) { focus.requestFocus() }
+        fun go(older: Boolean) { missing = !find(text, older) && text.isNotEmpty() }
+        GlyphButton(Glyphs.Close, R.string.close, action = close)
+        Box(Modifier.weight(1f).padding(horizontal = 4.dp), Alignment.CenterStart) {
+            val label = stringResource(R.string.find)
+            if (text.isEmpty()) Text(label, color = color.copy(alpha = 0.72f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            BasicTextField(
+                text, { text = it; go(true) }, Modifier.fillMaxWidth().focusRequester(focus).semantics { contentDescription = label },
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = color), cursorBrush = SolidColor(color), singleLine = true,
+                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { go(true) }),
+            )
+        }
+        if (missing) Text(
+            stringResource(R.string.find_none), Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            color = color.copy(alpha = 0.72f), style = MaterialTheme.typography.labelMedium,
+        )
+        GlyphButton(Glyphs.Up, R.string.find_older, enabled = text.isNotEmpty()) { go(true) }
+        GlyphButton(Glyphs.Down, R.string.find_newer, enabled = text.isNotEmpty()) { go(false) }
+    }
 
 @Composable
 private fun KeyBar(

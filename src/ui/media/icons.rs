@@ -67,7 +67,11 @@ pub mod regular {
     pub const BRAND_GITHUB: &str = "\u{ec1c}"; // brand-github
     pub const BRACKETS_CURLY: &str = "\u{ebcc}"; // braces
     pub const CALENDAR: &str = "\u{ea53}"; // calendar
+    pub const CARET_RIGHT: &str = "\u{ea61}"; // chevron-right
+    pub const CARET_UP: &str = "\u{ea62}"; // chevron-up
     pub const CARET_DOWN: &str = "\u{ea5f}"; // chevron-down
+    pub const COLUMNS: &str = "\u{ead4}"; // layout-columns
+    pub const FOLDER: &str = "\u{eaad}"; // folder
     pub const CHECK: &str = "\u{ea5e}"; // check
     pub const CLOCK: &str = "\u{ea70}"; // clock
     pub const CLOUD: &str = "\u{ea76}"; // cloud

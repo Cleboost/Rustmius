@@ -187,6 +187,18 @@ class TerminalView(context: Context, private val session: Session, private val a
         invalidate()
     }
 
+    /** Selects the next match of [text]. Returns whether there is any. */
+    fun find(text: String, older: Boolean): Boolean {
+        fling.forceFinished(true)
+        val found = session.find(text, older)
+        if (found != selected) {
+            selected = found
+            onSelection(found)
+        }
+        invalidate()
+        return found
+    }
+
     fun showKeyboard() {
         requestFocus()
         context.getSystemService(InputMethodManager::class.java).showSoftInput(this, 0)

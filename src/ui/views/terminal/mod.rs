@@ -1,3 +1,5 @@
+pub mod search;
+
 use crate::core::ssh::SshCommand;
 use crate::core::term_theme::TermTheme;
 use crate::core::terminal::paste_bytes;
@@ -128,6 +130,8 @@ pub fn render_terminal(
     lang: Language,
     read_only: bool,
     is_guest: bool,
+    // Whether keys go here: with the screen split, only one of the terminals takes them.
+    active: bool,
 ) -> Option<(usize, usize)> {
     let font_id = FontId::monospace(font_size);
     let (cell_w, cell_h) = ui.fonts_mut(|f| {
@@ -167,7 +171,14 @@ pub fn render_terminal(
     });
     // Coming back to the tab leaves nothing focused, and typing should just work.
     let nothing_focused = ui.memory(|m| m.focused().is_none());
-    if !did_focus || nothing_focused || response.clicked() {
+    let active_id = response.id.with("terminal_active");
+    let was_active = ui.data_mut(|d| {
+        let was = d.get_temp::<bool>(active_id);
+        d.insert_temp(active_id, active);
+        was
+    });
+    let activated = active && was_active == Some(false);
+    if !did_focus || activated || (active && nothing_focused) || response.clicked() {
         response.request_focus();
         if !did_focus {
             ui.ctx().request_repaint();
@@ -258,24 +269,39 @@ pub fn render_terminal(
     let ctrl_link_hovered = ctrl_down && hovered_cell_and_link.is_some();
     // Shift selects text even when the remote program (tmux, vim...) captures the mouse.
     let shift_select = ui.input(|i| i.modifiers.shift);
-    if mouse_mode && !shift_select && !ctrl_link_hovered && !read_only {
-        let report_pos = pointer_pos.or_else(|| response.interact_pointer_pos());
-        if let Some(pos) = report_pos
-            && grid_rect.contains(pos)
+    // Button the program knows is held, and the last cell reported to it.
+    let mouse_id = response.id.with("terminal_mouse");
+    let (mut held, mut last_cell): (Option<u8>, Option<(usize, usize)>) =
+        ui.data(|d| d.get_temp(mouse_id)).unwrap_or_default();
+    let reporting = mouse_mode && !read_only;
+    if reporting && (held.is_some() || (!shift_select && !ctrl_link_hovered)) {
+        // A drag may end outside the terminal, where the nearest cell is reported.
+        if let Some(pos) = ui.input(|i| i.pointer.latest_pos())
+            && (held.is_some() || (response.hovered() && grid_rect.contains(pos)))
         {
             let (col, row) = pos_to_cell(pos);
+            let send = |code: u8, pressed: bool| {
+                let seq = encode_mouse_event(code, col, row, pressed, sgr_mouse);
+                let _ = cmd_tx.send(SshCommand::Data(seq));
+            };
+            if last_cell != Some((col, row)) {
+                last_cell = Some((col, row));
+                if let Some(code) = terminal.mouse_motion_code(held) {
+                    send(code, true);
+                }
+            }
             for (btn, code) in [
                 (PointerButton::Primary, 0u8),
                 (PointerButton::Middle, 1u8),
                 (PointerButton::Secondary, 2u8),
             ] {
-                if ui.input(|i| i.pointer.button_pressed(btn)) {
-                    let seq = encode_mouse_event(code, col, row, true, sgr_mouse);
-                    let _ = cmd_tx.send(SshCommand::Data(seq));
+                if held.is_none() && ui.input(|i| i.pointer.button_pressed(btn)) {
+                    send(code, true);
+                    held = Some(code);
                 }
-                if ui.input(|i| i.pointer.button_released(btn)) {
-                    let seq = encode_mouse_event(code, col, row, false, sgr_mouse);
-                    let _ = cmd_tx.send(SshCommand::Data(seq));
+                if held == Some(code) && ui.input(|i| i.pointer.button_released(btn)) {
+                    send(code, false);
+                    held = None;
                 }
             }
         }
@@ -302,7 +328,11 @@ pub fn render_terminal(
             link_state.dwell_since = None;
         }
     } else if response.drag_stopped_by(PointerButton::Primary) {
-        if copy_on_select && let Some(selected) = terminal.selection_text() {
+        // A program that captures the mouse usually redraws, which would remove the selection
+        // before it could be copied.
+        if (copy_on_select || mouse_mode)
+            && let Some(selected) = terminal.selection_text()
+        {
             ui.ctx().copy_text(selected);
         }
     } else if response.clicked_by(PointerButton::Primary) {
@@ -411,6 +441,11 @@ pub fn render_terminal(
         link_state.dwell_anchor_pos = None;
         link_state.leave_since = None;
     }
+
+    if !reporting {
+        held = None;
+    }
+    ui.data_mut(|d| d.insert_temp(mouse_id, (held, last_cell)));
 
     // Cell rendering
     let content = terminal.term().renderable_content();

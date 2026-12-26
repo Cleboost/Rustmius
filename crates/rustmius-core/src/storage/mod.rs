@@ -173,11 +173,61 @@ impl Vault {
             ..Default::default()
         }
     }
+
+    pub fn group_name(&self, id: Option<Uuid>) -> Option<&str> {
+        let id = id?;
+        let group = self.groups.iter().find(|g| g.id == id)?;
+        Some(&group.name)
+    }
+
+    /// The group with this name, whatever its case, created if needed. `None` for a blank name.
+    pub fn group_named(&mut self, name: &str) -> Option<Uuid> {
+        let name = name.trim();
+        if name.is_empty() {
+            return None;
+        }
+        let same = |g: &&Group| g.name.to_lowercase() == name.to_lowercase();
+        if let Some(group) = self.groups.iter().find(same) {
+            return Some(group.id);
+        }
+        let group = Group::new(name);
+        let id = group.id;
+        self.groups.push(group);
+        Some(id)
+    }
+
+    /// Names of the groups that have hosts, in order. Two devices may have created the same one.
+    pub fn group_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .hosts
+            .iter()
+            .filter_map(|h| self.group_name(h.group_id))
+            .map(str::to_string)
+            .collect();
+        names.sort_by_key(|n| n.to_lowercase());
+        names.dedup_by_key(|n| n.to_lowercase());
+        names
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn groups_are_found_by_name_and_listed_only_while_used() {
+        let mut vault = Vault::new();
+        assert_eq!(vault.group_named("  "), None);
+        let prod = vault.group_named(" Prod ");
+        assert_eq!(vault.group_named("PROD"), prod);
+        vault.group_named("unused");
+        let mut host = Host::new("web", "a.example", "me");
+        host.group_id = prod;
+        vault.hosts.push(host);
+        assert_eq!(vault.group_name(prod), Some("Prod"));
+        assert_eq!(vault.group_name(Some(Uuid::new_v4())), None);
+        assert_eq!(vault.group_names(), ["Prod"]);
+    }
 
     #[test]
     fn host_zeroizes_password_on_drop() {

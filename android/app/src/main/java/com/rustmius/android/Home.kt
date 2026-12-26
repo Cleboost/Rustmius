@@ -86,10 +86,10 @@ private fun Home(app: App, core: Rustmius, open: (Connection) -> Unit) {
         notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         attempt(block)
     }
-    val newHost = { editing = HostItem("", "", "", 22u, "", HostAuth.Password, false, "") }
+    val newHost = { editing = HostItem("", "", "", 22u, "", HostAuth.Password, false, "", "") }
 
     editing?.let { host ->
-        HostEditor(host, keys, { editing = null }) { item, password ->
+        HostEditor(host, keys, hosts.map { it.group }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }, { editing = null }) { item, password ->
             core.saveHost(item, password)
             editing = null
             version++
@@ -210,7 +210,7 @@ private fun HostsPage(
     connect: (HostItem) -> Unit, files: (HostItem) -> Unit, edit: (HostItem) -> Unit, delete: (HostItem) -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
-    val shown = hosts.filter { host -> listOf(host.label, host.hostname, host.username).any { it.contains(query.trim(), true) } }
+    val shown = hosts.filter { host -> listOf(host.label, host.hostname, host.username, host.group).any { it.contains(query.trim(), true) } }
     val tabs = app.connections.filter { it !is TunnelRun }
     LazyColumn(modifier.imePadding(), contentPadding = PaddingValues(bottom = 96.dp)) {
         if (tabs.isNotEmpty()) item("open") {
@@ -230,7 +230,15 @@ private fun HostsPage(
         if (hosts.isNotEmpty() && shown.isEmpty()) item("none") {
             Text(stringResource(R.string.no_results, query), Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        items(shown, { it.id }) { host ->
+        // Hosts come sorted by group, with those without one first.
+        shown.groupBy { it.group.lowercase() }.forEach { (group, members) ->
+        if (group.isNotEmpty()) item("group $group") {
+            Text(
+                members.first().group, Modifier.animateItem().padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 4.dp).semantics { heading() },
+                style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        items(members, { it.id }) { host ->
             Entry(
                 host.label, "${host.username}@${host.hostname}" + if (host.port == 22u.toUShort()) "" else ":${host.port}",
                 { HostTile(host.os) }, Modifier.animateItem().clickable { connect(host) },
@@ -238,6 +246,7 @@ private fun HostsPage(
                 GlyphButton(Glyphs.Folder, R.string.files, MaterialTheme.colorScheme.onSurfaceVariant) { files(host) }
                 Menu(Triple(Glyphs.Pencil, R.string.edit) { edit(host) }, Triple(Glyphs.Trash, R.string.delete) { delete(host) })
             }
+        }
         }
     }
 }
@@ -294,16 +303,17 @@ internal fun stateColor(state: SessionState) = when (state) {
 }
 
 @Composable
-private fun HostEditor(host: HostItem, keys: List<KeyItem>, dismiss: () -> Unit, save: (HostItem, String?) -> Unit) {
+private fun HostEditor(host: HostItem, keys: List<KeyItem>, groups: List<String>, dismiss: () -> Unit, save: (HostItem, String?) -> Unit) {
     var label by remember { mutableStateOf(host.label) }
     var address by remember { mutableStateOf(host.hostname) }
     var port by remember { mutableStateOf(host.port.toString()) }
     var user by remember { mutableStateOf(host.username) }
     var password by remember { mutableStateOf("") }
     var auth by remember { mutableStateOf(host.auth) }
+    var group by remember { mutableStateOf(host.group) }
     Editor(if (host.id.isEmpty()) R.string.add_host else R.string.edit_host, dismiss, {
         save(
-            host.copy(label = label, hostname = address, port = port.toUShortOrNull() ?: 0u, username = user, auth = auth),
+            host.copy(label = label, hostname = address, port = port.toUShortOrNull() ?: 0u, username = user, auth = auth, group = group),
             password.ifEmpty { null },
         )
     }) {
@@ -313,6 +323,11 @@ private fun HostEditor(host: HostItem, keys: List<KeyItem>, dismiss: () -> Unit,
         }
         Field(R.string.user, user, { user = it })
         Field(R.string.name_optional, label, { label = it }, KeyboardType.Text)
+        Field(R.string.group_optional, group, { group = it }, KeyboardType.Text, glyph = Glyphs.Folder)
+        val others = groups.filter { !it.equals(group.trim(), true) }
+        if (others.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            others.forEach { name -> SuggestionChip({ group = name }, { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) }) }
+        }
         Text(stringResource(R.string.auth), Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleMedium)
         if (host.auth == HostAuth.Unavailable) {
             Choice(auth == HostAuth.Unavailable, stringResource(R.string.unavailable), { Glyph(Glyphs.Alert) }) { auth = HostAuth.Unavailable }

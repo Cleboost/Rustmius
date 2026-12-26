@@ -27,6 +27,7 @@ use egui::{
     Align2, Color32, CornerRadius, Margin, Painter, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
     pos2, vec2,
 };
+use std::collections::HashSet;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,7 +45,11 @@ pub enum HostGridAction {
     NewHostWithAddress(String),
     EditHost(Host),
     DeleteHost(Uuid),
-    ReorderHost { host_id: Uuid, new_index: usize },
+    /// Moves a host to the place, and the group, of another one.
+    ReorderHost {
+        host_id: Uuid,
+        target: Uuid,
+    },
     ImportSshConfig,
     ImportCsv,
     ImportGhost(Host),
@@ -120,9 +125,9 @@ fn is_ssh_command(input: &str) -> bool {
     input.starts_with("ssh ") || input.contains('@') || input.contains(" -")
 }
 
-/// Every word must appear in the name or the address.
-fn matches_search(host: &Host, search: &str) -> bool {
-    let text = format!("{} {}", host.label, host_address(host)).to_lowercase();
+/// Every word must appear in the name, the address or the group.
+fn matches_search(host: &Host, group: &str, search: &str) -> bool {
+    let text = format!("{} {} {group}", host.label, host_address(host)).to_lowercase();
     search
         .to_lowercase()
         .split_whitespace()
@@ -517,10 +522,55 @@ pub fn sort_hosts(hosts: &mut [Host], mode: HostSortMode) {
     }
 }
 
+/// Name of a group and how many hosts it has. Clicking it hides or shows them.
+fn group_heading(ui: &mut Ui, name: &str, count: usize, hidden: bool) -> egui::Response {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+    let painter = ui.painter();
+    let caret = if hidden {
+        regular::CARET_RIGHT
+    } else {
+        regular::CARET_DOWN
+    };
+    icons::paint(
+        painter,
+        pos2(rect.left() + 7.0, rect.center().y),
+        caret,
+        13.0,
+        theme::text_muted(),
+        IconStyle::Regular,
+    );
+    let max_w = (rect.width() - 70.0).max(40.0);
+    let label = painter.layout_job(egui::text::LayoutJob {
+        wrap: egui::text::TextWrapping::truncate_at_width(max_w),
+        ..egui::text::LayoutJob::simple_singleline(
+            name.to_owned(),
+            theme::semibold(14.0),
+            theme::text_primary(),
+        )
+    });
+    let left = pos2(rect.left() + 20.0, rect.center().y - label.size().y * 0.5);
+    let end = left.x + label.size().x + 8.0;
+    painter.galley(left, label, theme::text_primary());
+    painter.text(
+        pos2(end, rect.center().y),
+        Align2::LEFT_CENTER,
+        count,
+        theme::regular(12.5),
+        theme::text_muted(),
+    );
+    ui.interact(
+        Rect::from_min_max(rect.min, pos2(end + 24.0, rect.bottom())),
+        ui.scope_id().with(("host_group", name)),
+        Sense::click(),
+    )
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_cards(
     ui: &mut Ui,
     area: Rect,
+    vault: &Vault,
     hosts: &[&Host],
     ghost_hosts: &[&Host],
     searching: bool,
@@ -535,13 +585,6 @@ fn render_cards(
         .auto_shrink([false, false])
         .show(&mut child, |ui| {
             ui.add_space(14.0);
-            ui.label(
-                RichText::new(&*t!("hosts_heading"))
-                    .font(theme::semibold(14.0))
-                    .color(theme::text_primary()),
-            );
-            ui.add_space(6.0);
-
             let gap = if view_mode == HostViewMode::List {
                 8.0
             } else {
@@ -554,9 +597,58 @@ fn render_cards(
                 HostViewMode::Grid => (((width + gap) / (260.0 + gap)).floor() as usize).max(1),
             };
             let card_w = (width - gap * (cols as f32 - 1.0)) / cols as f32;
-            let rows = hosts.len().div_ceil(cols);
-            let (grid, _) =
-                ui.allocate_exact_size(vec2(width, rows as f32 * (card_h + gap)), Sense::hover());
+
+            // One block of cards per group, each under its name. Hosts come sorted by group.
+            let collapsed_id = egui::Id::unique("collapsed_host_groups");
+            let mut collapsed: HashSet<String> =
+                ui.data(|d| d.get_temp(collapsed_id)).unwrap_or_default();
+            let mut cards: Vec<Rect> = Vec::with_capacity(hosts.len());
+            let group_of = |h: &&Host| vault.group_name(h.group_id).unwrap_or_default();
+            for block in
+                hosts.chunk_by(|a, b| group_of(a).to_lowercase() == group_of(b).to_lowercase())
+            {
+                let name = group_of(&block[0]);
+                let key = name.to_lowercase();
+                let hidden = !searching && !name.is_empty() && collapsed.contains(&key);
+                if !cards.is_empty() {
+                    ui.add_space(8.0);
+                }
+                if name.is_empty() {
+                    ui.label(
+                        RichText::new(&*t!("hosts_heading"))
+                            .font(theme::semibold(14.0))
+                            .color(theme::text_primary()),
+                    );
+                } else if group_heading(ui, name, block.len(), hidden).clicked() && !searching {
+                    if hidden {
+                        collapsed.remove(&key);
+                    } else {
+                        collapsed.insert(key);
+                    }
+                }
+                ui.add_space(6.0);
+                let rows = if hidden {
+                    0
+                } else {
+                    block.len().div_ceil(cols)
+                };
+                let size = vec2(width, rows as f32 * (card_h + gap));
+                let (grid, _) = ui.allocate_exact_size(size, Sense::hover());
+                cards.extend((0..block.len()).map(|i| {
+                    if hidden {
+                        return Rect::NOTHING;
+                    }
+                    let (row, col) = (i / cols, i % cols);
+                    Rect::from_min_size(
+                        pos2(
+                            grid.left() + col as f32 * (card_w + gap),
+                            grid.top() + row as f32 * (card_h + gap),
+                        ),
+                        vec2(card_w, card_h),
+                    )
+                }));
+            }
+            ui.data_mut(|d| d.insert_temp(collapsed_id, collapsed));
 
             let drag_state_id = egui::Id::unique("host_drag_state");
             let mut drag_state = ui
@@ -574,25 +666,22 @@ fn render_cards(
             if drag_state.dragging_id.is_some()
                 && let Some(pos) = pointer_pos
             {
-                let rel_x = (pos.x - grid.left()).max(0.0);
-                let rel_y = (pos.y - grid.top()).max(0.0);
-                let col = ((rel_x / (card_w + gap)).floor() as usize).min(cols - 1);
-                let row = (rel_y / (card_h + gap)).floor() as usize;
-                let candidate = (row * cols + col).min(hosts.len().saturating_sub(1));
-                drag_state.target_idx = Some(candidate);
+                let nearest = (0..cards.len())
+                    .filter(|i| cards[*i].is_finite())
+                    .min_by(|a, b| {
+                        let distance = |i: usize| cards[i].distance_sq_to_pos(pos);
+                        distance(*a).total_cmp(&distance(*b))
+                    });
+                drag_state.target_idx = nearest;
             }
             let mut drag_released = false;
             let mut dragged_card_label: Option<String> = None;
 
             for (idx, host) in hosts.iter().enumerate() {
-                let (row, col) = (idx / cols, idx % cols);
-                let rect = Rect::from_min_size(
-                    pos2(
-                        grid.left() + col as f32 * (card_w + gap),
-                        grid.top() + row as f32 * (card_h + gap),
-                    ),
-                    vec2(card_w, card_h),
-                );
+                let rect = cards[idx];
+                if !rect.is_finite() {
+                    continue;
+                }
                 let is_dragged = drag_state.dragging_id == Some(host.id);
                 let is_drop_target = drag_state.dragging_id.is_some()
                     && !is_dragged
@@ -688,14 +777,14 @@ fn render_cards(
                 }
 
                 if drag_released || !ui.input(|i| i.pointer.any_down()) {
-                    if let Some(new_index) = drag_state.target_idx {
-                        let old_index = hosts.iter().position(|h| h.id == dragging_id);
-                        if old_index.is_some() && old_index != Some(new_index) {
-                            *action = HostGridAction::ReorderHost {
-                                host_id: dragging_id,
-                                new_index,
-                            };
-                        }
+                    let target = drag_state.target_idx.and_then(|i| hosts.get(i));
+                    if let Some(target) = target
+                        && target.id != dragging_id
+                    {
+                        *action = HostGridAction::ReorderHost {
+                            host_id: dragging_id,
+                            target: target.id,
+                        };
                     }
                     drag_state = HostDragState::default();
                 }
@@ -846,11 +935,14 @@ pub fn render_host_grid(
 
     let search = quick_connect.trim().to_string();
     let searching = !search.is_empty() && !is_ssh_command(&search);
-    let shown = |h: &&Host| !searching || matches_search(h, &search);
+    let group_of = |h: &Host| vault.group_name(h.group_id).unwrap_or_default();
+    let shown = |h: &&Host| !searching || matches_search(h, group_of(h), &search);
     let mut hosts: Vec<&Host> = vault.hosts.iter().filter(shown).collect();
     if *sort_mode != HostSortMode::Custom {
         hosts.sort_by(|a, b| cmp_hosts(a, b, *sort_mode));
     }
+    // Those without a group go first.
+    hosts.sort_by_cached_key(|h| group_of(h).to_lowercase());
     let ghosts: Vec<&Host> = ghost_hosts.iter().filter(shown).collect();
     let first_match = hosts.first().or(ghosts.first()).copied();
     let is_address = !search.contains(char::is_whitespace);
@@ -882,6 +974,7 @@ pub fn render_host_grid(
         render_cards(
             ui,
             content,
+            vault,
             &hosts,
             &ghosts,
             searching,
@@ -1079,10 +1172,10 @@ mod tests {
     #[test]
     fn search_matches_words_in_any_order_and_skips_commands() {
         let host = Host::new("Producción web", "web-01.example.com", "deploy");
-        for search in ["web", "WEB prod", "deploy", "01.example"] {
-            assert!(matches_search(&host, search), "{search}");
+        for search in ["web", "WEB prod", "deploy", "01.example", "clientes web"] {
+            assert!(matches_search(&host, "Clientes", search), "{search}");
         }
-        assert!(!matches_search(&host, "web staging"));
+        assert!(!matches_search(&host, "", "web staging"));
         for command in ["ssh web", "deploy@web", "web -p 2222"] {
             assert!(is_ssh_command(command), "{command}");
         }
