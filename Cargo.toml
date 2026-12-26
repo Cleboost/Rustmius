@@ -47,6 +47,8 @@ eframe = { version = "0.38", default-features = false, features = ["glow"] }
 inherits = "release"
 panic = "unwind"
 lto = "thin"
+# UniFFI reads its metadata from the symbol table. Gradle strips the copy inside the APK.
+strip = "debuginfo"
 
 [profile.release]
 opt-level = "s"

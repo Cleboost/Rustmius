@@ -1,7 +1,10 @@
 //! Kotlin-facing API of Rustmius for Android. All blocking calls must run off the UI thread.
 
+mod files;
+mod prompt;
 mod screen;
 mod session;
+mod tunnel;
 mod vault;
 
 uniffi::setup_scaffolding!();

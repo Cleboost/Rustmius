@@ -15,6 +15,8 @@ android {
         versionName = "0.1.0"
         ndk { abiFilters += "arm64-v8a" }
     }
+    // The emulator on a PC. Phones, and so release builds, are arm64 only.
+    buildTypes { debug { ndk { abiFilters += "x86_64" } } }
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

@@ -11,23 +11,27 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
 private const val LOCK_AFTER_MS = 60_000L
@@ -46,7 +50,7 @@ class MainActivity : ComponentActivity() {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
         setContent {
-            MaterialTheme(darkColorScheme(primary = Color(0xFF00C48C), background = Color(0xFF0F1117), surface = Color(0xFF0F1117))) {
+            RustmiusTheme((application as App).appearance) {
                 Surface(Modifier.fillMaxSize()) {
                     if (unlocked) Main(application as App) else Locked()
                 }
@@ -60,9 +64,14 @@ class MainActivity : ComponentActivity() {
         Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
         Alignment.CenterHorizontally,
     ) {
-        Text(stringResource(R.string.locked), style = MaterialTheme.typography.titleLarge)
-        lockError?.let { Text(it) }
-        Button(::unlock) { Text(stringResource(R.string.unlock)) }
+        Image(painterResource(R.drawable.logo), null, Modifier.size(112.dp))
+        Text(stringResource(R.string.locked), style = MaterialTheme.typography.headlineSmall)
+        lockError?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center) }
+        Button(::unlock) {
+            Glyph(Glyphs.Fingerprint, 20.dp)
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.unlock_short))
+        }
     }
 
     override fun onStart() {

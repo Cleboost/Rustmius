@@ -1,14 +1,13 @@
 //! One SSH terminal. The app redraws whenever its listener is called.
 
+use crate::prompt::{self, Pending, Prompt, SaveHostKey};
 use crate::screen::{Key, Screen, capture, key_bytes, text_bytes};
 use alacritty_terminal::term::TermMode;
-use rustmius_core::core::ssh::{
-    CredentialKind, HostKeyDecision, HostKeyPrompt, SshCommand, SshEvent, SshSession,
-};
+use rustmius_core::core::ssh::{SshCommand, SshEvent, SshSession};
+use rustmius_core::core::term_theme;
 use rustmius_core::core::terminal::{TermEvent, TerminalState, paste_bytes, snippet_bytes};
-use rustmius_core::storage::known_hosts::{HostKeyCheckResult, KnownHostEntry, now_unix_secs};
+use rustmius_core::storage::OsKind;
 use std::sync::{Arc, Mutex, MutexGuard};
-use tokio::sync::oneshot;
 
 #[uniffi::export(with_foreign)]
 pub trait SessionListener: Send + Sync {
@@ -23,38 +22,16 @@ pub enum SessionState {
     Closed { error: Option<String> },
 }
 
-#[derive(Debug, Clone, uniffi::Enum)]
-pub enum Prompt {
-    HostKey {
-        host: String,
-        port: u16,
-        algorithm: String,
-        fingerprint: String,
-        /// Set when a different key was trusted before, which may mean an attack.
-        old_fingerprint: Option<String>,
-    },
-    Password {
-        host: String,
-        username: String,
-    },
-    Passphrase {
-        key: String,
-    },
-}
-
-enum Pending {
-    HostKey(HostKeyPrompt, Option<oneshot::Sender<HostKeyDecision>>),
-    Credential(Prompt, Option<oneshot::Sender<Option<String>>>),
-}
+/// Remembers which system a server runs, to show its logo.
+pub(crate) type SaveOs = Box<dyn Fn(OsKind) + Send + Sync>;
 
 struct Inner {
     ssh: SshSession,
     terminal: TerminalState,
     state: SessionState,
     pending: Option<Pending>,
+    save_os: SaveOs,
 }
-
-type SaveHostKey = Box<dyn Fn(KnownHostEntry) -> anyhow::Result<()> + Send + Sync>;
 
 #[derive(uniffi::Object)]
 pub struct Session {
@@ -68,6 +45,7 @@ impl Session {
         cols: u32,
         rows: u32,
         save_host_key: SaveHostKey,
+        save_os: SaveOs,
     ) -> Arc<Self> {
         Arc::new(Self {
             inner: Mutex::new(Inner {
@@ -75,6 +53,7 @@ impl Session {
                 terminal: TerminalState::new(cols as usize, rows as usize),
                 state: SessionState::Connecting,
                 pending: None,
+                save_os,
             }),
             save_host_key,
         })
@@ -115,24 +94,11 @@ impl Inner {
                         self.state = SessionState::Closed { error: None };
                     }
                 }
-                SshEvent::HostKeyVerification(prompt, reply) => {
-                    let reply = reply.lock().unwrap_or_else(|e| e.into_inner()).take();
-                    self.pending = Some(Pending::HostKey(prompt, reply));
+                SshEvent::HostKeyVerification(..) | SshEvent::CredentialPrompt(..) => {
+                    self.pending = Pending::from_event(event).ok();
                 }
-                SshEvent::CredentialPrompt(prompt, reply) => {
-                    let reply = reply.lock().unwrap_or_else(|e| e.into_inner()).take();
-                    let prompt = match prompt.kind {
-                        CredentialKind::Password => Prompt::Password {
-                            host: prompt.host,
-                            username: prompt.username,
-                        },
-                        CredentialKind::KeyPassphrase { key_path } => {
-                            Prompt::Passphrase { key: key_path }
-                        }
-                    };
-                    self.pending = Some(Pending::Credential(prompt, reply));
-                }
-                SshEvent::OsDetected(_) | SshEvent::ExitStatus(_) => {}
+                SshEvent::OsDetected(os) => (self.save_os)(os),
+                SshEvent::ExitStatus(_) => {}
             }
         }
     }
@@ -144,57 +110,26 @@ impl Session {
         self.sync().state.clone()
     }
 
-    pub fn screen(&self) -> Screen {
-        capture(&self.sync().terminal)
+    /// Contents in the colours of a theme from `terminal_themes`.
+    pub fn screen(&self, theme: String) -> Screen {
+        capture(&self.sync().terminal, term_theme::by_id(&theme))
     }
 
     /// The question the connection is waiting on, if any.
     pub fn prompt(&self) -> Option<Prompt> {
-        match self.sync().pending.as_ref()? {
-            Pending::Credential(prompt, _) => Some(prompt.clone()),
-            Pending::HostKey(prompt, _) => Some(Prompt::HostKey {
-                host: prompt.host.clone(),
-                port: prompt.port,
-                algorithm: prompt.algorithm.clone(),
-                fingerprint: prompt.fingerprint_sha256.clone(),
-                old_fingerprint: match &prompt.status {
-                    HostKeyCheckResult::Changed {
-                        old_fingerprint, ..
-                    } => Some(old_fingerprint.clone()),
-                    _ => None,
-                },
-            }),
-        }
+        Some(self.sync().pending.as_ref()?.describe())
     }
 
     /// Trusting a key remembers it. Fails, without connecting, if it cannot be saved.
     pub fn answer_host_key(&self, trust: bool) -> crate::Result<()> {
         let pending = self.sync().pending.take();
-        let Some(Pending::HostKey(prompt, Some(reply))) = pending else {
-            return Ok(());
-        };
-        if !trust {
-            let _ = reply.send(HostKeyDecision::Cancel);
-            return Ok(());
-        }
-        // On error `reply` is dropped, which the connection treats as a refusal.
-        (self.save_host_key)(KnownHostEntry {
-            host: prompt.host,
-            port: prompt.port,
-            algorithm: prompt.algorithm,
-            public_key_b64: prompt.public_key_b64,
-            fingerprint_sha256: prompt.fingerprint_sha256,
-            added_at: now_unix_secs(),
-        })?;
-        let _ = reply.send(HostKeyDecision::AllowOnce);
-        Ok(())
+        prompt::answer_host_key(pending, trust, &self.save_host_key)
     }
 
     /// `None` cancels the connection.
     pub fn answer_credential(&self, secret: Option<String>) {
-        if let Some(Pending::Credential(_, Some(reply))) = self.sync().pending.take() {
-            let _ = reply.send(secret);
-        }
+        let pending = self.sync().pending.take();
+        prompt::answer_credential(pending, secret);
     }
 
     pub fn type_text(&self, text: String, ctrl: bool, alt: bool) {
@@ -239,7 +174,26 @@ impl Session {
         self.sync().terminal.scroll_display(lines);
     }
 
-    pub fn close(&self) {
+    /// Selects the word under a visible cell.
+    pub fn select_word(&self, col: u32, row: u32) {
+        self.sync().terminal.select_word(col as usize, row as usize);
+    }
+
+    pub fn select_to(&self, col: u32, row: u32) {
+        let mut inner = self.sync();
+        inner.terminal.update_selection(col as usize, row as usize);
+    }
+
+    pub fn clear_selection(&self) {
+        self.sync().terminal.clear_selection();
+    }
+
+    pub fn selected_text(&self) -> Option<String> {
+        self.sync().terminal.selection_text()
+    }
+
+    /// Not named `close`: Kotlin objects already have that, to release their memory.
+    pub fn disconnect(&self) {
         let mut inner = self.sync();
         inner.pending = None;
         if inner.state == SessionState::Connected {

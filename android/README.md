@@ -3,9 +3,13 @@
 A Kotlin and Compose interface over the same Rust code as the desktop app. It needs Android 14 or
 later on an arm64 phone.
 
-It has hosts, passwords and keys, a terminal with Esc / Tab / Ctrl / Alt / arrow keys, snippets,
-jump hosts, background sessions and encrypted Gist sync. It does not yet have SFTP, tunnels or text
-selection in the terminal.
+It has hosts, passwords and keys, a terminal with Esc / Tab / Ctrl / Alt / arrow keys and text
+selection, SFTP, tunnels, snippets, jump hosts, background sessions and encrypted Gist sync.
+
+Settings has a light and a dark theme, optional wallpaper colours (Material You) and the same 24
+terminal themes as the desktop app. Hosts show the logo of their system after the first connection.
+
+Press and hold in the terminal to select a word, drag to extend it, then tap Copy.
 
 ## Security
 
@@ -18,15 +22,30 @@ selection in the terminal.
 
 ## Build
 
-Needs JDK 17, Gradle 9.6.1, Rust, Android SDK platform 37.1 and NDK 30.0.16248370.
+Needs JDK 17, Rust, Android SDK platform 37.1 and NDK 30.0.16248370.
 
 ```bash
 rustup target add aarch64-linux-android
 export ANDROID_HOME=~/Android/Sdk
 ./android/build-rust.sh
-cd android && gradle :app:assembleDebug
+cd android && ./gradlew :app:assembleDebug
 adb install app/build/outputs/apk/debug/app-debug.apk
 ```
 
 On an ARM Linux computer, the `aapt2` and NDK that Google publishes are x86-64 programs and need an
 emulator such as box64 or QEMU. Pass a wrapper with `-Pandroid.aapt2FromMavenOverride=<path>`.
+
+On macOS, the SDK is usually in `~/Library/Android/sdk`.
+
+On Windows, run the same commands from Git Bash, with `ANDROID_HOME=$LOCALAPPDATA/Android/Sdk` and
+`JAVA_HOME` pointing to JDK 17.
+
+To use the emulator on a PC, also run `rustup target add x86_64-linux-android` and
+`ABI=x86_64 ./android/build-rust.sh`. Only debug APKs include that library.
+
+## Icons
+
+`res/font/icons.ttf` is a subset of `assets/fonts/tabler-icons.ttf` with only the glyphs listed in
+`Glyphs.kt`. To add one, add its code there and rebuild the subset with fontTools:
+`pyftsubset assets/fonts/tabler-icons.ttf --unicodes=<codes> --output-file=<icons.ttf>`.
+The `os_*.webp` logos are rendered from `assets/icons/os`.

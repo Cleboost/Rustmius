@@ -1,18 +1,46 @@
 //! Terminal contents as styled runs, and the bytes sent by special keys.
 
 use alacritty_terminal::grid::Dimensions;
-use alacritty_terminal::index::{Column, Line};
+use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::vte::ansi::{Color, NamedColor};
+use rustmius_core::core::term_theme::{TERM_THEMES, TermTheme};
 use rustmius_core::core::terminal::TerminalState;
 
-const FOREGROUND: u32 = 0xFFE6EAF2;
-const BACKGROUND: u32 = 0xFF0F1117;
-const PALETTE: [u32; 16] = [
-    0xFF14171F, 0xFFEF4444, 0xFF00C48C, 0xFFF59E0B, 0xFF3B82F6, 0xFFA855F7, 0xFF06B6D4, 0xFFE6EAF2,
-    0xFF64748B, 0xFFF87171, 0xFF34D399, 0xFFFBBF24, 0xFF60A5FA, 0xFFC084FC, 0xFF22D3EE, 0xFFFFFFFF,
-];
+/// A terminal colour scheme. Colours are ARGB.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ThemeItem {
+    pub id: String,
+    pub name: String,
+    pub background: u32,
+    pub foreground: u32,
+    pub cursor: u32,
+    pub selection: u32,
+    /// The 16 ANSI colours.
+    pub ansi: Vec<u32>,
+}
+
+/// Every terminal theme, starting with the default.
+#[uniffi::export]
+pub fn terminal_themes() -> Vec<ThemeItem> {
+    let themes = TERM_THEMES.iter();
+    themes
+        .map(|t| ThemeItem {
+            id: t.id.into(),
+            name: t.name.into(),
+            background: opaque(t.background),
+            foreground: opaque(t.foreground),
+            cursor: opaque(t.cursor),
+            selection: opaque(t.selection),
+            ansi: t.ansi.iter().copied().map(opaque).collect(),
+        })
+        .collect()
+}
+
+fn opaque(rgb: u32) -> u32 {
+    0xFF00_0000 | rgb
+}
 
 /// Consecutive cells sharing one style. Colours are ARGB.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -40,10 +68,10 @@ pub struct Screen {
     pub scrolled: u32,
 }
 
-fn argb(color: Color, default: u32) -> u32 {
+fn argb(color: Color, default: u32, theme: &TermTheme) -> u32 {
     match color {
         Color::Spec(c) => u32::from_be_bytes([0xFF, c.r, c.g, c.b]),
-        Color::Indexed(i @ 0..=15) => PALETTE[usize::from(i)],
+        Color::Indexed(i @ 0..=15) => opaque(theme.ansi[usize::from(i)]),
         Color::Indexed(i @ 16..=231) => {
             let level = |v: u8| if v == 0 { 0 } else { 55 + 40 * v };
             let i = i - 16;
@@ -53,20 +81,28 @@ fn argb(color: Color, default: u32) -> u32 {
             let v = 8 + 10 * (i - 232);
             u32::from_be_bytes([0xFF, v, v, v])
         }
-        Color::Named(NamedColor::Foreground | NamedColor::BrightForeground) => FOREGROUND,
-        Color::Named(NamedColor::Background) => BACKGROUND,
-        Color::Named(name) => PALETTE.get(name as usize).copied().unwrap_or(default),
+        Color::Named(NamedColor::Foreground | NamedColor::BrightForeground) => {
+            opaque(theme.foreground)
+        }
+        Color::Named(NamedColor::Background) => opaque(theme.background),
+        Color::Named(name) => theme
+            .ansi
+            .get(name as usize)
+            .map_or(default, |c| opaque(*c)),
     }
 }
 
-pub fn capture(terminal: &TerminalState) -> Screen {
+pub fn capture(terminal: &TerminalState, theme: &TermTheme) -> Screen {
+    let (foreground, background) = (opaque(theme.foreground), opaque(theme.background));
     let term = terminal.term();
     let grid = term.grid();
     let (cols, rows) = (grid.columns(), grid.screen_lines());
     let offset = grid.display_offset();
+    let selection = term.selection.as_ref().and_then(|s| s.to_range(term));
     let mut runs: Vec<Run> = Vec::new();
     for row in 0..rows {
-        let line = &grid[Line(row as i32 - offset as i32)];
+        let line_index = Line(row as i32 - offset as i32);
+        let line = &grid[line_index];
         let row_start = runs.len();
         for col in 0..cols {
             let cell = &line[Column(col)];
@@ -76,9 +112,15 @@ pub fn capture(terminal: &TerminalState) -> Screen {
                 }
                 continue;
             }
-            let (mut fg, mut bg) = (argb(cell.fg, FOREGROUND), argb(cell.bg, BACKGROUND));
+            let (mut fg, mut bg) = (
+                argb(cell.fg, foreground, theme),
+                argb(cell.bg, background, theme),
+            );
             if cell.flags.contains(Flags::INVERSE) {
                 std::mem::swap(&mut fg, &mut bg);
+            }
+            if selection.is_some_and(|s| s.contains(Point::new(line_index, Column(col)))) {
+                bg = opaque(theme.selection);
             }
             let hidden = cell.flags.contains(Flags::HIDDEN);
             let bold = cell.flags.contains(Flags::BOLD);
@@ -112,7 +154,7 @@ pub fn capture(terminal: &TerminalState) -> Screen {
         if runs.len() > row_start
             && runs
                 .last()
-                .is_some_and(|r| r.bg == BACKGROUND && !r.underline && r.text.trim().is_empty())
+                .is_some_and(|r| r.bg == background && !r.underline && r.text.trim().is_empty())
         {
             runs.pop();
         }
@@ -204,10 +246,12 @@ pub fn text_bytes(text: &str, ctrl: bool, alt: bool) -> Vec<u8> {
 mod tests {
     use super::*;
 
+    const THEME: &TermTheme = &TERM_THEMES[0];
+
     fn screen(cols: usize, rows: usize, bytes: &str) -> Screen {
         let mut terminal = TerminalState::new(cols, rows);
         terminal.feed_bytes(bytes.as_bytes());
-        capture(&terminal)
+        capture(&terminal, THEME)
     }
 
     #[test]
@@ -216,7 +260,7 @@ mod tests {
         assert_eq!(s.runs.len(), 2);
         assert_eq!((s.runs[0].text.as_str(), s.runs[0].bold), ("ab", false));
         assert_eq!((s.runs[1].text.as_str(), s.runs[1].col), ("cd", 2));
-        assert_eq!(s.runs[1].fg, PALETTE[1]);
+        assert_eq!(s.runs[1].fg, opaque(THEME.ansi[1]));
         assert_eq!((s.cursor_row, s.cursor_col, s.cursor_visible), (0, 4, true));
     }
 
@@ -229,10 +273,10 @@ mod tests {
 
     #[test]
     fn colours_cover_the_whole_palette() {
-        assert_eq!(argb(Color::Indexed(196), 0), 0xFFFF0000);
-        assert_eq!(argb(Color::Indexed(255), 0), 0xFFEEEEEE);
+        assert_eq!(argb(Color::Indexed(196), 0, THEME), 0xFFFF0000);
+        assert_eq!(argb(Color::Indexed(255), 0, THEME), 0xFFEEEEEE);
         for i in 0..=255 {
-            assert_eq!(argb(Color::Indexed(i), 0) >> 24, 0xFF);
+            assert_eq!(argb(Color::Indexed(i), 0, THEME) >> 24, 0xFF);
         }
     }
 
@@ -244,5 +288,34 @@ mod tests {
         assert_eq!(text_bytes("x", false, true), b"\x1bx");
         assert_eq!(text_bytes("ñ\n", true, false), "ñ\r".as_bytes());
         assert!(text_bytes("", true, true).is_empty());
+    }
+
+    #[test]
+    fn selected_words_are_highlighted_and_can_be_copied() {
+        let mut terminal = TerminalState::new(20, 2);
+        terminal.feed_bytes(b"one two three");
+        terminal.select_word(5, 0);
+        assert_eq!(terminal.selection_text().as_deref(), Some("two"));
+        let selected: Vec<_> = capture(&terminal, THEME)
+            .runs
+            .into_iter()
+            .filter(|r| r.bg == opaque(THEME.selection))
+            .collect();
+        assert_eq!((selected.len(), selected[0].text.as_str()), (1, "two"));
+        // Extending in either direction keeps the word it started on.
+        terminal.update_selection(9, 0);
+        assert_eq!(terminal.selection_text().as_deref(), Some("two three"));
+        terminal.update_selection(1, 0);
+        assert_eq!(terminal.selection_text().as_deref(), Some("one two"));
+    }
+
+    #[test]
+    fn colours_come_from_the_chosen_theme() {
+        let mut terminal = TerminalState::new(10, 1);
+        terminal.feed_bytes(b"\x1b[31mred");
+        let dracula = rustmius_core::core::term_theme::by_id("dracula");
+        assert_eq!(capture(&terminal, dracula).runs[0].fg, 0xFFFF5555);
+        assert_eq!(capture(&terminal, dracula).runs[0].bg, 0xFF282A36);
+        assert!(terminal_themes().iter().any(|t| t.id == "dracula"));
     }
 }

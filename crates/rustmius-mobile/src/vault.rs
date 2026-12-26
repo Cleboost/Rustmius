@@ -1,16 +1,22 @@
 //! The encrypted vault, its sync, and opening sessions from it.
 
+use crate::files::Files;
+use crate::prompt::SaveHostKey;
 use crate::session::{Session, SessionListener};
+use crate::tunnel::Tunnel;
 use crate::{MobileError, Result};
 use anyhow::{Context, bail};
 use chrono::Utc;
+use rustmius_core::core::forward::spawn_forward;
+use rustmius_core::core::sftp::spawn_sftp_session;
 use rustmius_core::core::ssh::spawn_ssh_session;
 use rustmius_core::repaint::Repaint;
+use rustmius_core::storage::forward::{ForwardKind, ForwardRule};
 use rustmius_core::storage::gist_sync::{
     create_vault_gist, decode_encrypted_vault, encode_encrypted_vault, find_existing_vault_gist,
     merge_vaults, push_vault_merged,
 };
-use rustmius_core::storage::jump::resolve_target;
+use rustmius_core::storage::jump::{ConnectTarget, resolve_target};
 use rustmius_core::storage::keychain::import_ssh_key_pem;
 use rustmius_core::storage::known_hosts::KnownHostEntry;
 use rustmius_core::storage::local_vault::{self, OpenVault, SecretStore, VaultKey};
@@ -73,6 +79,8 @@ pub struct HostItem {
     pub username: String,
     pub auth: HostAuth,
     pub has_password: bool,
+    /// Detected system in lower case, such as `ubuntu`, or `unknown`. Ignored when saving.
+    pub os: String,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -86,6 +94,29 @@ pub struct KeyItem {
 pub struct SnippetItem {
     pub label: String,
     pub command: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Enum)]
+pub enum TunnelKind {
+    /// A port on this phone reaches a destination seen from the server.
+    Local,
+    /// A port on the server reaches a destination seen from this phone.
+    Remote,
+    /// A SOCKS5 proxy on this phone whose connections leave from the server.
+    Socks,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TunnelItem {
+    /// Empty when creating a tunnel.
+    pub id: String,
+    pub label: String,
+    pub host_id: String,
+    pub kind: TunnelKind,
+    pub bind_port: u16,
+    pub target_host: String,
+    pub target_port: u16,
+    pub summary: String,
 }
 
 struct Open {
@@ -125,6 +156,18 @@ impl Rustmius {
             return Ok(None);
         };
         Ok(Some(serde_json::from_slice(&data)?))
+    }
+
+    fn target(&self, host_id: Uuid) -> anyhow::Result<(ConnectTarget, Vec<KnownHostEntry>)> {
+        let open = self.lock();
+        let host = open.vault.hosts.iter().find(|h| h.id == host_id);
+        let host = host.context("That host no longer exists")?;
+        let target = resolve_target(&open.vault, &[], host)?;
+        Ok((target, open.vault.known_hosts.clone()))
+    }
+
+    fn host_key_saver(self: Arc<Self>) -> SaveHostKey {
+        Box::new(move |entry| self.trust(entry))
     }
 
     fn trust(&self, entry: KnownHostEntry) -> anyhow::Result<()> {
@@ -190,6 +233,7 @@ impl Rustmius {
                     _ => HostAuth::Unavailable,
                 },
                 has_password: h.password.is_some(),
+                os: format!("{:?}", h.os).to_lowercase(),
             })
             .collect();
         hosts.sort_by_key(|h| h.label.to_lowercase());
@@ -308,21 +352,141 @@ impl Rustmius {
         listener: Arc<dyn SessionListener>,
     ) -> Result<Arc<Session>> {
         let id = parse_id(&host_id)?;
-        let (target, known_hosts) = {
-            let open = self.lock();
-            let host = open.vault.hosts.iter().find(|h| h.id == id);
-            let host = host.context("That host no longer exists")?;
-            let target = resolve_target(&open.vault, &[], host);
-            (target, open.vault.known_hosts.clone())
-        };
-        let repaint = Repaint::new(move || listener.changed());
-        let ssh = spawn_ssh_session(self.rt.handle(), target, cols, rows, known_hosts, repaint);
+        let (target, known_hosts) = self.target(id)?;
+        let ssh = spawn_ssh_session(
+            self.rt.handle(),
+            Ok(target),
+            cols,
+            rows,
+            known_hosts,
+            Repaint::new(move || listener.changed()),
+        );
+        let app = self.clone();
+        let save_os = Box::new(move |os| {
+            // Only decorative: failing to save it is not worth telling the user.
+            let _ = app.edit(|vault| {
+                if let Some(host) = vault.hosts.iter_mut().find(|h| h.id == id) {
+                    host.os = os;
+                }
+                Ok(())
+            });
+        });
         Ok(Session::new(
             ssh,
             cols,
             rows,
-            Box::new(move |entry| self.trust(entry)),
+            self.host_key_saver(),
+            save_os,
         ))
+    }
+
+    pub fn open_files(
+        self: Arc<Self>,
+        host_id: String,
+        listener: Arc<dyn SessionListener>,
+    ) -> Result<Arc<Files>> {
+        let (target, known_hosts) = self.target(parse_id(&host_id)?)?;
+        let repaint = Repaint::new(move || listener.changed());
+        let sftp = spawn_sftp_session(self.rt.handle(), Ok(target), known_hosts, repaint);
+        Ok(Files::new(sftp, self.host_key_saver()))
+    }
+
+    pub fn tunnels(&self) -> Vec<TunnelItem> {
+        let open = self.lock();
+        let rules = open.vault.forwards.iter();
+        rules
+            .map(|r| TunnelItem {
+                id: r.id.to_string(),
+                label: r.label.clone(),
+                host_id: r.host_id.to_string(),
+                kind: match r.kind {
+                    ForwardKind::Local => TunnelKind::Local,
+                    ForwardKind::Remote => TunnelKind::Remote,
+                    ForwardKind::Dynamic => TunnelKind::Socks,
+                },
+                bind_port: r.bind_port,
+                target_host: r.target_host.clone(),
+                target_port: r.target_port,
+                summary: r.summary(),
+            })
+            .collect()
+    }
+
+    /// Creates or updates a tunnel. New ones listen on `127.0.0.1` only.
+    pub fn save_tunnel(&self, item: TunnelItem) -> Result<()> {
+        Ok(self.edit(|vault| {
+            let host_id = parse_id(&item.host_id).context("Choose a host")?;
+            if !vault.hosts.iter().any(|h| h.id == host_id) {
+                bail!("That host no longer exists");
+            }
+            let socks = item.kind == TunnelKind::Socks;
+            let target_host = item.target_host.trim();
+            if item.bind_port == 0 || !socks && (target_host.is_empty() || item.target_port == 0) {
+                bail!("Ports and destination are required");
+            }
+            let existing = if item.id.is_empty() {
+                None
+            } else {
+                let id = parse_id(&item.id)?;
+                let found = vault.forwards.iter().position(|r| r.id == id);
+                Some(found.context("That tunnel no longer exists")?)
+            };
+            let mut rule = ForwardRule {
+                id: existing.map_or_else(Uuid::new_v4, |i| vault.forwards[i].id),
+                label: item.label.trim().to_string(),
+                host_id,
+                kind: match item.kind {
+                    TunnelKind::Local => ForwardKind::Local,
+                    TunnelKind::Remote => ForwardKind::Remote,
+                    TunnelKind::Socks => ForwardKind::Dynamic,
+                },
+                bind_host: existing.map_or_else(
+                    || "127.0.0.1".to_string(),
+                    |i| vault.forwards[i].bind_host.clone(),
+                ),
+                bind_port: item.bind_port,
+                target_host: target_host.to_string(),
+                target_port: item.target_port,
+                updated_at: Utc::now(),
+            };
+            if rule.label.is_empty() {
+                rule.label = rule.summary();
+            }
+            match existing {
+                Some(i) => vault.forwards[i] = rule,
+                None => vault.forwards.push(rule),
+            }
+            Ok(())
+        })?)
+    }
+
+    pub fn delete_tunnel(&self, id: String) -> Result<()> {
+        Ok(self.edit(|vault| {
+            let id = parse_id(&id)?;
+            vault.forwards.retain(|r| r.id != id);
+            vault.deleted_forwards.insert(id, Utc::now());
+            Ok(())
+        })?)
+    }
+
+    pub fn start_tunnel(
+        self: Arc<Self>,
+        id: String,
+        listener: Arc<dyn SessionListener>,
+    ) -> Result<Arc<Tunnel>> {
+        let id = parse_id(&id)?;
+        let rule = self
+            .lock()
+            .vault
+            .forwards
+            .iter()
+            .find(|r| r.id == id)
+            .cloned();
+        let rule = rule.context("That tunnel no longer exists")?;
+        let (target, known_hosts) = self.target(rule.host_id)?;
+        let repaint = Repaint::new(move || listener.changed());
+        let handle = spawn_forward(self.rt.handle(), Ok(target), rule, known_hosts, repaint);
+        Ok(Tunnel::new(handle, self.host_key_saver()))
     }
 
     pub fn sync_enabled(&self) -> Result<bool> {
@@ -412,6 +576,7 @@ mod tests {
             username: "me".into(),
             auth: HostAuth::Password,
             has_password: false,
+            os: String::new(),
         }
     }
 
@@ -449,6 +614,199 @@ mod tests {
         }
         // Another phone, without the key, cannot open it.
         assert!(Rustmius::open(path, Arc::new(Memory::default())).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn tunnels_are_validated_and_stay_private_to_the_phone() {
+        let dir = std::env::temp_dir().join(format!("rustmius-mobile-{}", Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.to_string_lossy().to_string();
+        let app = Rustmius::open(path, Arc::new(Memory::default())).unwrap();
+        let host_id = app.save_host(item(), None).unwrap();
+        let tunnel = TunnelItem {
+            id: String::new(),
+            label: String::new(),
+            host_id,
+            kind: TunnelKind::Local,
+            bind_port: 8080,
+            target_host: "localhost".into(),
+            target_port: 80,
+            summary: String::new(),
+        };
+        app.save_tunnel(tunnel.clone()).unwrap();
+        let mut saved = app.tunnels().remove(0);
+        assert_eq!(saved.label, "127.0.0.1:8080 → localhost:80");
+
+        saved.label = "web".into();
+        app.save_tunnel(saved.clone()).unwrap();
+        assert_eq!(
+            (app.tunnels().len(), app.tunnels()[0].label.as_str()),
+            (1, "web")
+        );
+
+        for bad in [
+            TunnelItem {
+                bind_port: 0,
+                ..tunnel.clone()
+            },
+            TunnelItem {
+                target_host: " ".into(),
+                ..tunnel.clone()
+            },
+            TunnelItem {
+                host_id: Uuid::new_v4().to_string(),
+                ..tunnel
+            },
+        ] {
+            assert!(app.save_tunnel(bad).is_err());
+        }
+        app.delete_tunnel(saved.id).unwrap();
+        assert!(app.tunnels().is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    struct Quiet;
+
+    impl SessionListener for Quiet {
+        fn changed(&self) {}
+    }
+
+    fn wait(what: &str, mut done: impl FnMut() -> bool) {
+        for _ in 0..1000 {
+            if done() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("timed out: {what}");
+    }
+
+    /// Needs a disposable server on this computer: port, user and password in
+    /// `RUSTMIUS_TEST_SSH` as `port:user:password`, with SFTP, forwarding and an
+    /// HTTP server on the next port.
+    #[test]
+    #[ignore = "needs a disposable SSH server"]
+    fn files_and_tunnels_against_a_real_server() {
+        use crate::session::SessionState;
+        use crate::tunnel::TunnelState;
+        use std::io::{Read, Write};
+
+        let config = std::env::var("RUSTMIUS_TEST_SSH").unwrap();
+        let mut parts = config.splitn(3, ':');
+        let port: u16 = parts.next().unwrap().parse().unwrap();
+        let (user, password) = (parts.next().unwrap(), parts.next().unwrap());
+        let dir = std::env::temp_dir().join(format!("rustmius-mobile-{}", Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.to_string_lossy().to_string();
+        let app = Rustmius::open(path, Arc::new(Memory::default())).unwrap();
+        let host = HostItem {
+            hostname: "127.0.0.1".into(),
+            port,
+            username: user.into(),
+            ..item()
+        };
+        let host_id = app.save_host(host, Some(password.into())).unwrap();
+
+        let files = app
+            .clone()
+            .open_files(host_id.clone(), Arc::new(Quiet))
+            .unwrap();
+        wait("host key question", || files.prompt().is_some());
+        files.answer_host_key(true).unwrap();
+        wait("first listing", || !files.view().busy);
+        assert_eq!(files.view().state, SessionState::Connected);
+        let folder = format!("test-{}", Uuid::new_v4());
+        files.create_folder(folder.clone()).unwrap();
+        wait("create", || !files.view().busy);
+        files.enter(folder.clone());
+        wait("enter", || {
+            files.view().path.ends_with(&folder) && !files.view().busy
+        });
+
+        let content: Vec<u8> = (0..3_000_000u32).map(|i| (i % 251) as u8).collect();
+        let source = dir.join("up");
+        std::fs::write(&source, &content).unwrap();
+        files
+            .upload(source.to_string_lossy().into(), "a.bin".into())
+            .unwrap();
+        wait("upload", || !files.view().busy);
+        assert!(!source.exists());
+        assert_eq!(files.view().files.len(), 1);
+        std::fs::write(&source, "other").unwrap();
+        assert!(
+            files
+                .upload(source.to_string_lossy().into(), "a.bin".into())
+                .is_err()
+        );
+
+        files.rename("a.bin".into(), "b.bin".into()).unwrap();
+        wait("rename", || !files.view().busy);
+        let target = dir.join("down");
+        files.download("b.bin".into(), target.to_string_lossy().into());
+        wait("download", || !files.view().busy);
+        assert_eq!(files.take_download().unwrap().name, "b.bin");
+        assert!(std::fs::read(&target).unwrap() == content);
+
+        files.download("missing".into(), dir.join("none").to_string_lossy().into());
+        wait("failed download", || !files.view().busy);
+        assert!(files.take_error().is_some() && files.take_download().is_none());
+
+        assert!(files.up());
+        wait("up", || {
+            !files.view().path.ends_with(&folder) && !files.view().busy
+        });
+        files.delete(folder.clone(), true);
+        wait("delete", || !files.view().busy);
+        assert!(files.view().files.iter().all(|f| f.name != folder));
+        files.disconnect();
+
+        let free = || {
+            let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            probe.local_addr().unwrap().port()
+        };
+        let get = |port: u16, request: &[u8]| {
+            let mut tcp = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            tcp.write_all(request).unwrap();
+            let mut answer = Vec::new();
+            let _ = tcp.read_to_end(&mut answer);
+            String::from_utf8_lossy(&answer).into_owned()
+        };
+        let mut socks = b"\x05\x01\x00\x05\x01\x00\x01\x7f\x00\x00\x01".to_vec();
+        socks.extend((port + 1).to_be_bytes());
+        socks.extend(b"GET / HTTP/1.0\r\n\r\n");
+        for (kind, request) in [
+            (TunnelKind::Local, b"GET / HTTP/1.0\r\n\r\n".to_vec()),
+            (TunnelKind::Remote, b"GET / HTTP/1.0\r\n\r\n".to_vec()),
+            (TunnelKind::Socks, socks),
+        ] {
+            let bind_port = free();
+            app.save_tunnel(TunnelItem {
+                id: String::new(),
+                label: String::new(),
+                host_id: host_id.clone(),
+                kind,
+                bind_port,
+                target_host: "127.0.0.1".into(),
+                target_port: port + 1,
+                summary: String::new(),
+            })
+            .unwrap();
+            let id = app.tunnels().remove(0).id;
+            let tunnel = app
+                .clone()
+                .start_tunnel(id.clone(), Arc::new(Quiet))
+                .unwrap();
+            wait("tunnel", || tunnel.state() != TunnelState::Starting);
+            // The host key was already trusted above, so nothing is asked again.
+            assert_eq!(tunnel.state(), TunnelState::Active);
+            assert!(get(bind_port, &request).contains("tunnel-ok"), "{kind:?}");
+            tunnel.stop();
+            wait("port closed", || {
+                std::net::TcpStream::connect(("127.0.0.1", bind_port)).is_err()
+            });
+            app.delete_tunnel(id).unwrap();
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

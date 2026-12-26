@@ -6,7 +6,9 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.text.InputType
+import android.util.TypedValue
 import android.view.GestureDetector
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
@@ -16,10 +18,11 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import uniffi.rustmius_mobile.Key
+import uniffi.rustmius_mobile.Screen
 import uniffi.rustmius_mobile.Session
+import uniffi.rustmius_mobile.ThemeItem
 
-private const val BACKGROUND = 0xFF0F1117.toInt()
-private const val CURSOR = 0x99E6EAF2.toInt()
+private const val RESIZE_DELAY_MS = 150L
 
 private val KEYS = mapOf(
     KeyEvent.KEYCODE_ENTER to Key.ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER to Key.ENTER,
@@ -31,52 +34,28 @@ private val KEYS = mapOf(
     KeyEvent.KEYCODE_PAGE_UP to Key.PAGE_UP, KeyEvent.KEYCODE_PAGE_DOWN to Key.PAGE_DOWN,
 )
 
-/** Draws the terminal and turns keyboard and touch input into session calls. */
-@SuppressLint("ViewConstructor")
-class TerminalView(context: Context, private val session: Session) : View(context) {
-    /** Returns whether the on-screen Ctrl and Alt are active, and releases them. */
-    var takeModifiers: () -> Pair<Boolean, Boolean> = { false to false }
-
-    private val density = resources.displayMetrics.density
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.MONOSPACE
-        textSize = 13 * density
-    }
+/** Draws a terminal screen in a fixed-width font. */
+class TerminalPainter {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.MONOSPACE }
     private val fill = Paint()
-    private var cellWidth = 0f
-    private var cellHeight = 0f
-    private var scrollRest = 0f
+    var cellWidth = 0f
+        private set
+    var cellHeight = 0f
+        private set
+    var textSize: Float
+        get() = paint.textSize
+        set(value) {
+            paint.textSize = value
+            cellWidth = paint.measureText("M")
+            cellHeight = paint.fontSpacing
+        }
 
-    init {
-        isFocusableInTouchMode = true
-        keepScreenOn = true
-        measureCell()
-    }
-
-    private fun measureCell() {
-        cellWidth = paint.measureText("M")
-        cellHeight = paint.fontSpacing
-    }
-
-    private fun updateGrid() {
-        if (width == 0 || height == 0) return
-        val cols = (width / cellWidth).toInt().coerceAtLeast(2)
-        val rows = (height / cellHeight).toInt().coerceAtLeast(2)
-        session.resize(cols.toUInt(), rows.toUInt())
-        invalidate()
-    }
-
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) = updateGrid()
-
-    override fun onDraw(canvas: Canvas) {
-        canvas.drawColor(BACKGROUND)
-        val screen = session.screen()
+    fun draw(canvas: Canvas, screen: Screen, theme: ThemeItem) {
         for (run in screen.runs) {
             val x = run.col.toInt() * cellWidth
             val y = run.row.toInt() * cellHeight
-            val bg = run.bg.toInt()
-            if (bg != BACKGROUND) {
-                fill.color = bg
+            if (run.bg != theme.background) {
+                fill.color = run.bg.toInt()
                 canvas.drawRect(x, y, x + run.cells.toInt() * cellWidth, y + cellHeight, fill)
             }
             paint.color = run.fg.toInt()
@@ -95,11 +74,80 @@ class TerminalView(context: Context, private val session: Session) : View(contex
             }
         }
         if (screen.cursorVisible) {
-            fill.color = CURSOR
+            // Translucent, so the character under it stays readable.
+            fill.color = theme.cursor.toInt() and 0xFFFFFF or (0x99 shl 24)
             val x = screen.cursorCol.toInt() * cellWidth
             val y = screen.cursorRow.toInt() * cellHeight
             canvas.drawRect(x, y, x + cellWidth, y + cellHeight, fill)
         }
+    }
+}
+
+/** Draws the terminal and turns keyboard and touch input into session calls. */
+@SuppressLint("ViewConstructor")
+class TerminalView(context: Context, private val session: Session, private val appearance: Appearance) : View(context) {
+    var theme = appearance.terminal
+        set(value) {
+            field = value
+            setBackgroundColor(value.background.toInt())
+            invalidate()
+        }
+
+    /** Returns whether the on-screen Ctrl and Alt are active, and releases them. */
+    var takeModifiers: () -> Pair<Boolean, Boolean> = { false to false }
+
+    /** Called when text becomes selected or stops being selected. */
+    var onSelection: (Boolean) -> Unit = {}
+    private var selected = false
+    private var dragging = false
+
+    private fun px(sp: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, resources.displayMetrics)
+    private val painter = TerminalPainter()
+    private val cellWidth get() = painter.cellWidth
+    private val cellHeight get() = painter.cellHeight
+    private var scrollRest = 0f
+
+    init {
+        isFocusableInTouchMode = true
+        keepScreenOn = true
+        painter.textSize = px(appearance.textSize)
+        setBackgroundColor(theme.background.toInt())
+    }
+
+    private fun updateGrid() {
+        if (width == 0 || height == 0) return
+        val cols = (width / cellWidth).toInt().coerceAtLeast(2)
+        val rows = (height / cellHeight).toInt().coerceAtLeast(2)
+        session.resize(cols.toUInt(), rows.toUInt())
+        invalidate()
+    }
+
+    private val resize = Runnable(::updateGrid)
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        // The keyboard's animation changes the height on every frame; tell the server once.
+        removeCallbacks(resize)
+        if (oldw == 0) updateGrid() else postDelayed(resize, RESIZE_DELAY_MS)
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(resize)
+        super.onDetachedFromWindow()
+    }
+
+    override fun onDraw(canvas: Canvas) = painter.draw(canvas, session.screen(theme.id), theme)
+
+    private fun cell(e: MotionEvent) = Pair(
+        (e.x / cellWidth).toInt().coerceIn(0, (width / cellWidth).toInt().coerceAtLeast(1) - 1).toUInt(),
+        (e.y / cellHeight).toInt().coerceIn(0, (height / cellHeight).toInt().coerceAtLeast(1) - 1).toUInt(),
+    )
+
+    fun clearSelection() {
+        if (!selected) return
+        selected = false
+        session.clearSelection()
+        onSelection(false)
+        invalidate()
     }
 
     fun showKeyboard() {
@@ -109,6 +157,7 @@ class TerminalView(context: Context, private val session: Session) : View(contex
 
     private fun type(text: String) {
         if (text.isEmpty()) return
+        clearSelection()
         val (ctrl, alt) = takeModifiers()
         session.typeText(text, ctrl, alt)
     }
@@ -172,8 +221,18 @@ class TerminalView(context: Context, private val session: Session) : View(contex
         }
 
         override fun onSingleTapUp(e: MotionEvent): Boolean {
-            performClick()
+            if (selected) clearSelection() else performClick()
             return true
+        }
+
+        override fun onLongPress(e: MotionEvent) {
+            val (col, row) = cell(e)
+            session.selectWord(col, row)
+            selected = true
+            dragging = true
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            onSelection(true)
+            invalidate()
         }
 
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
@@ -190,13 +249,15 @@ class TerminalView(context: Context, private val session: Session) : View(contex
 
     private val pinch = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
         override fun onScale(detector: ScaleGestureDetector): Boolean {
-            paint.textSize = (paint.textSize * detector.scaleFactor).coerceIn(7 * density, 30 * density)
-            measureCell()
+            painter.textSize = (painter.textSize * detector.scaleFactor).coerceIn(px(7f), px(30f))
             invalidate()
             return true
         }
 
-        override fun onScaleEnd(detector: ScaleGestureDetector) = updateGrid()
+        override fun onScaleEnd(detector: ScaleGestureDetector) {
+            appearance.textSize = painter.textSize / px(1f)
+            updateGrid()
+        }
     })
 
     override fun performClick(): Boolean {
@@ -207,6 +268,16 @@ class TerminalView(context: Context, private val session: Session) : View(contex
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (dragging) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_MOVE -> {
+                    val (col, row) = cell(event)
+                    session.selectTo(col, row)
+                    invalidate()
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> dragging = false
+            }
+        }
         pinch.onTouchEvent(event)
         if (!pinch.isInProgress) gestures.onTouchEvent(event)
         return true
