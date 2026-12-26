@@ -272,14 +272,23 @@ fn whoami_fallback() -> String {
         .unwrap_or_else(|_| "root".to_string())
 }
 
-/// Filters parsed SSH config hosts to those whose alias is not yet in `vault`.
-pub fn filter_unimported_hosts(parsed: Vec<Host>, vault: &Vault) -> Vec<Host> {
-    let mut existing_keys = std::collections::HashSet::with_capacity(vault.hosts.len() * 2);
+/// Filters parsed SSH config hosts to those whose alias is not yet in `vault`
+/// and not explicitly hidden by the user.
+pub fn filter_unimported_hosts(
+    parsed: Vec<Host>,
+    vault: &Vault,
+    hidden_aliases: &[String],
+) -> Vec<Host> {
+    let mut existing_keys =
+        std::collections::HashSet::with_capacity(vault.hosts.len() * 2 + hidden_aliases.len());
     for existing in &vault.hosts {
         existing_keys.insert(existing.label.as_str());
         if let Some(alias) = existing.ssh_config_alias.as_deref() {
             existing_keys.insert(alias);
         }
+    }
+    for alias in hidden_aliases {
+        existing_keys.insert(alias.as_str());
     }
     parsed
         .into_iter()
@@ -287,8 +296,9 @@ pub fn filter_unimported_hosts(parsed: Vec<Host>, vault: &Vault) -> Vec<Host> {
         .collect()
 }
 
-/// Returns hosts from `~/.ssh/config` that are not yet in the `Vault`.
-pub fn find_unimported_ssh_hosts(vault: &Vault) -> Vec<Host> {
+/// Returns hosts from `~/.ssh/config` that are not yet in the `Vault`
+/// and not explicitly hidden by the user.
+pub fn find_unimported_ssh_hosts(vault: &Vault, hidden_aliases: &[String]) -> Vec<Host> {
     let Some(path) = default_ssh_config_path() else {
         return Vec::new();
     };
@@ -299,13 +309,15 @@ pub fn find_unimported_ssh_hosts(vault: &Vault) -> Vec<Host> {
     filter_unimported_hosts(
         parse_ssh_config_with_base(&content, path.parent(), 0),
         vault,
+        hidden_aliases,
     )
 }
 
-/// Imports hosts from `~/.ssh/config` that are not yet in the `Vault`.
+/// Imports hosts from `~/.ssh/config` that are not yet in the `Vault`
+/// and not explicitly hidden by the user.
 /// Returns the number of added hosts.
-pub fn import_ssh_config_into_vault(vault: &mut Vault) -> usize {
-    let to_add = find_unimported_ssh_hosts(vault);
+pub fn import_ssh_config_into_vault(vault: &mut Vault, hidden_aliases: &[String]) -> usize {
+    let to_add = find_unimported_ssh_hosts(vault, hidden_aliases);
     let added = to_add.len();
     vault.hosts.extend(to_add);
     added
@@ -402,7 +414,7 @@ Host "rm-quoted" rm-multi
         imported.port = 2222;
         vault.hosts.push(imported);
 
-        let unimported = filter_unimported_hosts(parsed, &vault);
+        let unimported = filter_unimported_hosts(parsed, &vault, &[]);
         let labels: Vec<&str> = unimported.iter().map(|h| h.label.as_str()).collect();
         assert_eq!(labels, vec!["rm-quoted", "rm-multi"]);
     }
@@ -456,8 +468,27 @@ Host db
         renamed.label = "Production API".to_string();
         vault.hosts.push(renamed);
 
-        let unimported = filter_unimported_hosts(parsed, &vault);
+        let unimported = filter_unimported_hosts(parsed, &vault, &[]);
         assert!(unimported.is_empty());
+    }
+
+    #[test]
+    fn filters_out_hidden_ssh_config_hosts() {
+        let cfg = r#"
+Host alpha
+    HostName 10.0.0.1
+Host beta
+    HostName 10.0.0.2
+Host gamma
+    HostName 10.0.0.3
+"#;
+        let parsed = parse_ssh_config(cfg);
+        let vault = Vault::default();
+        let hidden = vec!["beta".to_string()];
+
+        let unimported = filter_unimported_hosts(parsed, &vault, &hidden);
+        let labels: Vec<&str> = unimported.iter().map(|h| h.label.as_str()).collect();
+        assert_eq!(labels, vec!["alpha", "gamma"]);
     }
 
     #[test]

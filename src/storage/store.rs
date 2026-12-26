@@ -48,6 +48,8 @@ pub struct AppSettings {
     pub multiplayer_nickname: Option<String>,
     #[serde(default)]
     pub multiplayer_github: Option<String>,
+    #[serde(default)]
+    pub hidden_ssh_config_hosts: Vec<String>,
 }
 
 impl Default for AppSettings {
@@ -61,6 +63,7 @@ impl Default for AppSettings {
             host_sort_mode: crate::ui::views::hosts::HostSortMode::Custom,
             multiplayer_nickname: None,
             multiplayer_github: None,
+            hidden_ssh_config_hosts: Vec::new(),
         }
     }
 }

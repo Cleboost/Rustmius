@@ -228,7 +228,8 @@ impl RustmiusApp {
         {
             tracing::error!("Failed to initialize vault.json: {e:#}");
         }
-        let ghost_hosts = find_unimported_ssh_hosts(&vault);
+        let ghost_hosts =
+            find_unimported_ssh_hosts(&vault, &app_settings.hidden_ssh_config_hosts);
         let (sync_tx, sync_rx) = mpsc::unbounded_channel();
         let (push_tx, push_rx) = mpsc::unbounded_channel::<PushRequest>();
         Self::spawn_push_worker(&rt, push_rx, sync_tx.clone());
@@ -569,7 +570,10 @@ impl RustmiusApp {
                 self.vault.hosts.retain(|h| h.id != delete_id);
                 self.vault.deleted_hosts.insert(delete_id, Utc::now());
                 self.persist_vault(Some(ctx));
-                self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
+                self.ghost_hosts = find_unimported_ssh_hosts(
+                    &self.vault,
+                    &self.app_settings.hidden_ssh_config_hosts,
+                );
                 self.pending_delete_host_id = None;
             }
             crate::ui::components::modal::ConfirmResult::Cancel => {
@@ -1044,15 +1048,70 @@ impl RustmiusApp {
                 }
             }
             HostGridAction::ImportSshConfig => {
-                if import_ssh_config_into_vault(&mut self.vault) > 0 {
+                if import_ssh_config_into_vault(
+                    &mut self.vault,
+                    &self.app_settings.hidden_ssh_config_hosts,
+                ) > 0
+                {
                     self.persist_vault(Some(ctx));
-                    self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
+                    self.ghost_hosts = find_unimported_ssh_hosts(
+                        &self.vault,
+                        &self.app_settings.hidden_ssh_config_hosts,
+                    );
                 }
             }
             HostGridAction::ImportGhost(host) => {
                 self.vault.hosts.push(host);
                 self.persist_vault(Some(ctx));
-                self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
+                self.ghost_hosts = find_unimported_ssh_hosts(
+                    &self.vault,
+                    &self.app_settings.hidden_ssh_config_hosts,
+                );
+            }
+            HostGridAction::HideGhost(alias) => {
+                if !self
+                    .app_settings
+                    .hidden_ssh_config_hosts
+                    .iter()
+                    .any(|h| h == &alias)
+                {
+                    self.app_settings.hidden_ssh_config_hosts.push(alias);
+                    self.persist_app_settings();
+                }
+                self.ghost_hosts = find_unimported_ssh_hosts(
+                    &self.vault,
+                    &self.app_settings.hidden_ssh_config_hosts,
+                );
+            }
+            HostGridAction::HideAllGhosts => {
+                let mut changed = false;
+                for ghost in &self.ghost_hosts {
+                    if !self
+                        .app_settings
+                        .hidden_ssh_config_hosts
+                        .iter()
+                        .any(|h| h == &ghost.label)
+                    {
+                        self.app_settings
+                            .hidden_ssh_config_hosts
+                            .push(ghost.label.clone());
+                        changed = true;
+                    }
+                }
+                if changed {
+                    self.persist_app_settings();
+                }
+                self.ghost_hosts.clear();
+            }
+            HostGridAction::RestoreHiddenGhosts => {
+                if !self.app_settings.hidden_ssh_config_hosts.is_empty() {
+                    self.app_settings.hidden_ssh_config_hosts.clear();
+                    self.persist_app_settings();
+                    self.ghost_hosts = find_unimported_ssh_hosts(
+                        &self.vault,
+                        &self.app_settings.hidden_ssh_config_hosts,
+                    );
+                }
             }
             HostGridAction::OpenSerial => {
                 self.modal = None;
@@ -1443,7 +1502,10 @@ impl eframe::App for RustmiusApp {
                     self.vault.hosts.push(host);
                 }
                 self.persist_vault(Some(ctx));
-                self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
+                self.ghost_hosts = find_unimported_ssh_hosts(
+                    &self.vault,
+                    &self.app_settings.hidden_ssh_config_hosts,
+                );
                 self.panel_open = false;
             }
             HostModalAction::SaveAndConnect(host) => {
@@ -1453,7 +1515,10 @@ impl eframe::App for RustmiusApp {
                     self.vault.hosts.push(host.clone());
                 }
                 self.persist_vault(Some(ctx));
-                self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
+                self.ghost_hosts = find_unimported_ssh_hosts(
+                    &self.vault,
+                    &self.app_settings.hidden_ssh_config_hosts,
+                );
                 self.panel_open = false;
                 self.connect_host(host, ctx);
             }
@@ -1600,6 +1665,7 @@ impl eframe::App for RustmiusApp {
                             ui,
                             &self.vault,
                             &self.ghost_hosts,
+                            self.app_settings.hidden_ssh_config_hosts.len(),
                             self.modal.as_ref().and_then(|m| m.editing_id),
                             &mut self.quick_connect,
                             &mut self.empty_host_input,
