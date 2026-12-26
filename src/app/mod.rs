@@ -228,8 +228,7 @@ impl RustmiusApp {
         {
             tracing::error!("Failed to initialize vault.json: {e:#}");
         }
-        let ghost_hosts =
-            find_unimported_ssh_hosts(&vault, &app_settings.hidden_ssh_config_hosts);
+        let ghost_hosts = find_unimported_ssh_hosts(&vault, &app_settings.hidden_ssh_config_hosts);
         let (sync_tx, sync_rx) = mpsc::unbounded_channel();
         let (push_tx, push_rx) = mpsc::unbounded_channel::<PushRequest>();
         Self::spawn_push_worker(&rt, push_rx, sync_tx.clone());
