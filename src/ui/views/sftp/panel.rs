@@ -23,6 +23,7 @@ pub(super) enum PanelAction {
     None,
     Navigate(String),
     Refresh,
+    OpenTerminal,
     TransferSelected(Vec<FileEntry>),
 }
 
@@ -83,7 +84,7 @@ pub(super) fn render_file_panel(
         theme::text_primary(),
     );
 
-    // Right-side header controls: Filter + Actions ▾
+    // Right-side header controls: [Terminal (remote only)] + Filter + Actions ▾
     let mut right_x = header_rect.right() - 14.0;
     let actions_open = ui_state
         .actions_menu
@@ -213,6 +214,40 @@ pub(super) fn render_file_panel(
         );
         if f_resp.clicked() {
             state.filter_open = true;
+        }
+    }
+
+    if matches!(badge, PanelBadge::Remote { .. }) {
+        right_x -= 34.0;
+        let term_rect = Rect::from_min_size(
+            pos2(right_x, header_rect.center().y - 14.0),
+            vec2(28.0, 28.0),
+        );
+        let t_resp = ui
+            .interact(term_rect, panel_id.with("open_terminal"), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(&*t!("sftp_open_terminal"));
+        let bg = if t_resp.hovered() {
+            theme::ACCENT_GREEN
+        } else {
+            theme::ACCENT_GREEN.gamma_multiply(0.18)
+        };
+        ui.painter()
+            .rect_filled(term_rect, CornerRadius::same(6), bg);
+        icons::paint(
+            ui.painter(),
+            term_rect.center(),
+            regular::TERMINAL_WINDOW,
+            14.0,
+            if t_resp.hovered() {
+                Color32::WHITE
+            } else {
+                theme::ACCENT_GREEN
+            },
+            IconStyle::Regular,
+        );
+        if t_resp.clicked() {
+            action = PanelAction::OpenTerminal;
         }
     }
     let painter = ui.painter();

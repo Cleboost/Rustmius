@@ -38,6 +38,9 @@ use crate::ui::views::hosts::{SerialModalAction, SerialModalState, render_serial
 use crate::ui::views::sftp::{PaneViewInfo, SftpViewAction, render_sftp_view};
 use crate::ui::views::terminal::bar::{TERM_BAR_H, TermBarAction, render_terminal_bar};
 use crate::ui::views::terminal::search::{TerminalSearch, render_search};
+use crate::ui::views::terminal::snippets_popover::{
+    TermSnippetsAction, render_terminal_snippets_popover,
+};
 use crate::ui::views::terminal::{estimate_terminal_grid, render_terminal};
 use anyhow::Context;
 use chrono::Utc;
@@ -200,6 +203,8 @@ pub struct RustmiusApp {
     sftp: SftpTabState,
     forwards: forwards::ForwardsState,
     snippets: crate::ui::views::snippets::SnippetsState,
+    term_snippets_open: Option<Uuid>,
+    term_snippets_query: String,
     csv_import: Option<CsvImportDialog>,
     ipc_rx: std::sync::mpsc::Receiver<String>,
     pending_ipc_uris: std::collections::VecDeque<String>,
@@ -354,6 +359,8 @@ impl RustmiusApp {
             sftp: SftpTabState::new(),
             forwards: Default::default(),
             snippets: Default::default(),
+            term_snippets_open: None,
+            term_snippets_query: String::new(),
             csv_import: None,
             ipc_rx: {
                 let (ipc_tx, ipc_rx) = std::sync::mpsc::channel();
@@ -1698,6 +1705,7 @@ impl eframe::App for RustmiusApp {
         let mut reconnect_tab_id: Option<Uuid> = None;
         let mut open_sftp_host: Option<Host> = None;
         let mut open_snippets_nav = false;
+        let mut insert_snippet: Option<(Uuid, Uuid)> = None;
         let mut toggle_split_from_bar = false;
         let split = self.split_shown();
         egui::CentralPanel::default()
@@ -1782,8 +1790,10 @@ impl eframe::App for RustmiusApp {
                                     self.app_settings.language,
                                     guest_read_only,
                                     tab.is_guest,
-                                    // The search box, when open, keeps the keys.
-                                    tab.id == id && tab.search.is_none(),
+                                    // The search box or snippets popover, when open, keeps the keys.
+                                    tab.id == id
+                                        && tab.search.is_none()
+                                        && self.term_snippets_open != Some(tab.id),
                                 ) && let Some(host) = &tab.share_host
                                 {
                                     host.broadcast_resize(cols as u32, rows as u32);
@@ -1808,7 +1818,13 @@ impl eframe::App for RustmiusApp {
                                     open_sftp_host = tab.reconnect_to.clone();
                                 }
                                 TermBarAction::OpenSnippets => {
-                                    open_snippets_nav = true;
+                                    self.active = ActiveTab::Session(tab.id);
+                                    if self.term_snippets_open == Some(tab.id) {
+                                        self.term_snippets_open = None;
+                                    } else {
+                                        self.term_snippets_open = Some(tab.id);
+                                        self.term_snippets_query.clear();
+                                    }
                                 }
                                 TermBarAction::ToggleFind => {
                                     self.active = ActiveTab::Session(tab.id);
@@ -1826,6 +1842,28 @@ impl eframe::App for RustmiusApp {
                                     reconnect_tab_id = Some(tab.id);
                                 }
                                 TermBarAction::None => {}
+                            }
+                            if self.term_snippets_open == Some(tab.id) {
+                                match render_terminal_snippets_popover(
+                                    ctx,
+                                    tab.id,
+                                    term_rect,
+                                    &self.vault.snippets,
+                                    &mut self.term_snippets_query,
+                                ) {
+                                    TermSnippetsAction::Insert(snip_id) => {
+                                        insert_snippet = Some((snip_id, tab.id));
+                                        self.term_snippets_open = None;
+                                    }
+                                    TermSnippetsAction::Manage => {
+                                        self.term_snippets_open = None;
+                                        open_snippets_nav = true;
+                                    }
+                                    TermSnippetsAction::Close => {
+                                        self.term_snippets_open = None;
+                                    }
+                                    TermSnippetsAction::None => {}
+                                }
                             }
                         } else {
                             match render_connecting_screen(
@@ -2013,6 +2051,9 @@ impl eframe::App for RustmiusApp {
         self.handle_sftp_action(sftp_action, ctx);
         if let Some(host) = open_sftp_host {
             self.open_host_in_sftp(host, ctx);
+        }
+        if let Some((snip_id, tab_id)) = insert_snippet {
+            self.send_snippet(snip_id, tab_id, false);
         }
         if open_snippets_nav {
             self.active = ActiveTab::Vaults;

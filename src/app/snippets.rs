@@ -36,7 +36,7 @@ impl RustmiusApp {
         }
     }
 
-    fn send_snippet(&mut self, snippet: Uuid, tab: Uuid, run: bool) {
+    pub(super) fn send_snippet(&mut self, snippet: Uuid, tab: Uuid, run: bool) {
         let Some(snippet) = self.vault.snippets.iter().find(|s| s.id == snippet) else {
             return;
         };

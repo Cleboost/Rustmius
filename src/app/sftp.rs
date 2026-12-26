@@ -538,6 +538,18 @@ impl RustmiusApp {
                     let _ = tx.send(SftpCommand::ListDir(p));
                 }
             }
+            SftpViewAction::OpenTerminal(side) => {
+                if let Some(host) = self.sftp.pane(side).host.clone() {
+                    if let Some(existing) = self.tabs.iter().find(|t| {
+                        t.state.is_connected()
+                            && t.reconnect_to.as_ref().is_some_and(|h| h.id == host.id)
+                    }) {
+                        self.active = super::ActiveTab::Session(existing.id);
+                    } else {
+                        self.connect_host(host, ctx);
+                    }
+                }
+            }
             SftpViewAction::SelectLocal(side) => {
                 self.close_sftp_pane(side);
                 self.sftp.pane_mut(side).open_local();

@@ -285,6 +285,7 @@ pub enum SftpViewAction {
         path: String,
     },
     Refresh(PaneSide),
+    OpenTerminal(PaneSide),
     SelectLocal(PaneSide),
     SelectHost {
         side: PaneSide,

@@ -1,5 +1,6 @@
 pub mod bar;
 pub mod search;
+pub mod snippets_popover;
 
 use crate::core::ssh::SshCommand;
 use crate::core::term_theme::TermTheme;
@@ -737,6 +738,57 @@ pub fn render_terminal(
             hex(term_theme.foreground).gamma_multiply(0.3)
         };
         painter.rect_filled(thumb_rect, bar_w * 0.5, color);
+
+        // Floating "Jump to bottom" pill when scrolled up into history
+        if display_offset > 0 {
+            let pill_w = 104.0_f32.min((rect.width() - 28.0).max(32.0));
+            let pill = Rect::from_min_size(
+                pos2(rect.right() - pill_w - 16.0, rect.bottom() - 36.0),
+                vec2(pill_w, 26.0),
+            );
+            let btn_resp = ui
+                .interact(pill, response.id.with("scroll_bottom"), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let bg = if btn_resp.hovered() {
+                theme::ACCENT_BLUE
+            } else {
+                theme::DARK_SURFACE_ELEVATED
+            };
+            painter.rect(
+                pill,
+                CornerRadius::same(13),
+                bg,
+                Stroke::new(
+                    1.0,
+                    if btn_resp.hovered() {
+                        theme::ACCENT_BLUE
+                    } else {
+                        theme::DARK_BORDER_STRONG
+                    },
+                ),
+                StrokeKind::Inside,
+            );
+            icons::paint(
+                &painter,
+                pos2(pill.left() + 14.0, pill.center().y),
+                regular::CARET_DOWN,
+                13.0,
+                Color32::WHITE,
+                IconStyle::Regular,
+            );
+            if pill_w >= 80.0 {
+                painter.text(
+                    pos2(pill.left() + 24.0, pill.center().y),
+                    Align2::LEFT_CENTER,
+                    &*t!("term_scroll_bottom"),
+                    theme::medium(11.5),
+                    Color32::WHITE,
+                );
+            }
+            if btn_resp.clicked() {
+                terminal.scroll_to_offset(0);
+            }
+        }
     }
 
     resized

@@ -288,6 +288,7 @@ fn render_pane(
             ) {
                 PanelAction::Navigate(path) => SftpViewAction::Navigate { side, path },
                 PanelAction::Refresh => SftpViewAction::Refresh(side),
+                PanelAction::OpenTerminal => SftpViewAction::OpenTerminal(side),
                 PanelAction::TransferSelected(entries) => {
                     SftpViewAction::CopyToTarget { from: side, entries }
                 }
@@ -316,6 +317,7 @@ fn render_pane(
             ) {
                 PanelAction::Navigate(path) => SftpViewAction::Navigate { side, path },
                 PanelAction::Refresh => SftpViewAction::Refresh(side),
+                PanelAction::OpenTerminal => SftpViewAction::OpenTerminal(side),
                 PanelAction::TransferSelected(entries) => {
                     SftpViewAction::CopyToTarget { from: side, entries }
                 }
