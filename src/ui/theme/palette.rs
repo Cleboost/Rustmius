@@ -1,6 +1,7 @@
-//! Color palette tokens for Rustmius (light workspace, dark titlebar/overlays, semantic, terminal).
+//! Color palette tokens for Rustmius (themed workspace, dark titlebar/overlays, semantic, terminal).
 
 use egui::Color32;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 // ------------------------------------------------------------ title bar ---
 pub const TOPBAR_LEFT: Color32 = Color32::from_rgb(0x24, 0x2A, 0x38);
@@ -35,48 +36,85 @@ pub const DARK_RW_FG: Color32 = Color32::from_rgb(0xFC, 0xD3, 0x4D);
 pub const DARK_RO_BG: Color32 = Color32::from_rgb(0x14, 0x53, 0x2D);
 pub const DARK_RO_FG: Color32 = Color32::from_rgb(0x86, 0xEF, 0xAC);
 
-// ------------------------------------------------------------ workspace ---
-pub const BG_BASE: Color32 = Color32::from_rgb(0xE6, 0xE8, 0xEA);
-pub const MODAL_BG: Color32 = Color32::from_rgb(0xE8, 0xED, 0xEF);
-pub const MODAL_SURFACE_ELEVATED: Color32 = Color32::from_rgb(0xF4, 0xF7, 0xF8);
-pub const POPOVER_BG: Color32 = Color32::from_rgb(0xF3, 0xF5, 0xF6);
+// ------------------------------------------------- light / dark workspace ---
+static DARK_MODE: AtomicBool = AtomicBool::new(false);
 
-/// Translucent black overlays (premultiplied).
-pub const fn shade(alpha: u8) -> Color32 {
-    Color32::from_rgba_premultiplied(0, 0, 0, alpha)
+pub(super) fn set_dark(dark: bool) {
+    DARK_MODE.store(dark, Ordering::Relaxed);
 }
 
-/// Translucent white overlays (premultiplied).
-pub const fn light(alpha: u8) -> Color32 {
-    Color32::from_rgba_premultiplied(alpha, alpha, alpha, alpha)
+pub fn is_dark() -> bool {
+    DARK_MODE.load(Ordering::Relaxed)
 }
 
-pub const SEPARATOR: Color32 = shade(16);
+/// Opaque colour from `0xRRGGBB`.
+pub const fn hex(hex: u32) -> Color32 {
+    Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+}
 
-pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(0x1B, 0x21, 0x29);
-pub const TEXT_SIDEBAR: Color32 = Color32::from_rgb(0x24, 0x29, 0x2E);
-pub const TEXT_MUTED: Color32 = Color32::from_rgb(0x66, 0x72, 0x7A);
-pub const TEXT_PLACEHOLDER: Color32 = Color32::from_rgb(0x7D, 0x87, 0x8A);
-pub const TEXT_DISABLED: Color32 = Color32::from_rgb(0x7C, 0x87, 0x89);
-pub const ICON_DARK: Color32 = Color32::from_rgb(0x1D, 0x25, 0x2F);
-#[allow(dead_code)]
-pub const ICON_MUTED: Color32 = Color32::from_rgb(0x98, 0xA0, 0xA6);
+/// Tokens that follow the app theme: `name: light, dark;`
+macro_rules! themed {
+    ($($(#[$doc:meta])* $name:ident: $light:expr, $dark:expr;)*) => {
+        $($(#[$doc])* pub fn $name() -> Color32 { hex(if is_dark() { $dark } else { $light }) })*
+    };
+}
+
+themed! {
+    bg_base: 0xE6E8EA, 0x171A22;
+    modal_bg: 0xE8EDEF, 0x1F232D;
+    modal_surface_elevated: 0xF4F7F8, 0x272C38;
+    popover_bg: 0xF3F5F6, 0x282D39;
+    card: 0xF6F7F8, 0x20242E;
+    card_hover: 0xFAFBFB, 0x282D39;
+    input_bg: 0xFFFFFF, 0x12151C;
+
+    text_primary: 0x1B2129, 0xE8EAF0;
+    text_sidebar: 0x24292E, 0xD3D7E0;
+    text_muted: 0x56616A, 0xA0A7B5;
+    text_placeholder: 0x66717A, 0x8E96A6;
+    text_disabled: 0x7C8789, 0x737B8B;
+    icon: 0x1D252F, 0xC9CEDA;
+
+    /// Accent for text, icons and thin strokes. Fills under white text use [`ACCENT_BLUE`].
+    accent: 0x0B62B5, 0x5AB0FA;
+    focus_ring: 0x3D8FE0, 0x4AA3F5;
+    /// Danger for text, icons and thin strokes. Fills under white text use [`DANGER`].
+    danger: 0xBE2323, 0xF98080;
+
+    danger_bg: 0xFCE8E8, 0x3A1E23;
+    danger_border: 0xF5A3A3, 0x7F2F36;
+    danger_text: 0xB91C1C, 0xFCA5A5;
+    danger_text_muted: 0x7F1D1D, 0xE9B8B8;
+}
+
+/// Translucent overlay that stands out from the surface: black on light, white on dark.
+pub fn shade(alpha: u8) -> Color32 {
+    if is_dark() {
+        Color32::from_white_alpha(alpha)
+    } else {
+        Color32::from_black_alpha(alpha)
+    }
+}
+
+/// Translucent white that lifts a surface, much fainter on dark where white is loud.
+pub fn light(alpha: u8) -> Color32 {
+    Color32::from_white_alpha(if is_dark() { alpha / 8 } else { alpha })
+}
+
+pub fn separator() -> Color32 {
+    shade(16)
+}
 
 // ------------------------------------------------------------- semantic ---
-pub const ACCENT_BLUE: Color32 = Color32::from_rgb(0x24, 0x96, 0xEE);
-pub const ACCENT_BLUE_TOP: Color32 = Color32::from_rgb(0x2A, 0x9C, 0xF1);
-pub const ACCENT_BLUE_BOTTOM: Color32 = Color32::from_rgb(0x1E, 0x8A, 0xE5);
-pub const FOCUS_RING: Color32 = Color32::from_rgb(0x3D, 0x8F, 0xE0);
+pub const ACCENT_BLUE: Color32 = Color32::from_rgb(0x18, 0x75, 0xD0);
+pub const ACCENT_BLUE_TOP: Color32 = Color32::from_rgb(0x1C, 0x7A, 0xD4);
+pub const ACCENT_BLUE_BOTTOM: Color32 = Color32::from_rgb(0x14, 0x6A, 0xC0);
+/// Accent for text and icons on surfaces that stay dark in both themes.
+pub const DARK_ACCENT: Color32 = Color32::from_rgb(0x4A, 0xA3, 0xF5);
 pub const ACCENT_GREEN: Color32 = Color32::from_rgb(0x00, 0xC4, 0x8C);
 pub const ACCENT_ORANGE: Color32 = Color32::from_rgb(0xF2, 0x99, 0x4A);
 
-pub const DANGER: Color32 = Color32::from_rgb(0xEF, 0x44, 0x44);
-#[allow(dead_code)]
-pub const DANGER_HOVER: Color32 = Color32::from_rgb(0xDC, 0x26, 0x26);
-pub const DANGER_BG: Color32 = Color32::from_rgb(0xFC, 0xE8, 0xE8);
-pub const DANGER_BORDER: Color32 = Color32::from_rgb(0xF5, 0xA3, 0xA3);
-pub const DANGER_TEXT: Color32 = Color32::from_rgb(0xB9, 0x1C, 0x1C);
-pub const DANGER_TEXT_MUTED: Color32 = Color32::from_rgb(0x7F, 0x1D, 0x1D);
+pub const DANGER: Color32 = Color32::from_rgb(0xD9, 0x2D, 0x2D);
 
 // --------------------------------------------------------------- badges ---
 pub const KEY_BADGE_BG: Color32 = Color32::from_rgb(0x0D, 0x47, 0x7A);
@@ -88,3 +126,49 @@ pub const BETA_BADGE_BG: Color32 = Color32::from_rgb(0xF9, 0x73, 0x16);
 // ------------------------------------------------------------- terminal ---
 pub const TERM_BG: Color32 = Color32::from_rgb(0x14, 0x17, 0x1F);
 pub const TERM_FG: Color32 = Color32::from_rgb(0xE6, 0xEA, 0xF2);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn luminance(c: Color32) -> f32 {
+        let c = egui::Rgba::from(c);
+        0.2126 * c.r() + 0.7152 * c.g() + 0.0722 * c.b()
+    }
+
+    fn contrast(a: Color32, b: Color32) -> f32 {
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn text_is_readable_in_both_themes() {
+        for dark in [false, true] {
+            set_dark(dark);
+            let surfaces = [bg_base(), modal_bg(), popover_bg(), card(), input_bg()];
+            let texts = [
+                text_primary(),
+                text_sidebar(),
+                text_muted(),
+                accent(),
+                danger(),
+            ];
+            for surface in surfaces {
+                for text in texts {
+                    let ratio = contrast(text, surface);
+                    assert!(
+                        ratio >= 4.5,
+                        "dark={dark} {text:?} on {surface:?}: {ratio:.2}"
+                    );
+                }
+            }
+            assert!(contrast(text_placeholder(), input_bg()) >= 4.5);
+            assert!(contrast(danger_text(), danger_bg()) >= 4.5);
+            assert!(contrast(danger_text_muted(), danger_bg()) >= 4.5);
+        }
+        set_dark(false);
+        for fill in [ACCENT_BLUE, ACCENT_BLUE_TOP, DANGER] {
+            assert!(contrast(Color32::WHITE, fill) >= 4.3, "{fill:?}");
+        }
+    }
+}

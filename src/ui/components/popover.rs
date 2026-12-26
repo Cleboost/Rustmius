@@ -212,9 +212,9 @@ fn render_menu_at(
             let painter = ui.painter();
 
             let bg = Color32::from_rgba_unmultiplied(
-                theme::POPOVER_BG.r(),
-                theme::POPOVER_BG.g(),
-                theme::POPOVER_BG.b(),
+                theme::popover_bg().r(),
+                theme::popover_bg().g(),
+                theme::popover_bg().b(),
                 (248.0 * anim_t) as u8,
             );
             painter.rect_filled(rect, CornerRadius::same(theme::RADIUS_LG), bg);
@@ -272,7 +272,7 @@ fn render_menu_at(
                         };
                         if *enabled && resp.hovered() {
                             let hover_bg = if is_danger {
-                                theme::DANGER.gamma_multiply(0.10 * anim_t)
+                                theme::danger().gamma_multiply(0.10 * anim_t)
                             } else {
                                 theme::shade((14.0 * anim_t) as u8)
                             };
@@ -280,15 +280,15 @@ fn render_menu_at(
                         }
 
                         let (icon_c, text_c) = if !*enabled {
-                            let d = theme::TEXT_DISABLED.gamma_multiply(anim_t);
+                            let d = theme::text_disabled().gamma_multiply(anim_t);
                             (d, d)
                         } else if is_danger {
-                            let d = theme::DANGER.gamma_multiply(anim_t);
+                            let d = theme::danger().gamma_multiply(anim_t);
                             (d, d)
                         } else {
                             (
-                                theme::TEXT_MUTED.gamma_multiply(anim_t),
-                                theme::TEXT_PRIMARY.gamma_multiply(anim_t),
+                                theme::text_muted().gamma_multiply(anim_t),
+                                theme::text_primary().gamma_multiply(anim_t),
                             )
                         };
                         let ic_center = pos2(row.left() + 16.0, row.center().y);

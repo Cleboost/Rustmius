@@ -26,9 +26,9 @@ pub fn render_host_key_modal(
         t!("kh_modal_unknown_title")
     };
     let icon_color = if is_changed {
-        theme::DANGER
+        theme::danger()
     } else {
-        theme::ACCENT_BLUE
+        theme::accent()
     };
 
     let mut cfg = ModalConfig::light("host_key_modal", &title, 520.0);
@@ -41,8 +41,8 @@ pub fn render_host_key_modal(
         } = &prompt.status
         {
             egui::Frame::NONE
-                .fill(theme::DANGER_BG)
-                .stroke(Stroke::new(1.0, theme::DANGER_BORDER))
+                .fill(theme::danger_bg())
+                .stroke(Stroke::new(1.0, theme::danger_border()))
                 .corner_radius(CornerRadius::same(theme::RADIUS_LG))
                 .inner_margin(Margin::symmetric(14, 10))
                 .show(ui, |ui| {
@@ -50,13 +50,13 @@ pub fn render_host_key_modal(
                     ui.label(
                         RichText::new(&*t!("kh_modal_changed_banner"))
                             .font(theme::semibold(13.0))
-                            .color(theme::DANGER_TEXT),
+                            .color(theme::danger_text()),
                     );
                     ui.add_space(2.0);
                     ui.label(
                         RichText::new(&*t!("kh_modal_changed_desc"))
                             .font(theme::regular(12.0))
-                            .color(theme::DANGER_TEXT_MUTED),
+                            .color(theme::danger_text_muted()),
                     );
                 });
             ui.add_space(12.0);
@@ -66,25 +66,25 @@ pub fn render_host_key_modal(
                     ui.label(
                         RichText::new(format!("{}:", &*t!("kh_host_label")))
                             .font(theme::medium(12.0))
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::text_muted()),
                     );
                     ui.label(
                         RichText::new(format!("{}:{}", prompt.host, prompt.port))
                             .font(theme::semibold(13.0))
-                            .color(theme::TEXT_PRIMARY),
+                            .color(theme::text_primary()),
                     );
                 });
                 ui.add_space(8.0);
                 ui.label(
                     RichText::new(format!("{} ({old_algorithm})", &*t!("kh_old_key_label")))
                         .font(theme::medium(11.5))
-                        .color(theme::TEXT_MUTED),
+                        .color(theme::text_muted()),
                 );
                 ui.label(
                     RichText::new(old_fingerprint)
                         .monospace()
                         .size(11.5)
-                        .color(theme::TEXT_MUTED),
+                        .color(theme::text_muted()),
                 );
                 ui.add_space(8.0);
                 ui.label(
@@ -94,20 +94,20 @@ pub fn render_host_key_modal(
                         prompt.algorithm
                     ))
                     .font(theme::medium(11.5))
-                    .color(theme::DANGER_TEXT),
+                    .color(theme::danger_text()),
                 );
                 ui.label(
                     RichText::new(&prompt.fingerprint_sha256)
                         .monospace()
                         .size(11.5)
-                        .color(theme::TEXT_PRIMARY),
+                        .color(theme::text_primary()),
                 );
             });
         } else {
             ui.label(
                 RichText::new(&*t!("kh_modal_unknown_desc"))
                     .font(theme::regular(12.5))
-                    .color(theme::TEXT_MUTED),
+                    .color(theme::text_muted()),
             );
             ui.add_space(12.0);
 
@@ -116,28 +116,28 @@ pub fn render_host_key_modal(
                     ui.label(
                         RichText::new(format!("{}:", &*t!("kh_host_label")))
                             .font(theme::medium(12.0))
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::text_muted()),
                     );
                     ui.label(
                         RichText::new(format!("{}:{}", prompt.host, prompt.port))
                             .font(theme::semibold(13.0))
-                            .color(theme::TEXT_PRIMARY),
+                            .color(theme::text_primary()),
                     );
                     ui.add_space(4.0);
-                    pill_badge(ui, &prompt.algorithm, theme::shade(12), theme::TEXT_MUTED);
+                    pill_badge(ui, &prompt.algorithm, theme::shade(12), theme::text_muted());
                 });
                 ui.add_space(8.0);
                 ui.label(
                     RichText::new(&*t!("kh_fingerprint_label"))
                         .font(theme::medium(11.5))
-                        .color(theme::TEXT_MUTED),
+                        .color(theme::text_muted()),
                 );
                 ui.add_space(2.0);
                 ui.label(
                     RichText::new(&prompt.fingerprint_sha256)
                         .monospace()
                         .size(12.0)
-                        .color(theme::TEXT_PRIMARY),
+                        .color(theme::text_primary()),
                 );
             });
         }

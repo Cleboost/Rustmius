@@ -262,8 +262,8 @@ fn render_toolbar(ui: &mut Ui, state: &mut KeychainViewState, _action: &mut Keyc
                         .fixed_pos(menu_pos)
                         .show(ui.ctx(), |ui| {
                             Frame::new()
-                                .fill(Color32::from_rgb(0xEC, 0xEF, 0xF1))
-                                .stroke(Stroke::new(1.0_f32, theme::SEPARATOR))
+                                .fill(theme::popover_bg())
+                                .stroke(Stroke::new(1.0_f32, theme::separator()))
                                 .corner_radius(CornerRadius::same(8))
                                 .inner_margin(Margin::same(6))
                                 .show(ui, |ui| {
@@ -299,7 +299,7 @@ fn render_toolbar(ui: &mut Ui, state: &mut KeychainViewState, _action: &mut Keyc
                     pos2(import_rect.left() + 14.0, import_rect.center().y),
                     regular::FOLDER_SIMPLE,
                     15.0,
-                    theme::TEXT_PRIMARY,
+                    theme::text_primary(),
                     IconStyle::Regular,
                 );
                 ui.painter().text(
@@ -307,7 +307,7 @@ fn render_toolbar(ui: &mut Ui, state: &mut KeychainViewState, _action: &mut Keyc
                     Align2::LEFT_CENTER,
                     "Import",
                     theme::medium(13.0),
-                    theme::TEXT_PRIMARY,
+                    theme::text_primary(),
                 );
                 if import_resp
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -338,7 +338,7 @@ fn render_toolbar(ui: &mut Ui, state: &mut KeychainViewState, _action: &mut Keyc
                             Align2::CENTER_CENTER,
                             "×",
                             theme::medium(16.0),
-                            theme::ICON_DARK,
+                            theme::icon(),
                         );
                         if cresp
                             .on_hover_text("Close search")
@@ -363,7 +363,7 @@ fn render_toolbar(ui: &mut Ui, state: &mut KeychainViewState, _action: &mut Keyc
                             srect.center(),
                             regular::SEARCH,
                             15.0,
-                            theme::ICON_DARK,
+                            theme::icon(),
                             IconStyle::Regular,
                         );
                         if sresp
@@ -382,7 +382,7 @@ fn render_toolbar(ui: &mut Ui, state: &mut KeychainViewState, _action: &mut Keyc
     ui.painter().hline(
         ui.max_rect().x_range(),
         sep_y,
-        Stroke::new(1.0_f32, theme::SEPARATOR),
+        Stroke::new(1.0_f32, theme::separator()),
     );
 }
 
@@ -397,7 +397,7 @@ fn dropdown_item(ui: &mut Ui, glyph: &str, label: &str) -> bool {
         pos2(rect.left() + 14.0, rect.center().y),
         glyph,
         14.0,
-        theme::ICON_DARK,
+        theme::icon(),
         IconStyle::Regular,
     );
     ui.painter().text(
@@ -405,7 +405,7 @@ fn dropdown_item(ui: &mut Ui, glyph: &str, label: &str) -> bool {
         Align2::LEFT_CENTER,
         label,
         theme::medium(13.0),
-        theme::TEXT_SIDEBAR,
+        theme::text_sidebar(),
     );
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
         .clicked()
@@ -422,7 +422,7 @@ fn render_empty_state(ui: &mut Ui) {
         badge_rect.center(),
         regular::KEY,
         22.0,
-        theme::ICON_DARK,
+        theme::icon(),
         IconStyle::Regular,
     );
     ui.painter().text(
@@ -430,14 +430,14 @@ fn render_empty_state(ui: &mut Ui) {
         Align2::CENTER_CENTER,
         "Add credentials",
         theme::semibold(15.0),
-        theme::TEXT_SIDEBAR,
+        theme::text_sidebar(),
     );
     ui.painter().text(
         pos2(center.x, center.y + 28.0),
         Align2::CENTER_CENTER,
         "Store your credentials to quick and securely access your servers.",
         theme::regular(12.5),
-        theme::TEXT_MUTED,
+        theme::text_muted(),
     );
 }
 
@@ -448,7 +448,7 @@ fn render_keys_list(ui: &mut Ui, keys: &[&SshKeyEntry], state: &mut KeychainView
                 RichText::new("Keys")
                     .size(13.0)
                     .strong()
-                    .color(theme::TEXT_SIDEBAR),
+                    .color(theme::text_sidebar()),
             );
             ui.add_space(10.0);
 
@@ -565,7 +565,7 @@ fn render_right_panel(
     match &mut state.panel_mode {
         KeychainPanelMode::None => {}
         KeychainPanelMode::GenerateKey(form) => {
-            ui.label(RichText::new("Label").size(11.5).color(ACCENT_BLUE));
+            ui.label(RichText::new("Label").size(11.5).color(theme::accent()));
             ui.add_space(4.0);
             ui.add(
                 TextEdit::singleline(&mut form.label)
@@ -577,7 +577,7 @@ fn render_right_panel(
             ui.label(
                 RichText::new("Key type")
                     .size(12.0)
-                    .color(theme::TEXT_SIDEBAR),
+                    .color(theme::text_sidebar()),
             );
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -588,7 +588,7 @@ fn render_right_panel(
                         egui::Button::new(RichText::new(kt.label()).size(12.0).color(if active {
                             Color32::WHITE
                         } else {
-                            theme::TEXT_SIDEBAR
+                            theme::text_sidebar()
                         }))
                         .fill(if active {
                             ACCENT_BLUE
@@ -606,7 +606,7 @@ fn render_right_panel(
             ui.label(
                 RichText::new(form.key_type.openssh_hint())
                     .size(11.0)
-                    .color(theme::TEXT_MUTED),
+                    .color(theme::text_muted()),
             );
 
             match form.key_type {
@@ -615,7 +615,7 @@ fn render_right_panel(
                     ui.label(
                         RichText::new("Elliptic curve size (bits)")
                             .size(12.0)
-                            .color(theme::TEXT_SIDEBAR),
+                            .color(theme::text_sidebar()),
                     );
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
@@ -626,7 +626,7 @@ fn render_right_panel(
                                 RichText::new(bits.label()).size(12.0).color(if active {
                                     Color32::WHITE
                                 } else {
-                                    theme::TEXT_SIDEBAR
+                                    theme::text_sidebar()
                                 }),
                             )
                             .fill(if active {
@@ -647,7 +647,7 @@ fn render_right_panel(
                     ui.label(
                         RichText::new("Key size (bits)")
                             .size(12.0)
-                            .color(theme::TEXT_SIDEBAR),
+                            .color(theme::text_sidebar()),
                     );
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
@@ -658,7 +658,7 @@ fn render_right_panel(
                                 RichText::new(bits.label()).size(12.0).color(if active {
                                     Color32::WHITE
                                 } else {
-                                    theme::TEXT_SIDEBAR
+                                    theme::text_sidebar()
                                 }),
                             )
                             .fill(if active {
@@ -682,7 +682,7 @@ fn render_right_panel(
             ui.label(
                 RichText::new("Passphrase")
                     .size(12.0)
-                    .color(theme::TEXT_SIDEBAR),
+                    .color(theme::text_sidebar()),
             );
             ui.add_space(4.0);
             ui.horizontal(|ui| {
@@ -706,7 +706,7 @@ fn render_right_panel(
                         regular::EYE
                     },
                     15.0,
-                    theme::ICON_DARK,
+                    theme::icon(),
                     IconStyle::Regular,
                 );
                 if eresp
@@ -722,7 +722,7 @@ fn render_right_panel(
 
             if let Some(err) = &form.error {
                 ui.add_space(8.0);
-                ui.label(RichText::new(err).size(11.5).color(theme::DANGER));
+                ui.label(RichText::new(err).size(11.5).color(theme::danger()));
             }
 
             ui.add_space(18.0);
@@ -784,7 +784,7 @@ fn render_right_panel(
                     ui.label(
                         RichText::new("Detected on this system (~/.ssh)")
                             .size(11.5)
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::text_muted()),
                     );
                     ui.add_space(4.0);
                     let mut picked: Option<DiscoveredSshKey> = None;
@@ -794,7 +794,7 @@ fn render_right_panel(
                                 egui::Button::new(
                                     RichText::new(&dk.name)
                                         .size(12.0)
-                                        .color(theme::TEXT_SIDEBAR),
+                                        .color(theme::text_sidebar()),
                                 )
                                 .fill(theme::shade(14))
                                 .corner_radius(CornerRadius::same(6))
@@ -814,7 +814,7 @@ fn render_right_panel(
                     ui.add_space(10.0);
                 }
 
-                ui.label(RichText::new("Label").size(11.5).color(theme::TEXT_MUTED));
+                ui.label(RichText::new("Label").size(11.5).color(theme::text_muted()));
                 ui.add(
                     TextEdit::singleline(&mut form.label)
                         .hint_text("Label")
@@ -822,7 +822,11 @@ fn render_right_panel(
                 );
                 ui.add_space(8.0);
 
-                ui.label(RichText::new("Private key *").size(11.5).color(ACCENT_BLUE));
+                ui.label(
+                    RichText::new("Private key *")
+                        .size(11.5)
+                        .color(theme::accent()),
+                );
                 ui.add(
                     TextEdit::multiline(&mut form.private_key_pem)
                         .desired_rows(4)
@@ -834,7 +838,7 @@ fn render_right_panel(
                 ui.label(
                     RichText::new("Public key")
                         .size(11.5)
-                        .color(theme::TEXT_MUTED),
+                        .color(theme::text_muted()),
                 );
                 ui.add(
                     TextEdit::multiline(&mut form.public_key)
@@ -847,7 +851,7 @@ fn render_right_panel(
                 ui.label(
                     RichText::new("Certificate")
                         .size(11.5)
-                        .color(theme::TEXT_MUTED),
+                        .color(theme::text_muted()),
                 );
                 ui.add(
                     TextEdit::multiline(&mut form.certificate)
@@ -860,7 +864,7 @@ fn render_right_panel(
                 ui.label(
                     RichText::new("Passphrase")
                         .size(11.5)
-                        .color(theme::TEXT_SIDEBAR),
+                        .color(theme::text_sidebar()),
                 );
                 ui.horizontal(|ui| {
                     ui.add(
@@ -883,7 +887,7 @@ fn render_right_panel(
                             regular::EYE
                         },
                         15.0,
-                        theme::ICON_DARK,
+                        theme::icon(),
                         IconStyle::Regular,
                     );
                     if eresp
@@ -897,14 +901,14 @@ fn render_right_panel(
 
                 if let Some(err) = &form.error {
                     ui.add_space(6.0);
-                    ui.label(RichText::new(err).size(11.5).color(theme::DANGER));
+                    ui.label(RichText::new(err).size(11.5).color(theme::danger()));
                 }
 
                 ui.add_space(10.0);
                 // Drag & drop hint box
                 Frame::new()
                     .fill(theme::shade(8))
-                    .stroke(Stroke::new(1.0_f32, theme::SEPARATOR))
+                    .stroke(Stroke::new(1.0_f32, theme::separator()))
                     .corner_radius(CornerRadius::same(8))
                     .inner_margin(Margin::symmetric(12, 12))
                     .show(ui, |ui| {
@@ -912,7 +916,7 @@ fn render_right_panel(
                             ui.label(
                                 RichText::new("Drag and drop a private key file to import")
                                     .size(11.5)
-                                    .color(theme::TEXT_MUTED),
+                                    .color(theme::text_muted()),
                             );
                         });
                     });
@@ -948,7 +952,11 @@ fn render_right_panel(
                 return;
             };
             egui::ScrollArea::vertical().show(ui, |ui| {
-                ui.label(RichText::new("Label *").size(11.5).color(theme::TEXT_MUTED));
+                ui.label(
+                    RichText::new("Label *")
+                        .size(11.5)
+                        .color(theme::text_muted()),
+                );
                 ui.add_space(2.0);
                 if ui
                     .add(TextEdit::singleline(&mut form.label).desired_width(f32::INFINITY))
@@ -977,7 +985,7 @@ fn render_right_panel(
                 ui.label(
                     RichText::new("Private key *")
                         .size(11.5)
-                        .color(theme::TEXT_MUTED),
+                        .color(theme::text_muted()),
                 );
                 ui.add_space(2.0);
                 let mut priv_pem = if ui.available_width() >= 260.0 {
@@ -1002,7 +1010,7 @@ fn render_right_panel(
                 ui.label(
                     RichText::new("Public key")
                         .size(11.5)
-                        .color(theme::TEXT_MUTED),
+                        .color(theme::text_muted()),
                 );
                 ui.add_space(2.0);
                 let mut pk = if ui.available_width() >= 260.0 {

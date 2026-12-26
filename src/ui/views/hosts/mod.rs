@@ -127,11 +127,11 @@ fn single_line_input(
             .frame(egui::Frame::NONE)
             .margin(Margin::ZERO)
             .font(font.clone())
-            .text_color(theme::TEXT_PRIMARY)
+            .text_color(theme::text_primary())
             .desired_width(rect.width())
             .hint_text(
                 RichText::new(hint)
-                    .color(theme::TEXT_PLACEHOLDER)
+                    .color(theme::text_placeholder())
                     .font(font),
             ),
     )
@@ -156,7 +156,7 @@ fn render_header(
     painter.hline(
         header.x_range(),
         header.bottom() - 0.5,
-        Stroke::new(1.0_f32, theme::SEPARATOR),
+        Stroke::new(1.0_f32, theme::separator()),
     );
 
     let (l, r, t) = (area.left(), area.right(), area.top());
@@ -194,7 +194,7 @@ fn render_header(
         if enabled {
             Color32::WHITE
         } else {
-            theme::TEXT_DISABLED
+            theme::text_disabled()
         },
     );
     let input_rect = Rect::from_min_max(
@@ -241,7 +241,7 @@ fn render_header(
         f.layout_no_wrap(
             serial_label.to_string(),
             serial_font.clone(),
-            theme::TEXT_PRIMARY,
+            theme::text_primary(),
         )
         .size()
         .x
@@ -262,7 +262,7 @@ fn render_header(
         pos2(serial_rect.left() + 17.5, serial_rect.center().y),
         regular::PLUG,
         15.0,
-        theme::ICON_DARK,
+        theme::icon(),
         IconStyle::Regular,
     );
     painter.text(
@@ -270,7 +270,7 @@ fn render_header(
         Align2::LEFT_CENTER,
         serial_label,
         serial_font,
-        theme::TEXT_PRIMARY,
+        theme::text_primary(),
     );
     if serial_resp.clicked() {
         *action = HostGridAction::OpenSerial;
@@ -300,7 +300,7 @@ fn render_header(
         view_btn_rect.center(),
         vglyph,
         15.0,
-        theme::ICON_DARK,
+        theme::icon(),
         vstyle,
     );
     if vresp.clicked() {
@@ -322,7 +322,7 @@ fn render_header(
         tags_rect.center(),
         fill::TAG,
         15.0,
-        theme::ICON_DARK,
+        theme::icon(),
         IconStyle::Fill,
     );
 
@@ -342,7 +342,7 @@ fn render_header(
         sort_btn_rect.center(),
         fill::CALENDAR,
         15.0,
-        theme::ICON_DARK,
+        theme::icon(),
         IconStyle::Fill,
     );
     if sresp.clicked() {
@@ -379,7 +379,7 @@ fn render_empty_state(
         tile.center(),
         fill::HARD_DRIVES,
         24.0,
-        theme::ICON_DARK,
+        theme::icon(),
         IconStyle::Fill,
     );
 
@@ -388,14 +388,14 @@ fn render_empty_state(
         Align2::CENTER_CENTER,
         &*t!("empty_title"),
         theme::semibold(16.0),
-        theme::TEXT_PRIMARY,
+        theme::text_primary(),
     );
     painter.text(
         pos2(cx, top + 133.0),
         Align2::CENTER_CENTER,
         &*t!("empty_subtitle"),
         theme::regular(13.0),
-        theme::TEXT_MUTED,
+        theme::text_muted(),
     );
 
     // Address input
@@ -420,7 +420,7 @@ fn render_empty_state(
         resp.request_focus();
     }
     let ring = if resp.has_focus() {
-        Stroke::new(1.0_f32, theme::FOCUS_RING)
+        Stroke::new(1.0_f32, theme::focus_ring())
     } else {
         Stroke::new(1.0_f32, theme::shade(36))
     };
@@ -504,7 +504,7 @@ fn render_cards(
             ui.label(
                 RichText::new(&*t!("hosts_heading"))
                     .font(theme::semibold(14.0))
-                    .color(theme::TEXT_PRIMARY),
+                    .color(theme::text_primary()),
             );
             ui.add_space(6.0);
 
@@ -592,13 +592,13 @@ fn render_cards(
                     ui.painter().rect_filled(
                         rect,
                         CornerRadius::same(crate::ui::components::card::CARD_CORNER_RADIUS),
-                        Color32::from_rgba_unmultiplied(0xE0, 0xE6, 0xEB, 120),
+                        theme::bg_base().gamma_multiply(0.5),
                     );
                 } else if is_drop_target {
                     ui.painter().rect_stroke(
                         rect,
                         CornerRadius::same(crate::ui::components::card::CARD_CORNER_RADIUS),
-                        Stroke::new(2.0_f32, theme::ACCENT_BLUE),
+                        Stroke::new(2.0_f32, theme::accent()),
                         StrokeKind::Inside,
                     );
                 }
@@ -634,15 +634,11 @@ fn render_cards(
                             egui::Order::Tooltip,
                             egui::Id::unique("host_drag_ghost"),
                         ));
-                        fg.rect_filled(
-                            ghost_rect,
-                            CornerRadius::same(8),
-                            Color32::from_rgba_unmultiplied(0xF6, 0xF8, 0xF9, 235),
-                        );
+                        fg.rect_filled(ghost_rect, CornerRadius::same(8), theme::popover_bg());
                         fg.rect_stroke(
                             ghost_rect,
                             CornerRadius::same(8),
-                            Stroke::new(1.5_f32, theme::ACCENT_BLUE),
+                            Stroke::new(1.5_f32, theme::accent()),
                             StrokeKind::Inside,
                         );
                         fg.text(
@@ -650,7 +646,7 @@ fn render_cards(
                             Align2::CENTER_CENTER,
                             label,
                             theme::semibold(13.0),
-                            theme::TEXT_PRIMARY,
+                            theme::text_primary(),
                         );
                     }
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
@@ -678,7 +674,7 @@ fn render_cards(
                     ui.label(
                         RichText::new(&*t!("detected_ssh_heading"))
                             .font(theme::semibold(13.0))
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::text_muted()),
                     );
                     if ui.small_button(&*t!("import_all")).clicked() {
                         *action = HostGridAction::ImportSshConfig;
@@ -724,7 +720,7 @@ fn render_cards(
                         tile.center(),
                         fill::HARD_DRIVES,
                         18.0,
-                        theme::TEXT_MUTED,
+                        theme::text_muted(),
                         IconStyle::Fill,
                     );
 
@@ -756,7 +752,7 @@ fn render_cards(
                         if imp_resp.hovered() {
                             Color32::WHITE
                         } else {
-                            theme::TEXT_PRIMARY
+                            theme::text_primary()
                         },
                     );
                     if imp_resp.clicked() {
@@ -768,16 +764,16 @@ fn render_cards(
                     let label = painter.layout(
                         host.label.clone(),
                         theme::semibold(14.0),
-                        theme::TEXT_MUTED,
+                        theme::text_muted(),
                         max_w,
                     );
-                    painter.galley(pos2(tx, rect.center().y - 18.0), label, theme::TEXT_MUTED);
+                    painter.galley(pos2(tx, rect.center().y - 18.0), label, theme::text_muted());
                     painter.text(
                         pos2(tx, rect.center().y + 10.0),
                         Align2::LEFT_CENTER,
                         format!("ssh, {}@{}", host.username, host.hostname),
                         theme::regular(11.5),
-                        theme::TEXT_PLACEHOLDER,
+                        theme::text_placeholder(),
                     );
                 }
             }
@@ -904,7 +900,7 @@ pub fn render_host_grid(
         ui.ctx(),
         "sort_mode_popover",
         sort_btn_rect,
-        204.0,
+        232.0,
         sort_menu_open,
         &[
             MenuEntry::item(

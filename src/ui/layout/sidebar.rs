@@ -83,7 +83,11 @@ pub fn render_sidebar(ui: &mut Ui, active: &mut NavSection, _lang: Language) {
             pos2(rect.left() + 24.0, cy),
             glyph,
             16.0,
-            theme::ICON_DARK,
+            if selected {
+                theme::accent()
+            } else {
+                theme::icon()
+            },
             *style,
         );
         painter.text(
@@ -91,7 +95,7 @@ pub fn render_sidebar(ui: &mut Ui, active: &mut NavSection, _lang: Language) {
             Align2::LEFT_CENTER,
             label,
             theme::medium(13.0),
-            theme::TEXT_SIDEBAR,
+            theme::text_sidebar(),
         );
         if resp.clicked() {
             *active = *section;
@@ -101,6 +105,6 @@ pub fn render_sidebar(ui: &mut Ui, active: &mut NavSection, _lang: Language) {
     painter.vline(
         rect.right() - 0.5,
         rect.y_range(),
-        Stroke::new(1.0_f32, theme::SEPARATOR),
+        Stroke::new(1.0_f32, theme::separator()),
     );
 }

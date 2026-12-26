@@ -7,22 +7,18 @@ use super::state::{
 use crate::i18n::Language;
 use crate::ui::media::icons::{self, IconStyle, regular};
 use crate::ui::theme;
-use egui::{Align2, Color32, CornerRadius, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Align2, CornerRadius, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
 use rust_i18n::t;
 
 const ITEM_H: f32 = 34.0;
 const MENU_W: f32 = 236.0;
 
 fn paint_menu_card(p: &egui::Painter, rect: Rect) {
-    p.rect_filled(
-        rect,
-        CornerRadius::same(10),
-        Color32::from_rgb(0xE8, 0xED, 0xEF),
-    );
+    p.rect_filled(rect, CornerRadius::same(10), theme::popover_bg());
     p.rect_stroke(
         rect,
         CornerRadius::same(10),
-        Stroke::new(1.0, theme::SEPARATOR),
+        Stroke::new(1.0, theme::separator()),
         egui::StrokeKind::Inside,
     );
 }
@@ -55,11 +51,11 @@ fn draw_menu_item(
         p.rect_filled(item_rect, CornerRadius::same(6), theme::shade(16));
     }
     let color = if !enabled {
-        theme::TEXT_DISABLED
+        theme::text_disabled()
     } else if danger {
-        theme::DANGER
+        theme::danger()
     } else {
-        theme::TEXT_PRIMARY
+        theme::text_primary()
     };
     let icon = match id_suffix {
         "open" => regular::FOLDER_SIMPLE,

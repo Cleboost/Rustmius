@@ -1,6 +1,8 @@
 //! Local filesystem operations for SFTP browser panels.
 
-use super::{FileEntry, format_perms, parse_id_name_map};
+use super::FileEntry;
+#[cfg(unix)]
+use super::{format_perms, parse_id_name_map};
 use anyhow::Result;
 use chrono::{DateTime, Local};
 use std::collections::HashMap;

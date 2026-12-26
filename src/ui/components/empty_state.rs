@@ -15,7 +15,7 @@ pub fn empty_state(ui: &mut Ui, glyph: &str, style: IconStyle, title: &str, subt
         badge_rect.center(),
         glyph,
         22.0,
-        theme::ICON_DARK,
+        theme::icon(),
         style,
     );
     ui.painter().text(
@@ -23,7 +23,7 @@ pub fn empty_state(ui: &mut Ui, glyph: &str, style: IconStyle, title: &str, subt
         Align2::CENTER_CENTER,
         title,
         theme::semibold(15.0),
-        theme::TEXT_SIDEBAR,
+        theme::text_sidebar(),
     );
     if !subtitle.is_empty() {
         ui.painter().text(
@@ -31,7 +31,7 @@ pub fn empty_state(ui: &mut Ui, glyph: &str, style: IconStyle, title: &str, subt
             Align2::CENTER_CENTER,
             subtitle,
             theme::regular(12.5),
-            theme::TEXT_MUTED,
+            theme::text_muted(),
         );
     }
 }

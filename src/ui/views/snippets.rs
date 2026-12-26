@@ -1,7 +1,9 @@
 //! Snippets: saved commands that can be inserted into, or run in, an open session.
 
 use crate::storage::snippet::Snippet;
-use crate::ui::components::button::{ButtonVariant, button, button_enabled};
+use crate::ui::components::button::{
+    ButtonVariant, ROW_ACTIONS_W, button, button_enabled, row_icon_actions,
+};
 use crate::ui::components::card::section_card;
 use crate::ui::components::empty_state::empty_state;
 use crate::ui::components::input::TextField;
@@ -75,7 +77,7 @@ pub fn render_snippets_view(
                 ui.label(
                     RichText::new(&*t!("nav_snippets"))
                         .font(theme::semibold(18.0))
-                        .color(theme::TEXT_PRIMARY),
+                        .color(theme::text_primary()),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let size = vec2(110.0, 30.0);
@@ -93,6 +95,7 @@ pub fn render_snippets_view(
                     .leading_icon(regular::SEARCH)
                     .width(260.0)
                     .show(ui);
+                ui.spacing_mut().interact_size.y = 34.0;
                 let selected = sessions
                     .iter()
                     .find(|s| Some(s.0) == state.target)
@@ -108,7 +111,7 @@ pub fn render_snippets_view(
             });
             if let Some(error) = &state.error {
                 ui.add_space(6.0);
-                ui.label(RichText::new(error).size(12.0).color(theme::DANGER));
+                ui.label(RichText::new(error).size(12.0).color(theme::danger()));
             }
             ui.add_space(12.0);
             egui::ScrollArea::vertical()
@@ -143,41 +146,46 @@ fn render_snippet(
     action: &mut Option<SnippetAction>,
 ) {
     section_card(ui, None, |ui| {
-        ui.label(
-            RichText::new(&snippet.label)
-                .font(theme::semibold(13.5))
-                .color(theme::TEXT_PRIMARY),
-        );
-        ui.label(
-            RichText::new(&snippet.command)
-                .monospace()
-                .size(12.0)
-                .color(theme::TEXT_MUTED),
-        );
-        ui.add_space(6.0);
         ui.horizontal(|ui| {
-            let size = vec2(0.0, 28.0);
-            let can_send = target.is_some();
-            for (label, variant, run) in [
-                (t!("snip_insert"), ButtonVariant::Secondary, false),
-                (t!("snip_run"), ButtonVariant::Primary, true),
-            ] {
-                if button_enabled(ui, can_send, &label, variant, size).clicked()
-                    && let Some(tab) = target
-                {
-                    *action = Some(SnippetAction::Send {
-                        snippet: snippet.id,
-                        tab,
-                        run,
-                    });
+            ui.vertical(|ui| {
+                ui.set_width((ui.available_width() - ROW_ACTIONS_W).max(120.0));
+                ui.spacing_mut().item_spacing.y = 4.0;
+                ui.label(
+                    RichText::new(&snippet.label)
+                        .font(theme::semibold(13.5))
+                        .color(theme::text_primary()),
+                );
+                ui.label(
+                    RichText::new(&snippet.command)
+                        .monospace()
+                        .size(12.0)
+                        .color(theme::text_muted()),
+                );
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let (edit, delete) = row_icon_actions(ui);
+                if delete {
+                    *action = Some(SnippetAction::Delete(snippet.id));
                 }
-            }
-            if button(ui, &t!("ctx_edit"), ButtonVariant::Secondary, size).clicked() {
-                *form = Some(SnippetForm::from_snippet(snippet));
-            }
-            if button(ui, &t!("ctx_delete"), ButtonVariant::DangerSubtle, size).clicked() {
-                *action = Some(SnippetAction::Delete(snippet.id));
-            }
+                if edit {
+                    *form = Some(SnippetForm::from_snippet(snippet));
+                }
+                for (label, variant, run) in [
+                    (t!("snip_run"), ButtonVariant::Primary, true),
+                    (t!("snip_insert"), ButtonVariant::Secondary, false),
+                ] {
+                    if button_enabled(ui, target.is_some(), &label, variant, vec2(0.0, 28.0))
+                        .clicked()
+                        && let Some(tab) = target
+                    {
+                        *action = Some(SnippetAction::Send {
+                            snippet: snippet.id,
+                            tab,
+                            run,
+                        });
+                    }
+                }
+            });
         });
     });
 }
@@ -227,8 +235,10 @@ mod tests {
 
     #[test]
     fn form_needs_a_command_and_defaults_the_label() {
-        let mut form = SnippetForm::default();
-        form.command = " \n".into();
+        let mut form = SnippetForm {
+            command: " \n".into(),
+            ..Default::default()
+        };
         assert!(form.to_snippet().is_none());
         form.command = "df -h\nuptime\n\n".into();
         let snippet = form.to_snippet().unwrap();

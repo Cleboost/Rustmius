@@ -1,9 +1,13 @@
 //! Termius-style Settings modal (General + Terminal + Sync Vault).
 
+mod term_themes;
+
 use crate::i18n::Language;
 use crate::storage::gist_sync::SyncConfig;
-use crate::storage::store::AppSettings;
+use crate::storage::store::{AppSettings, AppTheme};
 use crate::ui::components::popover::{MenuEntry, MenuIcon, render_popover_menu};
+use crate::ui::components::segmented::segmented_control;
+use crate::ui::components::setting_row::setting_row;
 use crate::ui::media::avatar;
 use crate::ui::media::icons::{self, IconStyle, bold, fill, regular};
 use crate::ui::theme;
@@ -77,7 +81,7 @@ pub(crate) fn _unused_placeholder() {}
 
 fn settings_card(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui)) {
     egui::Frame::NONE
-        .fill(theme::light(110))
+        .fill(theme::modal_surface_elevated())
         .stroke(Stroke::new(1.0_f32, theme::shade(14)))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::same(16))
@@ -122,11 +126,7 @@ pub fn render_settings_modal(
         .show(ctx, |ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(modal_w, modal_h), Sense::hover());
             let painter = ui.painter();
-            painter.rect_filled(
-                rect,
-                CornerRadius::same(12),
-                Color32::from_rgb(0xE8, 0xED, 0xEF),
-            );
+            painter.rect_filled(rect, CornerRadius::same(12), theme::modal_bg());
             painter.rect_stroke(
                 rect,
                 CornerRadius::same(12),
@@ -140,14 +140,14 @@ pub fn render_settings_modal(
             painter.hline(
                 header.x_range(),
                 header.bottom(),
-                Stroke::new(1.0_f32, theme::SEPARATOR),
+                Stroke::new(1.0_f32, theme::separator()),
             );
             painter.text(
                 pos2(header.left() + 20.0, header.center().y),
                 Align2::LEFT_CENTER,
                 &*t!("settings_title"),
                 theme::semibold(14.5),
-                theme::TEXT_PRIMARY,
+                theme::text_primary(),
             );
 
             let close_r = Rect::from_center_size(
@@ -169,7 +169,7 @@ pub fn render_settings_modal(
                 close_r.center(),
                 regular::X,
                 14.0,
-                theme::TEXT_MUTED,
+                theme::text_muted(),
                 IconStyle::Regular,
             );
             if close_resp.clicked() {
@@ -195,7 +195,7 @@ pub fn render_settings_modal(
             painter.vline(
                 side_rect.right(),
                 side_rect.y_range(),
-                Stroke::new(1.0_f32, theme::SEPARATOR),
+                Stroke::new(1.0_f32, theme::separator()),
             );
 
             let tabs = [
@@ -245,7 +245,7 @@ pub fn render_settings_modal(
                     pos2(item.left() + 18.0, item.center().y),
                     glyph,
                     15.0,
-                    theme::ICON_DARK,
+                    theme::icon(),
                     *style,
                 );
                 painter.text(
@@ -253,7 +253,7 @@ pub fn render_settings_modal(
                     Align2::LEFT_CENTER,
                     *label,
                     theme::medium(13.5),
-                    theme::TEXT_PRIMARY,
+                    theme::text_primary(),
                 );
                 if *t == SettingsTab::SyncVault && sync_cfg.is_some() {
                     painter.circle_filled(
@@ -283,14 +283,14 @@ pub fn render_settings_modal(
                 Align2::LEFT_CENTER,
                 &*t!("settings_version"),
                 theme::regular(12.0),
-                theme::TEXT_MUTED,
+                theme::text_muted(),
             );
             painter.text(
                 pos2(side_rect.right() - 18.0, side_rect.bottom() - 22.0),
                 Align2::RIGHT_CENTER,
                 env!("CARGO_PKG_VERSION"),
                 theme::regular(12.0),
-                theme::TEXT_MUTED,
+                theme::text_muted(),
             );
 
             // Right content
@@ -303,18 +303,35 @@ pub fn render_settings_modal(
                     let mut lang_anchor: Option<Rect> = None;
                     egui::ScrollArea::vertical().show(&mut content_ui, |ui| {
                         settings_card(ui, |ui| {
+                            let desc = t!("general_theme_desc");
+                            setting_row(ui, &t!("general_theme_title"), Some(&*desc), |ui| {
+                                // Listed backwards: the row lays its control out right to left.
+                                settings_changed |= segmented_control(
+                                    ui,
+                                    &mut settings.theme,
+                                    &[
+                                        (AppTheme::Dark, &*t!("theme_dark")),
+                                        (AppTheme::Light, &*t!("theme_light")),
+                                        (AppTheme::System, &*t!("theme_system")),
+                                    ],
+                                    64.0,
+                                );
+                            });
+                        });
+                        ui.add_space(6.0);
+                        settings_card(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.vertical(|ui| {
                                     ui.spacing_mut().item_spacing.y = 2.0;
                                     ui.label(
                                         RichText::new(&*t!("general_language_title"))
                                             .font(theme::semibold(13.5))
-                                            .color(theme::TEXT_PRIMARY),
+                                            .color(theme::text_primary()),
                                     );
                                     ui.label(
                                         RichText::new(&*t!("general_language_desc"))
                                             .font(theme::regular(12.0))
-                                            .color(theme::TEXT_MUTED),
+                                            .color(theme::text_muted()),
                                     );
                                 });
 
@@ -346,7 +363,7 @@ pub fn render_settings_modal(
                                             Align2::LEFT_CENTER,
                                             settings.language.label(),
                                             theme::medium(13.0),
-                                            theme::TEXT_PRIMARY,
+                                            theme::text_primary(),
                                         );
                                         icons::paint(
                                             ui.painter(),
@@ -356,7 +373,7 @@ pub fn render_settings_modal(
                                             ),
                                             bold::CARET_DOWN,
                                             11.0,
-                                            theme::TEXT_MUTED,
+                                            theme::text_muted(),
                                             IconStyle::Bold,
                                         );
                                         if sel_resp.clicked() {
@@ -416,7 +433,7 @@ pub fn render_settings_modal(
                             ui.label(
                                 RichText::new(&*t!("term_settings_title"))
                                     .font(theme::semibold(14.0))
-                                    .color(theme::TEXT_PRIMARY),
+                                    .color(theme::text_primary()),
                             );
                             ui.add_space(14.0);
 
@@ -424,7 +441,7 @@ pub fn render_settings_modal(
                                 ui.label(
                                     RichText::new(&*t!("term_copy_on_select"))
                                         .font(theme::regular(13.0))
-                                        .color(theme::TEXT_PRIMARY),
+                                        .color(theme::text_primary()),
                                 );
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
@@ -445,7 +462,7 @@ pub fn render_settings_modal(
                                 ui.label(
                                     RichText::new(&*t!("term_bright_bold"))
                                         .font(theme::regular(13.0))
-                                        .color(theme::TEXT_PRIMARY),
+                                        .color(theme::text_primary()),
                                 );
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
@@ -460,16 +477,13 @@ pub fn render_settings_modal(
                                     },
                                 );
                             });
-                        });
+                            ui.add_space(10.0);
 
-                        ui.add_space(14.0);
-
-                        settings_card(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.label(
                                     RichText::new(&*t!("term_text_size"))
                                         .font(theme::regular(13.0))
-                                        .color(theme::TEXT_PRIMARY),
+                                        .color(theme::text_primary()),
                                 );
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
@@ -488,7 +502,7 @@ pub fn render_settings_modal(
                                         ui.label(
                                             RichText::new(format!("{}", settings.text_size as i32))
                                                 .font(theme::medium(13.0))
-                                                .color(theme::TEXT_PRIMARY),
+                                                .color(theme::text_primary()),
                                         );
                                         let minus_btn =
                                             egui::Button::new("-").min_size(vec2(28.0, 28.0));
@@ -505,6 +519,24 @@ pub fn render_settings_modal(
                                 );
                             });
                         });
+
+                        ui.add_space(14.0);
+
+                        settings_card(ui, |ui| {
+                            ui.label(
+                                RichText::new(&*t!("term_theme_title"))
+                                    .font(theme::semibold(14.0))
+                                    .color(theme::text_primary()),
+                            );
+                            ui.label(
+                                RichText::new(&*t!("term_theme_desc"))
+                                    .font(theme::regular(12.0))
+                                    .color(theme::text_muted()),
+                            );
+                            ui.add_space(8.0);
+                            settings_changed |=
+                                term_themes::theme_grid(ui, &mut settings.terminal_theme);
+                        });
                     });
                 }
                 SettingsTab::SyncVault => {
@@ -518,13 +550,13 @@ pub fn render_settings_modal(
                             ui.label(
                                 RichText::new(&*t!("mp_title"))
                                     .font(theme::semibold(14.0))
-                                    .color(theme::TEXT_PRIMARY),
+                                    .color(theme::text_primary()),
                             );
                             ui.add_space(6.0);
                             ui.label(
                                 RichText::new(&*t!("mp_settings_desc"))
                                     .font(theme::regular(12.5))
-                                    .color(theme::TEXT_MUTED),
+                                    .color(theme::text_muted()),
                             );
                             ui.add_space(14.0);
 
@@ -538,7 +570,7 @@ pub fn render_settings_modal(
                                 ui.label(
                                     RichText::new(&*t!("mp_settings_nickname"))
                                         .font(theme::regular(13.0))
-                                        .color(theme::TEXT_PRIMARY),
+                                        .color(theme::text_primary()),
                                 );
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
@@ -582,7 +614,7 @@ pub fn render_settings_modal(
                                 ui.label(
                                     RichText::new(&*t!("mp_settings_github_avatar"))
                                         .font(theme::regular(13.0))
-                                        .color(theme::TEXT_PRIMARY),
+                                        .color(theme::text_primary()),
                                 );
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
@@ -677,18 +709,15 @@ fn styled_secret_field(
     let w = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
 
-    ui.painter().rect_filled(
-        rect,
-        CornerRadius::same(8),
-        Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 200),
-    );
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(8), theme::input_bg());
 
     icons::paint(
         ui.painter(),
         pos2(rect.left() + 15.0, rect.center().y),
         leading_icon,
         14.5,
-        theme::TEXT_MUTED,
+        theme::text_muted(),
         IconStyle::Regular,
     );
 
@@ -709,11 +738,11 @@ fn styled_secret_field(
             .frame(egui::Frame::NONE)
             .margin(Margin::ZERO)
             .font(font.clone())
-            .text_color(theme::TEXT_PRIMARY)
+            .text_color(theme::text_primary())
             .desired_width(edit_w)
             .hint_text(
                 RichText::new(hint)
-                    .color(theme::TEXT_PLACEHOLDER)
+                    .color(theme::text_placeholder())
                     .font(font),
             ),
     );
@@ -738,7 +767,7 @@ fn styled_secret_field(
             eye_r.center(),
             glyph,
             14.5,
-            theme::TEXT_MUTED,
+            theme::text_muted(),
             IconStyle::Regular,
         );
         if eye_resp.clicked() {
@@ -747,7 +776,7 @@ fn styled_secret_field(
     }
 
     let stroke = if resp.has_focus() {
-        Stroke::new(1.5_f32, theme::FOCUS_RING)
+        Stroke::new(1.5_f32, theme::focus_ring())
     } else {
         Stroke::new(1.0_f32, theme::shade(24))
     };
@@ -763,13 +792,13 @@ fn choice_card(ui: &mut Ui, accent: Color32, glyph: &str, title: &str, subtitle:
     let painter = ui.painter();
 
     let bg = if resp.hovered() {
-        Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 235)
+        theme::card_hover()
     } else {
-        Color32::from_rgba_unmultiplied(0xF8, 0xFA, 0xFB, 210)
+        theme::card()
     };
     painter.rect_filled(rect, CornerRadius::same(10), bg);
     let border = if resp.hovered() {
-        Stroke::new(1.2_f32, theme::ACCENT_BLUE)
+        Stroke::new(1.2_f32, theme::accent())
     } else {
         Stroke::new(1.0_f32, theme::shade(16))
     };
@@ -795,14 +824,14 @@ fn choice_card(ui: &mut Ui, accent: Color32, glyph: &str, title: &str, subtitle:
         Align2::LEFT_CENTER,
         title,
         theme::semibold(14.0),
-        theme::TEXT_PRIMARY,
+        theme::text_primary(),
     );
     painter.text(
         pos2(tx, rect.center().y + 10.0),
         Align2::LEFT_CENTER,
         subtitle,
         theme::regular(12.0),
-        theme::TEXT_MUTED,
+        theme::text_muted(),
     );
 
     resp.clicked()
@@ -836,12 +865,12 @@ fn render_sync_vault_tab(
                     ui.label(
                         RichText::new(&*t!("sync_active_title"))
                             .font(theme::semibold(14.5))
-                            .color(theme::TEXT_PRIMARY),
+                            .color(theme::text_primary()),
                     );
                     ui.label(
                         RichText::new(&*t!("sync_active_desc"))
                             .font(theme::regular(12.0))
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::text_muted()),
                     );
                 });
             });
@@ -851,13 +880,13 @@ fn render_sync_vault_tab(
                 ui.label(
                     RichText::new(format!("Gist ID : {}", cfg.gist_id))
                         .font(theme::regular(12.0))
-                        .color(theme::TEXT_MUTED),
+                        .color(theme::text_muted()),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let open_btn = egui::Button::new(
                         RichText::new(&*t!("sync_open_github"))
                             .font(theme::medium(12.0))
-                            .color(theme::ACCENT_BLUE),
+                            .color(theme::accent()),
                     )
                     .fill(Color32::TRANSPARENT)
                     .stroke(Stroke::NONE);
@@ -881,7 +910,7 @@ fn render_sync_vault_tab(
             ui.label(
                 RichText::new(format!("{} : {last}", &*t!("sync_last_sync")))
                     .font(theme::regular(12.0))
-                    .color(theme::TEXT_MUTED),
+                    .color(theme::text_muted()),
             );
 
             ui.add_space(14.0);
@@ -889,7 +918,7 @@ fn render_sync_vault_tab(
                 ui.label(
                     RichText::new(&*t!("sync_auto"))
                         .font(theme::regular(13.0))
-                        .color(theme::TEXT_PRIMARY),
+                        .color(theme::text_primary()),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let mut auto = cfg.auto_sync;
@@ -904,7 +933,7 @@ fn render_sync_vault_tab(
                 ui.label(
                     RichText::new(&*t!("sync_auto_unlock"))
                         .font(theme::regular(13.0))
-                        .color(theme::TEXT_PRIMARY),
+                        .color(theme::text_primary()),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let mut unlock = auto_unlock;
@@ -916,11 +945,11 @@ fn render_sync_vault_tab(
 
             if let Some(status) = &state.sync_status {
                 ui.add_space(8.0);
-                ui.label(RichText::new(status).color(theme::ACCENT_BLUE).size(12.5));
+                ui.label(RichText::new(status).color(theme::accent()).size(12.5));
             }
             if let Some(err) = &state.sync_error {
                 ui.add_space(8.0);
-                ui.label(RichText::new(err).color(theme::DANGER).size(12.5));
+                ui.label(RichText::new(err).color(theme::danger()).size(12.5));
             }
 
             ui.add_space(16.0);
@@ -949,7 +978,7 @@ fn render_sync_vault_tab(
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let disc_btn = egui::Button::new(
                         RichText::new(&*t!("sync_disconnect"))
-                            .color(theme::DANGER)
+                            .color(theme::danger())
                             .font(theme::medium(13.0)),
                     )
                     .fill(theme::shade(16))
@@ -988,12 +1017,12 @@ fn render_sync_vault_tab(
                     ui.label(
                         RichText::new(&*t!("sync_hero_title"))
                             .font(theme::semibold(16.0))
-                            .color(theme::TEXT_PRIMARY),
+                            .color(theme::text_primary()),
                     );
                     ui.label(
                         RichText::new(&*t!("sync_hero_desc"))
                             .font(theme::regular(12.5))
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::text_muted()),
                     );
                 });
             });
@@ -1002,7 +1031,7 @@ fn render_sync_vault_tab(
             ui.label(
                 RichText::new(&*t!("sync_question"))
                     .font(theme::semibold(13.5))
-                    .color(theme::TEXT_PRIMARY),
+                    .color(theme::text_primary()),
             );
             ui.add_space(10.0);
 
@@ -1068,12 +1097,12 @@ fn render_sync_vault_tab(
                         ui.label(
                             RichText::new(heading)
                                 .font(theme::semibold(14.5))
-                                .color(theme::TEXT_PRIMARY),
+                                .color(theme::text_primary()),
                         );
                         ui.label(
                             RichText::new(&*t!("sync_step_2"))
                                 .font(theme::regular(11.5))
-                                .color(theme::TEXT_MUTED),
+                                .color(theme::text_muted()),
                         );
                     });
                 });
@@ -1084,13 +1113,13 @@ fn render_sync_vault_tab(
                     ui.label(
                         RichText::new(&*t!("sync_token_label"))
                             .font(theme::medium(12.5))
-                            .color(theme::TEXT_PRIMARY),
+                            .color(theme::text_primary()),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let gen_btn = egui::Button::new(
                             RichText::new(&*t!("sync_generate_token"))
                                 .font(theme::semibold(11.5))
-                                .color(theme::ACCENT_BLUE),
+                                .color(theme::accent()),
                         )
                         .fill(theme::ACCENT_BLUE.linear_multiply(0.12))
                         .stroke(Stroke::new(
@@ -1123,7 +1152,7 @@ fn render_sync_vault_tab(
                 ui.label(
                     RichText::new(&*t!("sync_master_pass"))
                         .font(theme::medium(12.5))
-                        .color(theme::TEXT_PRIMARY),
+                        .color(theme::text_primary()),
                 );
                 ui.add_space(6.0);
                 styled_secret_field(
@@ -1151,11 +1180,11 @@ fn render_sync_vault_tab(
 
                 if let Some(status) = &state.sync_status {
                     ui.add_space(10.0);
-                    ui.label(RichText::new(status).color(theme::ACCENT_BLUE).size(12.5));
+                    ui.label(RichText::new(status).color(theme::accent()).size(12.5));
                 }
                 if let Some(err) = &state.sync_error {
                     ui.add_space(10.0);
-                    ui.label(RichText::new(err).color(theme::DANGER).size(12.5));
+                    ui.label(RichText::new(err).color(theme::danger()).size(12.5));
                 }
 
                 ui.add_space(16.0);
@@ -1163,7 +1192,7 @@ fn render_sync_vault_tab(
                     let back_btn = egui::Button::new(
                         RichText::new(&*t!("sync_back"))
                             .font(theme::medium(13.0))
-                            .color(theme::TEXT_PRIMARY),
+                            .color(theme::text_primary()),
                     )
                     .fill(theme::shade(16))
                     .corner_radius(CornerRadius::same(7))

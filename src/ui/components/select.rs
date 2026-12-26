@@ -26,14 +26,14 @@ pub fn select_trigger(ui: &mut Ui, size: Vec2, label: &str, open: &mut bool) -> 
         Align2::LEFT_CENTER,
         label,
         theme::medium(13.0),
-        theme::TEXT_PRIMARY,
+        theme::text_primary(),
     );
     icons::paint(
         ui.painter(),
         pos2(sel_rect.right() - 14.0, sel_rect.center().y + 0.5),
         bold::CARET_DOWN,
         11.0,
-        theme::TEXT_MUTED,
+        theme::text_muted(),
         IconStyle::Bold,
     );
     if sel_resp.clicked() {

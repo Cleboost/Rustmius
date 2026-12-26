@@ -18,7 +18,7 @@ pub fn segmented_control<T: Copy + PartialEq>(
             let btn = egui::Button::new(RichText::new(label).size(12.0).color(if active {
                 Color32::WHITE
             } else {
-                theme::TEXT_SIDEBAR
+                theme::text_sidebar()
             }))
             .fill(if active {
                 theme::ACCENT_BLUE

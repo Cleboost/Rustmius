@@ -8,6 +8,8 @@ use crate::ui::theme;
 use egui::{Align2, Color32, CornerRadius, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
 use rust_i18n::t;
 
+// Short-lived return value, at most one per frame.
+#[allow(clippy::large_enum_variant)]
 pub(super) enum PickerChoice {
     None,
     Local,
@@ -34,13 +36,13 @@ pub(super) fn render_host_picker(
         ui.label(
             egui::RichText::new(&*t!("sftp_select_host"))
                 .font(theme::semibold(17.0))
-                .color(theme::TEXT_PRIMARY),
+                .color(theme::text_primary()),
         );
         ui.add_space(4.0);
         ui.label(
             egui::RichText::new(&*t!("sftp_select_host_desc"))
                 .font(theme::regular(13.0))
-                .color(theme::TEXT_MUTED),
+                .color(theme::text_muted()),
         );
         ui.add_space(16.0);
 
@@ -66,7 +68,7 @@ pub(super) fn render_host_picker(
                 p.rect_stroke(
                     local_rect,
                     CornerRadius::same(8),
-                    Stroke::new(1.0, theme::SEPARATOR),
+                    Stroke::new(1.0, theme::separator()),
                     egui::StrokeKind::Inside,
                 );
                 let ltile = Rect::from_min_size(
@@ -91,14 +93,14 @@ pub(super) fn render_host_picker(
                     Align2::LEFT_CENTER,
                     &*t!("sftp_local"),
                     theme::semibold(13.5),
-                    theme::TEXT_PRIMARY,
+                    theme::text_primary(),
                 );
                 p.text(
                     pos2(ltile.right() + 12.0, local_rect.center().y + 9.0),
                     Align2::LEFT_CENTER,
                     &*t!("sftp_local_desc"),
                     theme::regular(12.0),
-                    theme::TEXT_MUTED,
+                    theme::text_muted(),
                 );
                 if local_resp.clicked() {
                     choice = PickerChoice::Local;
@@ -109,7 +111,7 @@ pub(super) fn render_host_picker(
                     ui.label(
                         egui::RichText::new(&*t!("sftp_no_hosts"))
                             .font(theme::regular(13.0))
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::text_muted()),
                     );
                     return;
                 }
@@ -132,7 +134,7 @@ pub(super) fn render_host_picker(
                     p.rect_stroke(
                         row_rect,
                         CornerRadius::same(8),
-                        Stroke::new(1.0, theme::SEPARATOR),
+                        Stroke::new(1.0, theme::separator()),
                         egui::StrokeKind::Inside,
                     );
 
@@ -152,14 +154,14 @@ pub(super) fn render_host_picker(
                         Align2::LEFT_CENTER,
                         title,
                         theme::semibold(13.5),
-                        theme::TEXT_PRIMARY,
+                        theme::text_primary(),
                     );
                     p.text(
                         pos2(tile.right() + 12.0, row_rect.center().y + 9.0),
                         Align2::LEFT_CENTER,
                         format!("{}@{}:{}", host.username, host.hostname, host.port),
                         theme::regular(12.0),
-                        theme::TEXT_MUTED,
+                        theme::text_muted(),
                     );
 
                     if resp.hovered() {
@@ -168,7 +170,7 @@ pub(super) fn render_host_picker(
                             pos2(row_rect.right() - 18.0, row_rect.center().y),
                             bold::CARET_DOWN,
                             13.0,
-                            theme::TEXT_MUTED,
+                            theme::text_muted(),
                             IconStyle::Bold,
                             -std::f32::consts::FRAC_PI_2,
                         );
@@ -203,13 +205,13 @@ pub(super) fn render_remote_error(
         ui.label(
             egui::RichText::new(format!("{} — {}", &*t!("sftp_error_prefix"), title))
                 .font(theme::semibold(15.0))
-                .color(theme::DANGER),
+                .color(theme::danger()),
         );
         ui.add_space(8.0);
         ui.label(
             egui::RichText::new(err)
                 .font(theme::regular(12.5))
-                .color(theme::TEXT_PRIMARY),
+                .color(theme::text_primary()),
         );
         ui.add_space(16.0);
         ui.horizontal(|ui| {

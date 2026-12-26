@@ -1,9 +1,10 @@
 use crate::core::ssh::SshCommand;
+use crate::core::term_theme::TermTheme;
 use crate::core::terminal::paste_bytes;
 use crate::core::terminal::{DetectedLink, TerminalState};
 use crate::i18n::Language;
 use crate::ui::media::icons::{self, IconStyle, regular};
-use crate::ui::theme;
+use crate::ui::theme::{self, hex};
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::vte::ansi::{Color as AnsiColor, NamedColor};
 use egui::{
@@ -38,57 +39,19 @@ struct LinkHoverState {
     copied_at: Option<f64>,
 }
 
-fn ansi_to_color32(color: AnsiColor, is_fg: bool) -> Color32 {
+fn ansi_to_color32(theme: &TermTheme, color: AnsiColor, is_fg: bool) -> Color32 {
     match color {
         AnsiColor::Spec(rgb) => Color32::from_rgb(rgb.r, rgb.g, rgb.b),
-        AnsiColor::Named(named) => match named {
-            NamedColor::Black => Color32::from_rgb(0x14, 0x17, 0x1F),
-            NamedColor::Red => Color32::from_rgb(0xEF, 0x44, 0x44),
-            NamedColor::Green => Color32::from_rgb(0x00, 0xC4, 0x8C),
-            NamedColor::Yellow => Color32::from_rgb(0xF5, 0x9E, 0x0B),
-            NamedColor::Blue => Color32::from_rgb(0x3B, 0x82, 0xF6),
-            NamedColor::Magenta => Color32::from_rgb(0xA8, 0x55, 0xF7),
-            NamedColor::Cyan => Color32::from_rgb(0x06, 0xB6, 0xD4),
-            NamedColor::White => Color32::from_rgb(0xE6, 0xEA, 0xF2),
-            NamedColor::BrightBlack => Color32::from_rgb(0x64, 0x74, 0x8B),
-            NamedColor::BrightRed => Color32::from_rgb(0xF8, 0x71, 0x71),
-            NamedColor::BrightGreen => Color32::from_rgb(0x34, 0xD3, 0x99),
-            NamedColor::BrightYellow => Color32::from_rgb(0xFB, 0xBF, 0x24),
-            NamedColor::BrightBlue => Color32::from_rgb(0x60, 0xA5, 0xFA),
-            NamedColor::BrightMagenta => Color32::from_rgb(0xC0, 0x84, 0xFC),
-            NamedColor::BrightCyan => Color32::from_rgb(0x22, 0xD3, 0xEE),
-            NamedColor::BrightWhite => Color32::WHITE,
-            NamedColor::Foreground => theme::TERM_FG,
-            NamedColor::Background => theme::TERM_BG,
-            _ => {
-                if is_fg {
-                    theme::TERM_FG
-                } else {
-                    theme::TERM_BG
-                }
-            }
+        AnsiColor::Named(NamedColor::Foreground) => hex(theme.foreground),
+        AnsiColor::Named(NamedColor::Background) => hex(theme.background),
+        AnsiColor::Named(named) => match theme.ansi.get(named as usize) {
+            Some(&rgb) => hex(rgb),
+            None if is_fg => hex(theme.foreground),
+            None => hex(theme.background),
         },
         AnsiColor::Indexed(idx) => {
             if idx < 16 {
-                let named = match idx {
-                    0 => NamedColor::Black,
-                    1 => NamedColor::Red,
-                    2 => NamedColor::Green,
-                    3 => NamedColor::Yellow,
-                    4 => NamedColor::Blue,
-                    5 => NamedColor::Magenta,
-                    6 => NamedColor::Cyan,
-                    7 => NamedColor::White,
-                    8 => NamedColor::BrightBlack,
-                    9 => NamedColor::BrightRed,
-                    10 => NamedColor::BrightGreen,
-                    11 => NamedColor::BrightYellow,
-                    12 => NamedColor::BrightBlue,
-                    13 => NamedColor::BrightMagenta,
-                    14 => NamedColor::BrightCyan,
-                    _ => NamedColor::BrightWhite,
-                };
-                ansi_to_color32(AnsiColor::Named(named), is_fg)
+                hex(theme.ansi[usize::from(idx)])
             } else if idx < 232 {
                 let i = idx - 16;
                 let r = (i / 36) * 51;
@@ -158,6 +121,7 @@ pub fn render_terminal(
     ui: &mut Ui,
     terminal: &mut TerminalState,
     cmd_tx: &UnboundedSender<SshCommand>,
+    term_theme: &TermTheme,
     font_size: f32,
     copy_on_select: bool,
     bright_bold: bool,
@@ -222,7 +186,8 @@ pub fn render_terminal(
     }
 
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 0.0, theme::TERM_BG);
+    let background = hex(term_theme.background);
+    painter.rect_filled(rect, 0.0, background);
 
     let y_shift = if is_guest {
         let (_, visible_rows) = compute_grid_size(avail, cell_w, cell_h);
@@ -468,8 +433,8 @@ pub fn render_terminal(
         } else {
             indexed.fg
         };
-        let mut fg = ansi_to_color32(fg_ansi, true);
-        let mut bg = ansi_to_color32(indexed.bg, false);
+        let mut fg = ansi_to_color32(term_theme, fg_ansi, true);
+        let mut bg = ansi_to_color32(term_theme, indexed.bg, false);
         if indexed.flags.contains(Flags::INVERSE) {
             std::mem::swap(&mut fg, &mut bg);
         }
@@ -478,8 +443,8 @@ pub fn render_terminal(
             .map(|s| s.contains_cell(&indexed, cursor_point, content.cursor.shape))
             .unwrap_or(false);
         if is_selected {
-            painter.rect_filled(cell_rect, 0.0, theme::ACCENT_BLUE.linear_multiply(0.4));
-        } else if bg != theme::TERM_BG {
+            painter.rect_filled(cell_rect, 0.0, hex(term_theme.selection));
+        } else if bg != background {
             painter.rect_filled(cell_rect, 0.0, bg);
         }
 
@@ -510,7 +475,7 @@ pub fn render_terminal(
     if let Some(ref link) = link_state.active_link {
         let highlight_alpha = if ctrl_down { 0.14 } else { 0.06 };
         let underline_color = if ctrl_down {
-            theme::ACCENT_BLUE
+            theme::DARK_ACCENT
         } else {
             Color32::from_rgb(0x60, 0xA5, 0xFA).linear_multiply(0.9)
         };
@@ -530,7 +495,7 @@ pub fn render_terminal(
             painter.rect_filled(
                 seg_rect,
                 CornerRadius::same(2),
-                theme::ACCENT_BLUE.linear_multiply(highlight_alpha),
+                theme::DARK_ACCENT.linear_multiply(highlight_alpha),
             );
             painter.line_segment(
                 [pos2(x0, y1 - 1.5), pos2(x1, y1 - 1.5)],
@@ -545,7 +510,7 @@ pub fn render_terminal(
         let cx = origin.x + cursor_point.column.0 as f32 * cell_w;
         let cy = origin.y + cur_row as f32 * cell_h;
         let cur_rect = Rect::from_min_size(Pos2::new(cx, cy), Vec2::new(cell_w, cell_h));
-        painter.rect_filled(cur_rect, 0.0, theme::ACCENT_GREEN.linear_multiply(0.55));
+        painter.rect_filled(cur_rect, 0.0, hex(term_theme.cursor).linear_multiply(0.55));
     }
 
     // Keyboard & scroll input
@@ -737,9 +702,9 @@ pub fn render_terminal(
             Vec2::new(bar_w, thumb_h),
         );
         let color = if active {
-            Color32::from_white_alpha(150)
+            hex(term_theme.foreground).gamma_multiply(0.6)
         } else {
-            Color32::from_white_alpha(75)
+            hex(term_theme.foreground).gamma_multiply(0.3)
         };
         painter.rect_filled(thumb_rect, bar_w * 0.5, color);
     }
@@ -891,7 +856,7 @@ fn render_link_popover(
                 painter.rect_filled(
                     link_btn_rect,
                     CornerRadius::same(6),
-                    theme::ACCENT_BLUE.linear_multiply(0.18 * anim_t),
+                    theme::DARK_ACCENT.linear_multiply(0.18 * anim_t),
                 );
             }
 
@@ -901,7 +866,7 @@ fn render_link_popover(
                 globe_pos,
                 regular::GLOBE,
                 14.0,
-                theme::ACCENT_BLUE.gamma_multiply(anim_t),
+                theme::DARK_ACCENT.gamma_multiply(anim_t),
                 IconStyle::Regular,
             );
 
@@ -933,7 +898,7 @@ fn render_link_popover(
 
             // Subtle external-link arrow on the right of the link pill
             let ext_color = if link_resp.hovered() {
-                theme::ACCENT_BLUE.gamma_multiply(anim_t)
+                theme::DARK_ACCENT.gamma_multiply(anim_t)
             } else {
                 theme::TOPBAR_MUTED.gamma_multiply(0.75 * anim_t)
             };

@@ -3,7 +3,9 @@
 use crate::storage::Host;
 use crate::storage::forward::{ForwardKind, ForwardRule, is_loopback};
 use crate::ui::components::badge::pill_badge;
-use crate::ui::components::button::{ButtonVariant, button, button_enabled};
+use crate::ui::components::button::{
+    ButtonVariant, ROW_ACTIONS_W, button, button_enabled, row_icon_actions,
+};
 use crate::ui::components::card::section_card;
 use crate::ui::components::empty_state::empty_state;
 use crate::ui::components::input::TextField;
@@ -118,7 +120,7 @@ pub fn render_forwards_view(
                 ui.label(
                     RichText::new(&*t!("nav_port_forwarding"))
                         .font(theme::semibold(18.0))
-                        .color(theme::TEXT_PRIMARY),
+                        .color(theme::text_primary()),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let size = vec2(110.0, 30.0);
@@ -166,17 +168,18 @@ fn render_rule(
     section_card(ui, None, |ui| {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
+                ui.set_width((ui.available_width() - ROW_ACTIONS_W).max(120.0));
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(&rule.label)
                             .font(theme::semibold(13.5))
-                            .color(theme::TEXT_PRIMARY),
+                            .color(theme::text_primary()),
                     );
                     let (text, color) = match &status {
-                        None => (t!("fwd_stopped"), theme::TEXT_MUTED),
-                        Some(ForwardStatus::Starting) => (t!("fwd_starting"), theme::TEXT_MUTED),
-                        Some(ForwardStatus::Active) => (t!("fwd_active"), theme::ACCENT_BLUE),
-                        Some(ForwardStatus::Failed(_)) => (t!("fwd_failed"), theme::DANGER),
+                        None => (t!("fwd_stopped"), theme::text_muted()),
+                        Some(ForwardStatus::Starting) => (t!("fwd_starting"), theme::text_muted()),
+                        Some(ForwardStatus::Active) => (t!("fwd_active"), theme::accent()),
+                        Some(ForwardStatus::Failed(_)) => (t!("fwd_failed"), theme::danger()),
                     };
                     pill_badge(ui, &text, theme::shade(12), color);
                 });
@@ -185,18 +188,19 @@ fn render_rule(
                 ui.label(
                     RichText::new(format!("{host} · {}", rule.summary()))
                         .font(theme::regular(12.0))
-                        .color(theme::TEXT_MUTED),
+                        .color(theme::text_muted()),
                 );
                 if let Some(ForwardStatus::Failed(error)) = &status {
-                    ui.label(RichText::new(error).size(12.0).color(theme::DANGER));
+                    ui.label(RichText::new(error).size(12.0).color(theme::danger()));
                 }
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let size = vec2(0.0, 28.0);
-                if button(ui, &t!("ctx_delete"), ButtonVariant::DangerSubtle, size).clicked() {
+                let (edit, delete) = row_icon_actions(ui);
+                if delete {
                     *action = Some(ForwardAction::Delete(rule.id));
                 }
-                if button(ui, &t!("ctx_edit"), ButtonVariant::Secondary, size).clicked() {
+                if edit {
                     *action = Some(ForwardAction::Edit(rule.id));
                 }
                 let running = matches!(
@@ -219,7 +223,7 @@ fn address_row(ui: &mut Ui, id: &str, label: &str, host: &mut String, port: &mut
     ui.label(
         RichText::new(label)
             .font(theme::regular(12.0))
-            .color(theme::TEXT_MUTED),
+            .color(theme::text_muted()),
     );
     ui.horizontal(|ui| {
         TextField::new(&format!("{id}_host"), host)
@@ -260,7 +264,7 @@ fn render_form(
         ui.label(
             RichText::new(&*help)
                 .font(theme::regular(12.0))
-                .color(theme::TEXT_MUTED),
+                .color(theme::text_muted()),
         );
         ui.add_space(10.0);
         TextField::new("fwd_label", &mut form.label)
@@ -292,7 +296,7 @@ fn render_form(
             ui.label(
                 RichText::new(&*t!("fwd_exposed_warning"))
                     .size(12.0)
-                    .color(theme::DANGER),
+                    .color(theme::danger()),
             );
             ui.add_space(8.0);
         }

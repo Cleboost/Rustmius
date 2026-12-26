@@ -24,6 +24,7 @@ const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 12;
 const HEADER_LEN: usize = MAGIC.len() + 1 + SALT_LEN + NONCE_LEN;
 
+#[cfg(not(target_os = "android"))]
 const SERVICE: &str = "rustmius";
 const VAULT_KEY_ENTRY: &str = "local-vault-key";
 pub const SYNC_PASSWORD_ENTRY: &str = "sync-master-password";
@@ -81,6 +82,8 @@ pub struct VaultKey {
     salt: [u8; SALT_LEN],
 }
 
+// Built once per unlock and destructured right away, so boxing the vault gains nothing.
+#[allow(clippy::large_enum_variant)]
 pub enum OpenVault {
     Ready(Vault, VaultKey),
     /// `vault.enc` exists and is protected by a master password.

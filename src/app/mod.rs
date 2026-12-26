@@ -7,6 +7,7 @@ mod sync;
 
 use crate::core::serial::{SerialConfig, SerialEvent, SerialSession, spawn_serial_session};
 use crate::core::ssh::{SshCommand, SshEvent, SshSession, spawn_ssh_session};
+use crate::core::term_theme;
 use crate::core::terminal::{TermEvent, TerminalState};
 use crate::storage::gist_sync::{SyncConfig, load_sync_config};
 use crate::storage::jump::resolve_target;
@@ -248,12 +249,12 @@ fn resolve_startup_paths() -> anyhow::Result<(PathBuf, PathBuf, PathBuf)> {
 impl RustmiusApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> anyhow::Result<Self> {
         egui_extras::install_image_loaders(&cc.egui_ctx);
-        theme::apply_termius_theme(&cc.egui_ctx);
         let rt = Runtime::new().context("Failed to start Tokio runtime")?;
         crate::ui::media::avatar::store_runtime_handle(&cc.egui_ctx, rt.handle().clone());
         let (vault_path, sync_path, settings_path) = resolve_startup_paths()?;
         let mut app_settings = load_app_settings(&settings_path);
         crate::i18n::apply(app_settings.language);
+        theme::apply_termius_theme(&cc.egui_ctx, app_settings.theme);
         let mut sync_locked = sync_path.exists();
         let mut sync_cfg = None;
         let mut master_password = None;
@@ -1177,17 +1178,18 @@ fn placeholder(ui: &mut egui::Ui, text: &str) {
         Align2::CENTER_CENTER,
         text,
         theme::medium(14.0),
-        theme::TEXT_MUTED,
+        theme::text_muted(),
     );
 }
 
 impl eframe::App for RustmiusApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        theme::BG_BASE.to_normalized_gamma_f32()
+        theme::bg_base().to_normalized_gamma_f32()
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = &ui.ctx().clone();
+        theme::sync_app_theme(ctx, self.app_settings.theme);
         self.drain_ssh_events(ctx);
         self.drain_share_start_events(ctx);
         self.drain_sftp_events(ctx);
@@ -1588,6 +1590,7 @@ impl eframe::App for RustmiusApp {
                                     ui,
                                     &mut tab.terminal,
                                     cmd_tx,
+                                    term_theme::by_id(&self.app_settings.terminal_theme),
                                     self.app_settings.text_size,
                                     self.app_settings.copy_on_select,
                                     self.app_settings.bright_bold,

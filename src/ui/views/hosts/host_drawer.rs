@@ -216,7 +216,7 @@ pub fn render_host_panel(
                         ui.label(
                             RichText::new(&*t!("panel_ssh_on"))
                                 .font(theme::semibold(13.0))
-                                .color(theme::TEXT_PRIMARY),
+                                .color(theme::text_primary()),
                         );
                         TextField::new("panel_port", &mut state.port)
                             .width(64.0)
@@ -228,7 +228,7 @@ pub fn render_host_panel(
                             ui.label(
                                 RichText::new(&*t!("panel_port"))
                                     .font(theme::regular(13.0))
-                                    .color(theme::TEXT_MUTED),
+                                    .color(theme::text_muted()),
                             );
                         }
                     });
@@ -237,7 +237,7 @@ pub fn render_host_panel(
                         ui.label(
                             RichText::new(&*t!("panel_port_invalid"))
                                 .font(theme::regular(11.5))
-                                .color(theme::DANGER),
+                                .color(theme::danger()),
                         );
                     }
 
@@ -245,7 +245,7 @@ pub fn render_host_panel(
                     ui.label(
                         RichText::new(&*t!("panel_credentials"))
                             .font(theme::semibold(13.0))
-                            .color(theme::TEXT_PRIMARY),
+                            .color(theme::text_primary()),
                     );
                     ui.add_space(8.0);
 

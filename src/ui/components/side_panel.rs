@@ -59,7 +59,7 @@ pub fn render_side_panel(
     painter.vline(
         rect.left() + 0.5,
         rect.y_range(),
-        Stroke::new(1.0_f32, theme::SEPARATOR),
+        Stroke::new(1.0_f32, theme::separator()),
     );
 
     let inner = rect.shrink2(vec2(14.0, 12.0));
@@ -72,13 +72,13 @@ pub fn render_side_panel(
                 ui.label(
                     RichText::new(title)
                         .font(theme::semibold(15.0))
-                        .color(theme::TEXT_PRIMARY),
+                        .color(theme::text_primary()),
                 );
                 if let Some(sub) = subtitle {
                     ui.label(
                         RichText::new(sub)
                             .font(theme::regular(12.0))
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::text_muted()),
                     );
                 }
             });

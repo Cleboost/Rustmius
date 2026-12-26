@@ -32,7 +32,7 @@ pub struct ItemCardResponse {
 /// Framed translucent section card with an optional title heading.
 pub fn section_card(ui: &mut Ui, title: Option<&str>, add_contents: impl FnOnce(&mut Ui)) {
     egui::Frame::NONE
-        .fill(theme::light(105))
+        .fill(theme::card())
         .stroke(Stroke::new(1.0_f32, theme::shade(14)))
         .corner_radius(CornerRadius::same(theme::RADIUS_LG))
         .inner_margin(Margin::same(14))
@@ -42,7 +42,7 @@ pub fn section_card(ui: &mut Ui, title: Option<&str>, add_contents: impl FnOnce(
                 ui.label(
                     RichText::new(t)
                         .font(theme::semibold(13.0))
-                        .color(theme::TEXT_PRIMARY),
+                        .color(theme::text_primary()),
                 );
                 ui.add_space(6.0);
             }
@@ -60,13 +60,13 @@ pub fn choice_card(ui: &mut Ui, accent: Color32, glyph: &str, title: &str, subti
     let painter = ui.painter();
 
     let bg = if resp.hovered() {
-        Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 235)
+        theme::card_hover()
     } else {
-        Color32::from_rgba_unmultiplied(0xF8, 0xFA, 0xFB, 210)
+        theme::card()
     };
     painter.rect_filled(rect, CornerRadius::same(theme::RADIUS_LG), bg);
     let border = if resp.hovered() {
-        Stroke::new(1.2_f32, theme::ACCENT_BLUE)
+        Stroke::new(1.2_f32, theme::accent())
     } else {
         Stroke::new(1.0_f32, theme::shade(16))
     };
@@ -97,14 +97,14 @@ pub fn choice_card(ui: &mut Ui, accent: Color32, glyph: &str, title: &str, subti
         Align2::LEFT_CENTER,
         title,
         theme::semibold(14.0),
-        theme::TEXT_PRIMARY,
+        theme::text_primary(),
     );
     painter.text(
         pos2(tx, rect.center().y + 10.0),
         Align2::LEFT_CENTER,
         subtitle,
         theme::regular(12.0),
-        theme::TEXT_MUTED,
+        theme::text_muted(),
     );
 
     resp.clicked()
@@ -113,16 +113,16 @@ pub fn choice_card(ui: &mut Ui, accent: Color32, glyph: &str, title: &str, subti
 /// Paints the flat card surface modeled on SSH key cards (no drop shadow underneath).
 pub fn paint_card_frame(painter: &Painter, rect: Rect, hovered: bool, selected: bool) {
     let fill = if hovered {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 200)
+        theme::card_hover()
     } else {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 160)
+        theme::card()
     };
     let stroke = if selected {
-        Stroke::new(1.5_f32, theme::ACCENT_BLUE)
+        Stroke::new(1.5_f32, theme::accent())
     } else if hovered {
         Stroke::new(1.0_f32, theme::shade(36))
     } else {
-        Stroke::new(1.0_f32, theme::SEPARATOR)
+        Stroke::new(1.0_f32, theme::separator())
     };
     painter.rect(
         rect,
@@ -182,17 +182,20 @@ pub fn render_item_card(
     let label = ui.painter().layout(
         title.to_string(),
         theme::medium(13.0),
-        theme::TEXT_SIDEBAR,
+        theme::text_sidebar(),
         max_w,
     );
-    ui.painter()
-        .galley(pos2(tx, rect.center().y - 16.0), label, theme::TEXT_SIDEBAR);
+    ui.painter().galley(
+        pos2(tx, rect.center().y - 16.0),
+        label,
+        theme::text_sidebar(),
+    );
     ui.painter().text(
         pos2(tx, rect.center().y + 9.0),
         Align2::LEFT_CENTER,
         subtitle,
         theme::regular(11.5),
-        theme::TEXT_MUTED,
+        theme::text_muted(),
     );
 
     let actions = if show_edit {
@@ -283,7 +286,7 @@ pub fn render_card_actions(
             edit_rect.center(),
             fill::PENCIL_SIMPLE,
             15.0,
-            theme::ICON_DARK,
+            theme::icon(),
             IconStyle::Fill,
         );
 
@@ -301,9 +304,9 @@ pub fn render_card_actions(
                 regular::TRASH,
                 15.0,
                 if r.hovered() {
-                    theme::DANGER
+                    theme::danger()
                 } else {
-                    theme::ICON_DARK
+                    theme::icon()
                 },
                 IconStyle::Regular,
             );

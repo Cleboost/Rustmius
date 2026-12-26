@@ -93,7 +93,7 @@ impl<'a> TextField<'a> {
         let bg = if self.dark {
             theme::DARK_INPUT_BG
         } else {
-            theme::light(110)
+            theme::input_bg()
         };
         ui.painter()
             .rect_filled(rect, CornerRadius::same(self.corner_radius), bg);
@@ -101,7 +101,7 @@ impl<'a> TextField<'a> {
         let icon_color = if self.dark {
             theme::TOPBAR_MUTED
         } else {
-            theme::TEXT_MUTED
+            theme::text_muted()
         };
         let text_left = if let Some(glyph) = self.leading_icon {
             icons::paint(
@@ -132,15 +132,15 @@ impl<'a> TextField<'a> {
         let text_color = if self.dark {
             theme::TOPBAR_TEXT
         } else {
-            theme::TEXT_PRIMARY
+            theme::text_primary()
         };
         let hint_color = if self.dark {
             Color32::from_rgb(0x8E, 0x94, 0xA6)
         } else {
-            theme::TEXT_PLACEHOLDER
+            theme::text_placeholder()
         };
 
-        let resp = ui.put(
+        let resp = ui.place(
             edit_rect,
             TextEdit::singleline(self.text)
                 .id_salt(self.id)
@@ -157,17 +157,18 @@ impl<'a> TextField<'a> {
             resp.request_focus();
         }
         if self.auto_focus {
-            let init_id = resp.id.with("tf_initial_focus");
-            let did_focus = ui.data_mut(|d| {
-                let already = d.get_temp::<bool>(init_id).unwrap_or(false);
-                if !already {
-                    d.insert_temp(init_id, true);
-                }
-                already
-            });
-            if !did_focus {
+            // Focus once each time the field appears. The first pass of a dialog only measures it
+            // and drops the focus, so keep asking until it is really there.
+            let state_id = resp.id.with("tf_initial_focus");
+            let pass = ui.ctx().cumulative_pass_nr();
+            let seen = ui.data(|d| d.get_temp::<(u64, bool)>(state_id));
+            let done = seen.is_some_and(|(last, done)| done && pass <= last + 1);
+            // Read before asking: only focus that survived a pass counts.
+            let focused = done || resp.has_focus();
+            if !focused {
                 resp.request_focus();
             }
+            ui.data_mut(|d| d.insert_temp(state_id, (pass, focused)));
         }
 
         if let Some(show) = self.secret
@@ -208,9 +209,9 @@ impl<'a> TextField<'a> {
         }
 
         let stroke = if self.invalid {
-            Stroke::new(1.2, theme::DANGER)
+            Stroke::new(1.2, theme::danger())
         } else if resp.has_focus() {
-            Stroke::new(1.2, theme::FOCUS_RING)
+            Stroke::new(1.2, theme::focus_ring())
         } else if self.dark {
             Stroke::new(1.0, theme::DARK_INPUT_BORDER)
         } else {
@@ -249,11 +250,11 @@ pub fn single_line_raw_input(
             .frame(egui::Frame::NONE)
             .margin(Margin::ZERO)
             .font(font.clone())
-            .text_color(theme::TEXT_PRIMARY)
+            .text_color(theme::text_primary())
             .desired_width(rect.width())
             .hint_text(
                 RichText::new(hint)
-                    .color(theme::TEXT_PLACEHOLDER)
+                    .color(theme::text_placeholder())
                     .font(font),
             ),
     )

@@ -116,7 +116,7 @@ pub fn render_serial_panel(ui: &mut Ui, state: &mut SerialModalState) -> SerialM
                                     ui.label(
                                         RichText::new(t!("serial_no_ports"))
                                             .font(theme::regular(12.0))
-                                            .color(theme::TEXT_MUTED),
+                                            .color(theme::text_muted()),
                                     );
                                 }
                                 for p in &state.ports {
@@ -147,7 +147,7 @@ pub fn render_serial_panel(ui: &mut Ui, state: &mut SerialModalState) -> SerialM
                     ui.label(
                         RichText::new(t!("serial_baud_rate"))
                             .font(theme::semibold(12.0))
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::text_muted()),
                     );
                     let selected_label = if state.use_custom_baud {
                         t!("serial_custom_baud").to_string()
@@ -261,7 +261,7 @@ pub fn render_serial_panel(ui: &mut Ui, state: &mut SerialModalState) -> SerialM
                     ui.label(
                         RichText::new(err)
                             .font(theme::regular(12.0))
-                            .color(theme::DANGER),
+                            .color(theme::danger()),
                     );
                 }
 

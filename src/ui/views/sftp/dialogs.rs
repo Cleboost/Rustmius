@@ -45,8 +45,8 @@ pub(super) fn render_action_dialog(
         .order(egui::Order::Foreground)
         .frame(
             egui::Frame::NONE
-                .fill(Color32::from_rgb(0xE8, 0xED, 0xEF))
-                .stroke(Stroke::new(1.0, theme::SEPARATOR))
+                .fill(theme::modal_bg())
+                .stroke(Stroke::new(1.0, theme::separator()))
                 .corner_radius(CornerRadius::same(12))
                 .inner_margin(egui::Margin::same(20)),
         )
@@ -70,14 +70,14 @@ pub(super) fn render_action_dialog(
                     ui.painter().rect_stroke(
                         resp.rect,
                         CornerRadius::same(6),
-                        Stroke::new(1.2, theme::DANGER),
+                        Stroke::new(1.2, theme::danger()),
                         egui::StrokeKind::Inside,
                     );
                     ui.add_space(4.0);
                     ui.label(
                         egui::RichText::new("Required")
                             .font(theme::regular(11.0))
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::text_muted()),
                     );
                 }
                 resp.request_focus();
@@ -88,7 +88,7 @@ pub(super) fn render_action_dialog(
                         egui::RichText::new(&*t!("sftp_dlg_confirm")).color(if valid {
                             Color32::WHITE
                         } else {
-                            theme::TEXT_DISABLED
+                            theme::text_disabled()
                         }),
                     )
                     .fill(if valid {
@@ -127,7 +127,7 @@ pub(super) fn render_action_dialog(
                         egui::RichText::new(&*t!("sftp_dlg_confirm")).color(if valid {
                             Color32::WHITE
                         } else {
-                            theme::TEXT_DISABLED
+                            theme::text_disabled()
                         }),
                     )
                     .fill(if valid {
@@ -160,7 +160,7 @@ pub(super) fn render_action_dialog(
                     ui.label(
                         egui::RichText::new(items[0].name.as_str())
                             .font(theme::regular(13.0))
-                            .color(theme::TEXT_PRIMARY),
+                            .color(theme::text_primary()),
                     );
                 } else {
                     egui::ScrollArea::vertical()
@@ -171,7 +171,7 @@ pub(super) fn render_action_dialog(
                                 ui.label(
                                     egui::RichText::new(format!("• {}", item.name))
                                         .font(theme::regular(13.0))
-                                        .color(theme::TEXT_PRIMARY),
+                                        .color(theme::text_primary()),
                                 );
                             }
                         });
@@ -214,7 +214,7 @@ pub(super) fn render_action_dialog(
                 ui.label(
                     egui::RichText::new(parent_path.as_str())
                         .font(theme::regular(12.5))
-                        .color(theme::TEXT_MUTED),
+                        .color(theme::text_muted()),
                 );
                 ui.add_space(10.0);
 
@@ -226,7 +226,7 @@ pub(super) fn render_action_dialog(
                     Align2::LEFT_CENTER,
                     "File Access",
                     theme::semibold(12.5),
-                    theme::TEXT_PRIMARY,
+                    theme::text_primary(),
                 );
                 let col_r = hdr_row.right() - 138.0;
                 let col_w = hdr_row.right() - 82.0;
@@ -237,7 +237,7 @@ pub(super) fn render_action_dialog(
                         Align2::CENTER_CENTER,
                         lbl,
                         theme::semibold(12.5),
-                        theme::TEXT_PRIMARY,
+                        theme::text_primary(),
                     );
                 }
 
@@ -252,14 +252,14 @@ pub(super) fn render_action_dialog(
                     let rp = ui.painter();
                     rp.line_segment(
                         [row_rect.left_bottom(), row_rect.right_bottom()],
-                        Stroke::new(1.0, theme::SEPARATOR),
+                        Stroke::new(1.0, theme::separator()),
                     );
                     rp.text(
                         pos2(row_rect.left(), row_rect.center().y),
                         Align2::LEFT_CENTER,
                         role,
                         theme::regular(13.0),
-                        theme::TEXT_MUTED,
+                        theme::text_muted(),
                     );
                     for (c_idx, (cx, bit)) in [(col_r, r_bit), (col_w, w_bit), (col_x, x_bit)]
                         .into_iter()
@@ -280,7 +280,7 @@ pub(super) fn render_action_dialog(
                 ui.label(
                     egui::RichText::new("Ownership")
                         .font(theme::semibold(12.5))
-                        .color(theme::TEXT_PRIMARY),
+                        .color(theme::text_primary()),
                 );
                 ui.add_space(4.0);
                 for (lbl, val) in [("User", owner.as_str()), ("Group", group.as_str())] {
@@ -289,21 +289,21 @@ pub(super) fn render_action_dialog(
                     let rp = ui.painter();
                     rp.line_segment(
                         [r.left_bottom(), r.right_bottom()],
-                        Stroke::new(1.0, theme::SEPARATOR),
+                        Stroke::new(1.0, theme::separator()),
                     );
                     rp.text(
                         pos2(r.left(), r.center().y),
                         Align2::LEFT_CENTER,
                         lbl,
                         theme::regular(13.0),
-                        theme::TEXT_MUTED,
+                        theme::text_muted(),
                     );
                     rp.text(
                         pos2(r.right(), r.center().y),
                         Align2::RIGHT_CENTER,
                         val,
                         theme::regular(13.0),
-                        theme::TEXT_MUTED,
+                        theme::text_muted(),
                     );
                 }
 
@@ -341,7 +341,7 @@ pub(super) fn render_action_dialog(
                         &*t!("sftp_exists_body_2")
                     ))
                     .font(theme::regular(13.0))
-                    .color(theme::TEXT_PRIMARY),
+                    .color(theme::text_primary()),
                 );
                 ui.add_space(18.0);
                 ui.horizontal(|ui| {
@@ -423,7 +423,7 @@ pub(super) fn render_action_dialog(
                         &*t!("sftp_reupload_body")
                     ))
                     .font(theme::regular(13.0))
-                    .color(theme::TEXT_PRIMARY),
+                    .color(theme::text_primary()),
                 );
                 ui.add_space(18.0);
                 ui.horizontal(|ui| {

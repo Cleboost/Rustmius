@@ -29,9 +29,9 @@ fn card(ui: &mut Ui, card_h: f32, contents: impl FnOnce(&mut Ui)) {
         card_rect,
         CornerRadius::same(theme::RADIUS_MODAL),
         Color32::from_rgba_unmultiplied(
-            theme::MODAL_SURFACE_ELEVATED.r(),
-            theme::MODAL_SURFACE_ELEVATED.g(),
-            theme::MODAL_SURFACE_ELEVATED.b(),
+            theme::modal_surface_elevated().r(),
+            theme::modal_surface_elevated().g(),
+            theme::modal_surface_elevated().b(),
             235,
         ),
     );
@@ -50,13 +50,13 @@ fn heading(ui: &mut Ui, title: &str, desc: &str) {
     ui.label(
         RichText::new(title)
             .font(theme::semibold(17.0))
-            .color(theme::TEXT_PRIMARY),
+            .color(theme::text_primary()),
     );
     ui.add_space(6.0);
     ui.label(
         RichText::new(desc)
             .font(theme::regular(12.5))
-            .color(theme::TEXT_MUTED),
+            .color(theme::text_muted()),
     );
     ui.add_space(18.0);
 }
@@ -100,7 +100,7 @@ pub fn render_unlock_screen(
 
         if let Some(err) = error {
             ui.add_space(8.0);
-            ui.label(RichText::new(err).color(theme::DANGER).size(12.5));
+            ui.label(RichText::new(err).color(theme::danger()).size(12.5));
         }
 
         ui.add_space(16.0);
@@ -126,7 +126,7 @@ pub fn render_vault_error(ui: &mut Ui, error: &str, confirm_reset: bool) -> Vaul
         egui::ScrollArea::vertical()
             .max_height(70.0)
             .show(ui, |ui| {
-                ui.label(RichText::new(error).color(theme::DANGER).size(12.5));
+                ui.label(RichText::new(error).color(theme::danger()).size(12.5));
             });
         ui.add_space(16.0);
         let size = vec2(ui.available_width(), 38.0);

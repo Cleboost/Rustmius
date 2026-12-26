@@ -154,6 +154,12 @@ impl TerminalState {
         self.term.selection = Some(Selection::new(SelectionType::Simple, point, Side::Left));
     }
 
+    /// Selects the word at a visible cell. Extending it later keeps whole words.
+    pub fn select_word(&mut self, col: usize, row: usize) {
+        let point = self.screen_to_point(col, row.min(self.rows.saturating_sub(1)));
+        self.term.selection = Some(Selection::new(SelectionType::Semantic, point, Side::Left));
+    }
+
     pub fn update_selection(&mut self, col: usize, row: usize) {
         let point = self.screen_to_point(col, row);
         if let Some(ref mut sel) = self.term.selection {

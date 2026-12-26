@@ -2,6 +2,7 @@
 
 use crate::core::ssh::{CredentialKind, CredentialPrompt};
 use crate::ui::components::modal::{PromptResult, show_prompt_dialog};
+use rust_i18n::t;
 
 /// Renders the credential prompt dialog.
 /// Returns `Some(Some(secret))` on submit, `Some(None)` on cancel, or `None` while still open.
@@ -12,8 +13,8 @@ pub fn render_credential_modal(
     show_secret: &mut bool,
 ) -> Option<Option<String>> {
     let title = match &prompt.kind {
-        CredentialKind::Password => "SSH Password Required",
-        CredentialKind::KeyPassphrase { .. } => "Private Key Passphrase",
+        CredentialKind::Password => t!("credential_password"),
+        CredentialKind::KeyPassphrase { .. } => t!("credential_passphrase"),
     };
     let subtitle = match &prompt.kind {
         CredentialKind::Password => format!("{}@{}", prompt.username, prompt.host),
@@ -25,12 +26,12 @@ pub fn render_credential_modal(
     match show_prompt_dialog(
         ctx,
         "credential_prompt_modal",
-        title,
+        &title,
         Some(&subtitle),
         input,
         "",
-        "Connect",
-        "Cancel",
+        &t!("connect"),
+        &t!("host_delete_cancel"),
         Some(show_secret),
         false,
     ) {

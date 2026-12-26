@@ -1,10 +1,12 @@
 //! Reusable button and icon-button primitives.
 
-use crate::ui::media::icons::{self, IconStyle};
+use crate::ui::media::icons::{self, IconStyle, regular};
 use crate::ui::theme;
 use egui::{
     Color32, CornerRadius, CursorIcon, Painter, Rect, Response, RichText, Sense, Stroke, Ui, Vec2,
+    vec2,
 };
+use rust_i18n::t;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonVariant {
@@ -42,14 +44,14 @@ pub fn button_enabled(
             if enabled {
                 Color32::WHITE
             } else {
-                theme::TEXT_DISABLED
+                theme::text_disabled()
             },
             theme::semibold(13.0),
         ),
         ButtonVariant::Secondary => (
             theme::shade(18),
             Stroke::NONE,
-            theme::TEXT_PRIMARY,
+            theme::text_primary(),
             theme::semibold(13.0),
         ),
         ButtonVariant::Danger => (
@@ -62,26 +64,26 @@ pub fn button_enabled(
             if enabled {
                 Color32::WHITE
             } else {
-                theme::TEXT_DISABLED
+                theme::text_disabled()
             },
             theme::semibold(13.0),
         ),
         ButtonVariant::DangerSubtle => (
             Color32::from_rgba_unmultiplied(0xEF, 0x44, 0x44, 18),
             Stroke::new(1.0, Color32::from_rgba_unmultiplied(0xEF, 0x44, 0x44, 55)),
-            theme::DANGER,
+            theme::danger(),
             theme::medium(12.0),
         ),
         ButtonVariant::Ghost => (
             Color32::TRANSPARENT,
             Stroke::NONE,
-            theme::TEXT_MUTED,
+            theme::text_muted(),
             theme::medium(12.5),
         ),
         ButtonVariant::Link => (
             Color32::TRANSPARENT,
             Stroke::NONE,
-            theme::ACCENT_BLUE,
+            theme::accent(),
             theme::medium(12.0),
         ),
         ButtonVariant::DarkSecondary => (
@@ -143,9 +145,9 @@ pub fn icon_button(
             .rect_filled(rect, CornerRadius::same(theme::RADIUS_SM), bg);
     }
     let fg = if danger_hover && resp.hovered() {
-        theme::DANGER
+        theme::danger()
     } else {
-        theme::ICON_DARK
+        theme::icon()
     };
     icons::paint(ui.painter(), rect.center(), glyph, icon_size, fg, style);
     resp
@@ -168,7 +170,7 @@ pub fn icon_button_at(
     let mut color = if dark {
         theme::TOPBAR_ICON
     } else {
-        theme::ICON_DARK
+        theme::icon()
     };
     if resp.hovered() || active {
         if resp.hovered() {
@@ -188,4 +190,19 @@ pub fn icon_button_at(
     }
     icons::paint(painter, rect.center(), glyph, icon_size, color, style);
     resp
+}
+
+/// Width a list row keeps free for its trailing buttons.
+pub const ROW_ACTIONS_W: f32 = 270.0;
+
+/// Trailing edit and delete icons of a list row, laid out right to left.
+/// Returns `(edit_clicked, delete_clicked)`.
+pub fn row_icon_actions(ui: &mut Ui) -> (bool, bool) {
+    let size = vec2(28.0, 28.0);
+    let mut icon = |glyph, tip: &str, danger| {
+        icon_button(ui, glyph, IconStyle::Regular, 15.0, size, Some(tip), danger).clicked()
+    };
+    let delete = icon(regular::TRASH, &t!("ctx_delete"), true);
+    let edit = icon(regular::PENCIL_SIMPLE, &t!("ctx_edit"), false);
+    (edit, delete)
 }

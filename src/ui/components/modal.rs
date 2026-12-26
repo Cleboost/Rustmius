@@ -98,18 +98,18 @@ pub fn show_modal(
     let modal_w = (screen.width() - 64.0).min(config.width);
     let (bg, border, hdr_bg, hdr_text, sep) = match (config.tone, config.header_style) {
         (ModalTone::Light, ModalHeaderStyle::Standard) => (
-            theme::MODAL_BG,
+            theme::modal_bg(),
             theme::shade(24),
-            theme::MODAL_BG,
-            theme::TEXT_PRIMARY,
-            theme::SEPARATOR,
+            theme::modal_bg(),
+            theme::text_primary(),
+            theme::separator(),
         ),
         (ModalTone::Light, ModalHeaderStyle::DarkBar) => (
-            theme::MODAL_BG,
+            theme::modal_bg(),
             theme::shade(24),
             theme::TOPBAR_LEFT,
             theme::TOPBAR_TEXT,
-            theme::SEPARATOR,
+            theme::separator(),
         ),
         (ModalTone::Dark, _) => (
             theme::DARK_SURFACE,
@@ -247,7 +247,7 @@ pub fn show_confirm_dialog(
         ui.label(
             RichText::new(message)
                 .font(theme::regular(13.0))
-                .color(theme::TEXT_SIDEBAR),
+                .color(theme::text_sidebar()),
         );
         ui.add_space(16.0);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -298,7 +298,7 @@ pub fn show_prompt_dialog(
             ui.label(
                 RichText::new(sub)
                     .font(theme::regular(12.5))
-                    .color(theme::TEXT_MUTED),
+                    .color(theme::text_muted()),
             );
             ui.add_space(10.0);
         }

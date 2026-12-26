@@ -223,6 +223,7 @@ pub fn expand_tilde(path: &str) -> PathBuf {
     PathBuf::from(path)
 }
 
+#[cfg(unix)]
 async fn try_agent_auth<S>(
     session: &mut Handle<ClientHandler>,
     username: &str,

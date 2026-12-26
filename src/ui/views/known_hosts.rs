@@ -25,21 +25,21 @@ pub fn render_known_hosts_view(
                 ui.label(
                     RichText::new(&*t!("nav_known_hosts"))
                         .font(theme::semibold(18.0))
-                        .color(theme::TEXT_PRIMARY),
+                        .color(theme::text_primary()),
                 );
                 ui.add_space(6.0);
                 pill_badge(
                     ui,
                     &combined.len().to_string(),
                     theme::shade(14),
-                    theme::TEXT_MUTED,
+                    theme::text_muted(),
                 );
             });
             ui.add_space(4.0);
             ui.label(
                 RichText::new(&*t!("kh_subtitle"))
                     .font(theme::regular(12.5))
-                    .color(theme::TEXT_MUTED),
+                    .color(theme::text_muted()),
             );
             ui.add_space(16.0);
 
@@ -82,14 +82,14 @@ pub fn render_known_hosts_view(
                                         ui.label(
                                             RichText::new(host_label)
                                                 .font(theme::semibold(13.5))
-                                                .color(theme::TEXT_PRIMARY),
+                                                .color(theme::text_primary()),
                                         );
                                         ui.add_space(4.0);
                                         pill_badge(
                                             ui,
                                             &entry.algorithm,
                                             theme::shade(12),
-                                            theme::TEXT_MUTED,
+                                            theme::text_muted(),
                                         );
                                         let (src_text, src_bg, src_fg) = if *in_vault {
                                             (
@@ -97,13 +97,13 @@ pub fn render_known_hosts_view(
                                                 Color32::from_rgba_unmultiplied(
                                                     0x24, 0x96, 0xEE, 28,
                                                 ),
-                                                theme::ACCENT_BLUE,
+                                                theme::accent(),
                                             )
                                         } else {
                                             (
                                                 &*t!("kh_source_os"),
                                                 theme::shade(10),
-                                                theme::TEXT_MUTED,
+                                                theme::text_muted(),
                                             )
                                         };
                                         pill_badge(ui, src_text, src_bg, src_fg);
@@ -113,7 +113,7 @@ pub fn render_known_hosts_view(
                                         RichText::new(&entry.fingerprint_sha256)
                                             .monospace()
                                             .size(11.5)
-                                            .color(theme::TEXT_MUTED),
+                                            .color(theme::text_muted()),
                                     );
                                 });
 

@@ -46,7 +46,7 @@ pub fn render_connecting_screen(
         Align2::LEFT_CENTER,
         label,
         theme::semibold(15.0),
-        theme::TEXT_PRIMARY,
+        theme::text_primary(),
     );
     let subtitle = if is_guest {
         t!("mp_shared_terminal").into_owned()
@@ -58,7 +58,7 @@ pub fn render_connecting_screen(
         Align2::LEFT_CENTER,
         subtitle,
         theme::regular(12.5),
-        theme::TEXT_MUTED,
+        theme::text_muted(),
     );
 
     let logs_label = if show_logs {
@@ -69,7 +69,7 @@ pub fn render_connecting_screen(
     let logs_galley = painter.layout_no_wrap(
         logs_label.to_string(),
         theme::semibold(13.0),
-        theme::TEXT_PRIMARY,
+        theme::text_primary(),
     );
     let logs_btn_w = (logs_galley.size().x + 28.0).max(102.0);
     let logs_btn = Rect::from_min_size(
@@ -98,7 +98,7 @@ pub fn render_connecting_screen(
         Align2::CENTER_CENTER,
         &*logs_label,
         theme::semibold(13.0),
-        theme::TEXT_PRIMARY,
+        theme::text_primary(),
     );
     if lresp.clicked() {
         action = ConnectingAction::ToggleLogs;
@@ -130,7 +130,7 @@ pub fn render_connecting_screen(
     }
     painter.add(egui::Shape::line(
         arc_pts,
-        Stroke::new(3.0_f32, theme::ACCENT_BLUE),
+        Stroke::new(3.0_f32, theme::accent()),
     ));
     ui.ctx().request_repaint();
 
@@ -170,7 +170,7 @@ pub fn render_connecting_screen(
         Align2::CENTER_CENTER,
         &*t!("close"),
         theme::semibold(13.0),
-        theme::TEXT_PRIMARY,
+        theme::text_primary(),
     );
     if cresp.clicked() {
         action = ConnectingAction::Close;

@@ -11,6 +11,15 @@ python3 -m venv /tmp/termius-venv
 /tmp/termius-venv/bin/python tools/termius/export.py ~/termius.json
 ```
 
+On Windows, close Termius first and use PowerShell. Python 3.12 avoids building a dependency that has
+no package for newer versions; [uv](https://docs.astral.sh/uv/) downloads it if needed:
+
+```powershell
+uv venv --python 3.12 $env:TEMP\termius-venv
+uv pip install --python $env:TEMP\termius-venv\Scripts\python.exe "git+https://github.com/y01and3/termius-export@deeb98bbaa42726feedc5d271353f49a4886f97e"
+& $env:TEMP\termius-venv\Scripts\python.exe tools\termius\export.py $HOME\termius.json
+```
+
 On Linux, `secret-tool` (package `libsecret-tools` or `libsecret`) is also needed.
 
 Then, in Rustmius: **New host ▾ → Import from Termius or CSV**, and enter `~/termius.json`.

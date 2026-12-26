@@ -45,10 +45,21 @@ pub enum HostSortMode {
     OldestFirst,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum AppTheme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
     pub language: Language,
+    pub theme: AppTheme,
+    /// A [`crate::core::term_theme::TermTheme`] id. Unknown ids are kept and shown as the default.
+    pub terminal_theme: String,
     pub text_size: f32,
     pub copy_on_select: bool,
     pub bright_bold: bool,
@@ -68,6 +79,8 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             language: Language::En,
+            theme: AppTheme::System,
+            terminal_theme: crate::core::term_theme::DEFAULT_ID.to_string(),
             text_size: 14.0,
             copy_on_select: false,
             bright_bold: false,
@@ -572,6 +585,8 @@ mod tests {
         assert_eq!(loaded.text_size, 15.0);
         assert!(loaded.copy_on_select);
         assert_eq!(loaded.host_sort_mode, HostSortMode::Custom);
+        assert_eq!(loaded.theme, AppTheme::System);
+        assert_eq!(loaded.terminal_theme, crate::core::term_theme::DEFAULT_ID);
 
         let _ = fs::remove_dir_all(&dir);
     }
