@@ -5,7 +5,6 @@ use super::{FileEntry, format_perms, parse_id_name_map};
 use crate::core::ssh::{
     SshEvent, connect_authenticated, detect_remote_os, should_detect_remote_os,
 };
-use crate::storage::Host;
 use crate::storage::jump::ConnectTarget;
 use crate::storage::known_hosts::KnownHostEntry;
 use anyhow::Result;

@@ -207,6 +207,11 @@ pub fn load_os_known_hosts() -> Vec<KnownHostEntry> {
         return Vec::new();
     };
 
+    parse_known_hosts(&content)
+}
+
+/// Parses plain entries, skipping hashed ones and `@revoked` / `@cert-authority` lines.
+pub fn parse_known_hosts(content: &str) -> Vec<KnownHostEntry> {
     let mut entries = Vec::new();
     for line in content.lines() {
         let trimmed = line.trim();

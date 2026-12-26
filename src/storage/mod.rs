@@ -8,6 +8,7 @@ pub mod local_vault;
 pub mod snippet;
 pub mod ssh_config;
 pub mod store;
+pub mod termius_import;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -160,6 +161,9 @@ pub struct Vault {
     pub snippets: Vec<snippet::Snippet>,
     #[serde(default)]
     pub deleted_snippets: HashMap<Uuid, DateTime<Utc>>,
+    /// Fields written by newer versions, kept so that syncing does not erase them.
+    #[serde(flatten)]
+    pub unknown: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Vault {

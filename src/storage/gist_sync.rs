@@ -228,6 +228,12 @@ pub fn merge_vaults(local: &Vault, remote: &Vault) -> Vault {
             (s.id, s.updated_at)
         }),
         deleted_snippets,
+        unknown: {
+            // This version cannot merge them, so the copy already synced wins.
+            let mut unknown = local.unknown.clone();
+            unknown.extend(remote.unknown.clone());
+            unknown
+        },
     }
 }
 
@@ -510,6 +516,17 @@ mod tests {
         assert_eq!(merged.hosts.len(), 2);
         let found = merged.hosts.iter().find(|h| h.id == h1_id).unwrap();
         assert_eq!(found.hostname, "2.2.2.2");
+    }
+
+    #[test]
+    fn fields_from_newer_versions_survive_a_sync() {
+        let mut json = serde_json::to_value(Vault::new()).unwrap();
+        json["future"] = serde_json::json!([1, 2]);
+        let remote: Vault = serde_json::from_value(json).unwrap();
+        let merged = merge_vaults(&Vault::new(), &remote);
+        let saved = serde_json::to_value(&merged).unwrap();
+        assert_eq!(saved["future"], serde_json::json!([1, 2]));
+        assert!(saved.get("unknown").is_none());
     }
 
     #[test]

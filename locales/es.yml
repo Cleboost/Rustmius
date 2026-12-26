@@ -301,6 +301,7 @@ snip_command_hint: "Comando"
 snip_multiline_error: "Esta sesión ejecutaría cada línea al insertarla. Usa Ejecutar si es lo que quieres."
 
 # CSV import
-import_csv: "Importar desde CSV"
-csv_desc: "Ruta de un CSV con las columnas de la plantilla de importación de Termius. Bórralo después si contiene contraseñas."
+import_csv: "Importar desde Termius o CSV"
+csv_desc: "Ruta del archivo creado por tools/termius/export.py, o de un CSV con las columnas de la plantilla de Termius. Bórralo después: puede contener contraseñas."
 csv_result: "Agregados: %{added}. Ya guardados: %{duplicates}. Omitidos: %{skipped}."
+termius_result: "Hosts: %{hosts}. Llaves: %{keys}. Túneles: %{forwards}. Snippets: %{snippets}. Hosts conocidos: %{known_hosts}. Ya guardados: %{duplicates}. Omitidos: %{skipped}."

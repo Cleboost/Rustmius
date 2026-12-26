@@ -11,7 +11,7 @@ use crate::core::terminal::{TermEvent, TerminalState};
 use crate::storage::gist_sync::{SyncConfig, load_sync_config};
 use crate::storage::jump::resolve_target;
 use crate::storage::known_hosts::KnownHostEntry;
-use crate::storage::local_vault::{self, OpenVault, OsKeyring, VaultKey};
+use crate::storage::local_vault::{self, OsKeyring, VaultKey};
 use crate::storage::ssh_config::{find_unimported_ssh_hosts, import_ssh_config_into_vault};
 use crate::storage::store::{
     AppSettings, default_settings_path, default_sync_config_path, default_vault_path,
@@ -203,6 +203,32 @@ pub struct RustmiusApp {
         Uuid,
         anyhow::Result<crate::core::multiplayer::ShareHost>,
     )>,
+}
+
+/// Imports a Termius export (JSON) or a CSV file, returning a summary for the user.
+fn import_hosts_file(vault: &mut Vault, data: &[u8]) -> anyhow::Result<String> {
+    if data.trim_ascii_start().starts_with(b"{") {
+        let r = crate::storage::termius_import::import_termius(vault, data)?;
+        return Ok(t!(
+            "termius_result",
+            hosts = r.hosts,
+            keys = r.keys,
+            forwards = r.forwards,
+            snippets = r.snippets,
+            known_hosts = r.known_hosts,
+            duplicates = r.duplicates,
+            skipped = r.skipped
+        )
+        .into_owned());
+    }
+    let r = crate::storage::csv_import::import_csv(vault, data)?;
+    Ok(t!(
+        "csv_result",
+        added = r.added,
+        duplicates = r.duplicates,
+        skipped = r.skipped
+    )
+    .into_owned())
 }
 
 fn resolve_startup_paths() -> anyhow::Result<(PathBuf, PathBuf, PathBuf)> {
@@ -569,7 +595,7 @@ impl RustmiusApp {
             &t!("import_csv"),
             Some(subtitle),
             &mut dialog.path,
-            "~/hosts.csv",
+            "~/termius.json",
             &t!("import_btn"),
             &t!("close"),
             None,
@@ -580,23 +606,14 @@ impl RustmiusApp {
             PromptResult::Cancel => self.csv_import = None,
             PromptResult::Submit => {
                 let path = crate::core::ssh::expand_tilde(dialog.path.trim());
+                let before = self.vault.clone();
                 let imported = std::fs::read(path)
                     .map_err(anyhow::Error::from)
-                    .and_then(|data| {
-                        crate::storage::csv_import::import_csv(&mut self.vault, &data)
-                    });
+                    .and_then(|data| import_hosts_file(&mut self.vault, &data));
                 match imported {
-                    Ok(result) => {
-                        dialog.message = Some(
-                            t!(
-                                "csv_result",
-                                added = result.added,
-                                duplicates = result.duplicates,
-                                skipped = result.skipped
-                            )
-                            .into_owned(),
-                        );
-                        if result.added > 0 {
+                    Ok(message) => {
+                        dialog.message = Some(message);
+                        if self.vault != before {
                             self.persist_vault(Some(ctx));
                             self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
                         }
