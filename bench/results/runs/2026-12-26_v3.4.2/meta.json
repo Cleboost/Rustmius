@@ -1,0 +1,16 @@
+{
+  "run_id": "2026-12-26_v3.4.2",
+  "date": "2026-12-26T22:35:51Z",
+  "git_commit": "90de03e",
+  "git_branch": "master",
+  "rustmius_version": "3.4.2",
+  "termius_version": "9.43.1",
+  "os": "NixOS 27.05 (Axolotl)",
+  "kernel": "7.3.9-xanmod1",
+  "cpu": "AMD Ryzen 7 5800H with Radeon Graphics",
+  "cores": 16,
+  "ram": "30Gi",
+  "display_server": "wayland",
+  "git_commit_full": "90de03e",
+  "release_tag": "v3.4.2"
+}
