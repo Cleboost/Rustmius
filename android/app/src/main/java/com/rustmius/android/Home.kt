@@ -42,13 +42,11 @@ fun Main(app: App) {
     val core by produceState<Result<Rustmius>?>(null, attempt) {
         value = withContext(Dispatchers.IO) { runCatching { app.core } }
     }
-    var current by remember { mutableStateOf<Connection?>(null) }
-    if (current !in app.connections) current = null
     core?.onSuccess { ready ->
-        when (val open = current) {
-            is TerminalTab -> TerminalScreen(app, ready, open, { current = it }) { current = null }
-            is FilesTab -> FilesScreen(app, open) { current = null }
-            else -> Home(app, ready) { current = it }
+        when (val open = app.current) {
+            is TerminalTab -> TerminalScreen(app, ready, open, { app.current = it }) { app.current = null }
+            is FilesTab -> FilesScreen(app, open) { app.current = null }
+            else -> Home(app, ready) { app.current = it }
         }
     }?.onFailure {
         Column(Modifier.safeDrawingPadding().padding(24.dp), Arrangement.spacedBy(16.dp)) {

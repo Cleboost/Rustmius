@@ -210,6 +210,31 @@ impl TerminalState {
         self.term.mode().contains(TermMode::APP_CURSOR)
     }
 
+    /// What a program that handles scrolling itself (tmux, vim, less...) expects for this many
+    /// lines, positive upwards. `None` means scrolling through our own history instead.
+    pub fn wheel_bytes(&self, lines: i32, col: usize, row: usize) -> Option<Vec<u8>> {
+        let up = lines > 0;
+        let step = if self.is_mouse_mode() {
+            encode_mouse_event(
+                if up { 64 } else { 65 },
+                col,
+                row,
+                true,
+                self.is_sgr_mouse(),
+            )
+        } else if self.is_alt_screen() {
+            let prefix = if self.is_app_cursor() {
+                "\x1bO"
+            } else {
+                "\x1b["
+            };
+            format!("{prefix}{}", if up { 'A' } else { 'B' }).into_bytes()
+        } else {
+            return None;
+        };
+        Some(step.repeat(lines.unsigned_abs().min(10) as usize))
+    }
+
     /// Detects a link (OSC 8 hyperlink or plain-text URL, including wrapped lines)
     /// at the given visible screen cell `(col, row)`.
     pub fn link_at(&self, col: usize, row: usize) -> Option<DetectedLink> {
@@ -484,9 +509,45 @@ mod paste_tests {
     }
 }
 
+pub fn encode_mouse_event(btn: u8, col: usize, row: usize, pressed: bool, sgr: bool) -> Vec<u8> {
+    let cx = col + 1;
+    let cy = row + 1;
+    if sgr {
+        let suffix = if pressed { 'M' } else { 'm' };
+        format!("\x1b[<{btn};{cx};{cy}{suffix}").into_bytes()
+    } else {
+        let b = if pressed { btn } else { 3 }.saturating_add(32);
+        let x = (cx.min(223) as u8).saturating_add(32);
+        let y = (cy.min(223) as u8).saturating_add(32);
+        vec![0x1b, b'[', b'M', b, x, y]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encodes_sgr_and_x10_mouse_events() {
+        assert_eq!(encode_mouse_event(64, 4, 9, true, true), b"\x1b[<64;5;10M");
+        assert_eq!(encode_mouse_event(0, 4, 9, false, true), b"\x1b[<0;5;10m");
+        assert_eq!(
+            encode_mouse_event(0, 0, 0, true, false),
+            vec![0x1b, b'[', b'M', 32, 33, 33]
+        );
+    }
+
+    #[test]
+    fn scrolling_reaches_programs_that_handle_it() {
+        let mut state = TerminalState::new(80, 10);
+        assert_eq!(state.wheel_bytes(3, 0, 0), None);
+        state.feed_bytes(b"\x1b[?1049h");
+        assert_eq!(state.wheel_bytes(2, 0, 0).unwrap(), b"\x1b[A\x1b[A");
+        state.feed_bytes(b"\x1b[?1h");
+        assert_eq!(state.wheel_bytes(-1, 0, 0).unwrap(), b"\x1bOB");
+        state.feed_bytes(b"\x1b[?1000h\x1b[?1006h");
+        assert_eq!(state.wheel_bytes(-1, 4, 9).unwrap(), b"\x1b[<65;5;10M");
+    }
 
     #[test]
     fn feeds_ansi_text() {

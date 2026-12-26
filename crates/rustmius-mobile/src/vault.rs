@@ -11,6 +11,7 @@ use rustmius_core::core::forward::spawn_forward;
 use rustmius_core::core::sftp::spawn_sftp_session;
 use rustmius_core::core::ssh::spawn_ssh_session;
 use rustmius_core::repaint::Repaint;
+use rustmius_core::storage::csv_import::import_csv;
 use rustmius_core::storage::forward::{ForwardKind, ForwardRule};
 use rustmius_core::storage::gist_sync::{
     create_vault_gist, decode_encrypted_vault, encode_encrypted_vault, find_existing_vault_gist,
@@ -21,6 +22,7 @@ use rustmius_core::storage::keychain::import_ssh_key_pem;
 use rustmius_core::storage::known_hosts::KnownHostEntry;
 use rustmius_core::storage::local_vault::{self, OpenVault, SecretStore, VaultKey};
 use rustmius_core::storage::store::validate_master_password;
+use rustmius_core::storage::termius_import::import_termius;
 use rustmius_core::storage::{AuthMethod, Host, Vault};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -117,6 +119,14 @@ pub struct TunnelItem {
     pub target_host: String,
     pub target_port: u16,
     pub summary: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ImportSummary {
+    pub hosts: u32,
+    pub keys: u32,
+    pub duplicates: u32,
+    pub skipped: u32,
 }
 
 struct Open {
@@ -321,6 +331,26 @@ impl Rustmius {
             }
             vault.keys.push(key);
             Ok(())
+        })?)
+    }
+
+    /// Adds what a Termius export (`tools/termius/export.py`) or a CSV file contains.
+    pub fn import_hosts(&self, data: Vec<u8>) -> Result<ImportSummary> {
+        let data = Zeroizing::new(data);
+        Ok(self.edit(|vault| {
+            let (hosts, keys, duplicates, skipped) = if data.trim_ascii_start().starts_with(b"{") {
+                let r = import_termius(vault, &data)?;
+                (r.hosts, r.keys, r.duplicates, r.skipped)
+            } else {
+                let r = import_csv(vault, &data)?;
+                (r.added, 0, r.duplicates, r.skipped)
+            };
+            Ok(ImportSummary {
+                hosts: hosts as u32,
+                keys: keys as u32,
+                duplicates: duplicates as u32,
+                skipped: skipped as u32,
+            })
         })?)
     }
 
@@ -614,6 +644,23 @@ mod tests {
         }
         // Another phone, without the key, cannot open it.
         assert!(Rustmius::open(path, Arc::new(Memory::default())).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn imports_a_termius_export_once() {
+        let dir = std::env::temp_dir().join(format!("rustmius-mobile-{}", Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.to_string_lossy().to_string();
+        let app = Rustmius::open(path, Arc::new(Memory::default())).unwrap();
+        let export = br#"{"format":"rustmius-termius","version":1,"keys":[],"forwards":[],
+            "snippets":[],"known_hosts":[],"hosts":[{"label":"web","address":"a.example",
+            "port":22,"username":"me","password":"pw","key":null}]}"#;
+        assert_eq!(app.import_hosts(export.to_vec()).unwrap().hosts, 1);
+        assert_eq!(app.import_hosts(export.to_vec()).unwrap().duplicates, 1);
+        assert_eq!(app.hosts().len(), 1);
+        assert!(app.hosts()[0].has_password);
+        assert!(app.import_hosts(b"{}".to_vec()).is_err());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

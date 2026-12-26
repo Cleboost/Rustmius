@@ -4,7 +4,10 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,6 +40,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.delay
 import uniffi.rustmius_mobile.*
 
 /** A small picture of a terminal, following its cursor. */
@@ -65,6 +69,7 @@ internal fun TerminalScreen(app: App, core: Rustmius, tab: TerminalTab, open: (C
     val theme = app.appearance.terminal
     var view by remember { mutableStateOf<TerminalView?>(null) }
     var selected by remember { mutableStateOf(false) }
+    var scrolled by remember { mutableStateOf(false) }
     var ctrl by remember { mutableStateOf(false) }
     var alt by remember { mutableStateOf(false) }
     var snippets by remember { mutableStateOf(false) }
@@ -76,6 +81,8 @@ internal fun TerminalScreen(app: App, core: Rustmius, tab: TerminalTab, open: (C
     }
     BackHandler(onBack = back)
     DisposableEffect(Unit) { onDispose { keyboard?.hide() } }
+    // New output over the selected text removes the selection: do not offer to copy nothing.
+    LaunchedEffect(version, selected) { if (selected && tab.session.selectedText() == null) view?.clearSelection() }
     // The whole screen takes the terminal's colours, whatever the app's theme.
     val background = Color(theme.background.toInt())
     val foreground = Color(theme.foreground.toInt())
@@ -109,21 +116,27 @@ internal fun TerminalScreen(app: App, core: Rustmius, tab: TerminalTab, open: (C
             if (state is SessionState.Connecting) LinearProgressIndicator(Modifier.fillMaxWidth(), trackColor = raised) else HorizontalDivider(color = raised)
             (state as? SessionState.Closed)?.error?.let { Problem(it, Modifier.padding(8.dp)) }
             key(tab) {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
                 AndroidView(
                     {
                         TerminalView(it, tab.session, app.appearance).apply {
                             onSelection = { on -> selected = on }
+                            onScrolled = { on -> scrolled = on }
                             view = this
                             post { showKeyboard() }
                         }
                     },
-                    Modifier.weight(1f).fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 4.dp),
+                    Modifier.fillMaxSize().padding(start = 6.dp, end = 6.dp, top = 4.dp),
                     update = {
                         it.theme = theme
                         it.takeModifiers = { (ctrl to alt).also { ctrl = false; alt = false } }
                         if (version >= 0) it.invalidate()
                     },
                 )
+                if (scrolled) Box(Modifier.align(Alignment.BottomEnd).padding(12.dp).clip(CircleShape).background(raised)) {
+                    GlyphButton(Glyphs.Down, R.string.to_bottom) { view?.scrollToBottom() }
+                }
+                }
             }
             if (selected) Row(Modifier.fillMaxWidth().padding(8.dp), Arrangement.spacedBy(8.dp)) {
                 Button({
@@ -169,10 +182,10 @@ private fun KeyBar(
     Arrangement.spacedBy(6.dp),
 ) {
     @Composable
-    fun Cap(active: Boolean = false, label: String? = null, action: () -> Unit, content: @Composable () -> Unit) = Box(
+    fun Cap(active: Boolean = false, label: String? = null, action: () -> Unit, touches: MutableInteractionSource? = null, content: @Composable () -> Unit) = Box(
         Modifier.height(44.dp).widthIn(min = 46.dp).clip(RoundedCornerShape(10.dp))
             .background(if (active) MaterialTheme.colorScheme.primaryContainer else fill)
-            .clickable(onClick = action).semantics { label?.let { contentDescription = it } }.padding(horizontal = 12.dp),
+            .clickable(touches, LocalIndication.current, onClick = action).semantics { label?.let { contentDescription = it } }.padding(horizontal = 12.dp),
         Alignment.Center,
     ) { CompositionLocalProvider(LocalContentColor provides if (active) Color.White else color, content) }
 
@@ -180,7 +193,23 @@ private fun KeyBar(
     fun Word(text: String, active: Boolean = false, action: () -> Unit) = Cap(active, null, action) { Text(text, style = MaterialTheme.typography.labelLarge) }
 
     @Composable
-    fun Arrow(glyph: String, label: Int, key: Key) = Cap(false, stringResource(label), { session.press(key) }) { Glyph(glyph, 20.dp) }
+    fun Arrow(glyph: String, label: Int, key: Key) {
+        val touches = remember { MutableInteractionSource() }
+        val pressed by touches.collectIsPressedAsState()
+        var repeated by remember { mutableStateOf(false) }
+        // Holding the key repeats it, as on a keyboard.
+        LaunchedEffect(pressed) {
+            if (!pressed) return@LaunchedEffect
+            repeated = false
+            delay(400)
+            repeated = true
+            while (true) {
+                session.press(key)
+                delay(60)
+            }
+        }
+        Cap(false, stringResource(label), { if (repeated) repeated = false else session.press(key) }, touches) { Glyph(glyph, 20.dp) }
+    }
 
     Word("Esc") { session.press(Key.ESCAPE) }
     Word("Tab") { session.press(Key.TAB) }

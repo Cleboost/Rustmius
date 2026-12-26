@@ -17,6 +17,8 @@ import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import android.widget.OverScroller
+import kotlin.math.abs
 import uniffi.rustmius_mobile.Key
 import uniffi.rustmius_mobile.Screen
 import uniffi.rustmius_mobile.Session
@@ -99,13 +101,24 @@ class TerminalView(context: Context, private val session: Session, private val a
     /** Called when text becomes selected or stops being selected. */
     var onSelection: (Boolean) -> Unit = {}
     private var selected = false
-    private var dragging = false
+
+    /** Called when older output comes into view, and when the end does again. */
+    var onScrolled: (Boolean) -> Unit = {}
+    private var scrolled = false
+    private val fling = OverScroller(context)
+    private var flingLine = 0
+
+    /** Where the finger was at the last arrow key, while it is held down after a long press. */
+    private var held: Pair<Float, Float>? = null
 
     private fun px(sp: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, resources.displayMetrics)
     private val painter = TerminalPainter()
     private val cellWidth get() = painter.cellWidth
     private val cellHeight get() = painter.cellHeight
     private var scrollRest = 0f
+
+    /** Whether the last drag moved our history, rather than being sent to a program. */
+    private var ownHistory = false
 
     init {
         isFocusableInTouchMode = true
@@ -135,7 +148,31 @@ class TerminalView(context: Context, private val session: Session, private val a
         super.onDetachedFromWindow()
     }
 
-    override fun onDraw(canvas: Canvas) = painter.draw(canvas, session.screen(theme.id), theme)
+    override fun onDraw(canvas: Canvas) {
+        val screen = session.screen(theme.id)
+        painter.draw(canvas, screen, theme)
+        val now = screen.scrolled > 0u
+        if (now != scrolled) {
+            scrolled = now
+            post { onScrolled(now) }
+        }
+    }
+
+    override fun computeScroll() {
+        if (!fling.computeScrollOffset()) return
+        val line = (fling.currY / cellHeight).toInt()
+        val lines = line - flingLine
+        flingLine = line
+        // Stops at either end, or if a program took over the screen.
+        if (lines != 0 && !session.scroll(lines, 0u, 0u)) fling.forceFinished(true)
+        postInvalidateOnAnimation()
+    }
+
+    fun scrollToBottom() {
+        fling.forceFinished(true)
+        session.scrollToBottom()
+        invalidate()
+    }
 
     private fun cell(e: MotionEvent) = Pair(
         (e.x / cellWidth).toInt().coerceIn(0, (width / cellWidth).toInt().coerceAtLeast(1) - 1).toUInt(),
@@ -216,7 +253,9 @@ class TerminalView(context: Context, private val session: Session, private val a
 
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent): Boolean {
+            fling.forceFinished(true)
             scrollRest = 0f
+            ownHistory = false
             return true
         }
 
@@ -229,20 +268,34 @@ class TerminalView(context: Context, private val session: Session, private val a
             val (col, row) = cell(e)
             session.selectWord(col, row)
             selected = true
-            dragging = true
+            held = e.x to e.y
             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             onSelection(true)
             invalidate()
         }
 
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
+            val (col, row) = cell(e2)
+            if (selected) {
+                session.selectTo(col, row)
+                invalidate()
+                return true
+            }
             scrollRest -= dy
             val lines = (scrollRest / cellHeight).toInt()
             if (lines != 0) {
                 scrollRest -= lines * cellHeight
-                session.scroll(lines)
+                ownHistory = session.scroll(lines, col, row)
                 invalidate()
             }
+            return true
+        }
+
+        override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
+            if (selected || !ownHistory) return true
+            flingLine = 0
+            fling.fling(0, 0, 0, vy.toInt(), 0, 0, Int.MIN_VALUE, Int.MAX_VALUE)
+            postInvalidateOnAnimation()
             return true
         }
     })
@@ -260,6 +313,21 @@ class TerminalView(context: Context, private val session: Session, private val a
         }
     })
 
+    /** Press, hold and slide: one arrow key for every step the finger moves. */
+    private fun pressArrows(event: MotionEvent, x: Float, y: Float) {
+        val step = px(16f)
+        val dx = event.x - x
+        val dy = event.y - y
+        val horizontal = abs(dx) > abs(dy)
+        val steps = ((if (horizontal) dx else dy) / step).toInt()
+        if (steps == 0) return
+        clearSelection()
+        val key = if (horizontal) (if (steps > 0) Key.RIGHT else Key.LEFT) else (if (steps > 0) Key.DOWN else Key.UP)
+        repeat(abs(steps)) { session.press(key) }
+        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        held = if (horizontal) x + steps * step to event.y else event.x to y + steps * step
+    }
+
     override fun performClick(): Boolean {
         super.performClick()
         showKeyboard()
@@ -268,15 +336,9 @@ class TerminalView(context: Context, private val session: Session, private val a
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (dragging) {
-            when (event.actionMasked) {
-                MotionEvent.ACTION_MOVE -> {
-                    val (col, row) = cell(event)
-                    session.selectTo(col, row)
-                    invalidate()
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> dragging = false
-            }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_MOVE -> held?.let { (x, y) -> pressArrows(event, x, y) }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> held = null
         }
         pinch.onTouchEvent(event)
         if (!pinch.isInProgress) gestures.onTouchEvent(event)

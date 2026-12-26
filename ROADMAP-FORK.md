@@ -55,7 +55,8 @@ proyecto original por separado.
 - [x] Importar CSV
 - [x] Traducción al español
 - [x] Buscador de hosts, atajos de teclado y botón Reconectar en el escritorio
-- [ ] Grupos de hosts en la pantalla (al editar un host se pierde su grupo)
+- [x] Editar un host conserva su grupo
+- [ ] Grupos de hosts en la pantalla, también en Android
 - [ ] Buscar texto en la terminal y dividir la pantalla
 - [x] Tema claro, oscuro o del sistema, y 24 temas de terminal (Dracula, Tokyo Night, Nord...)
 - [x] Exportar de Termius (`tools/termius/export.py`), probado con una base ficticia cifrada
@@ -81,6 +82,10 @@ contra un servidor SSH local desechable. En el Galaxy S25 Ultra (Android 17) se 
 - [x] Túneles locales, remotos y SOCKS5
 - [x] Selección de texto en la terminal: mantener presionado, arrastrar y copiar
 - [x] Probar en el emulador: hosts, llaves, terminal y teclado, sesión en segundo plano, huella y español
+- [x] Desplazar en tmux, vim y similares, con inercia y botón para ir al final
+- [x] Mantener presionado y deslizar para enviar flechas, y repetir las flechas de la barra
+- [x] Importar el archivo de Termius o CSV desde Ajustes
+- [ ] Probar esos gestos y la importación en un teléfono
 - [ ] Probar snippets y sync (necesitan un token de GitHub)
 - [ ] Repetir las pruebas en el Samsung S25 Ultra (la app ya está instalada ahí)
 - [ ] Firmar el APK de release: falta crear la llave de firma y guardarla fuera del repositorio

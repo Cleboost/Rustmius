@@ -12,7 +12,10 @@ import android.net.Uri
 import android.os.IBinder
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -137,6 +140,9 @@ class App : Application() {
     private val transfers by lazy { File(cacheDir, "transfers") }
     val connections = mutableStateListOf<Connection>()
 
+    /** The connection on screen. Kept here so locking the app does not leave it. */
+    var current by mutableStateOf<Connection?>(null)
+
     override fun onCreate() {
         super.onCreate()
         // Left behind if Android stopped the app during a transfer.
@@ -180,6 +186,7 @@ class App : Application() {
         connection.reader?.cancel()
         connection.stop()
         connections.remove(connection)
+        if (current == connection) current = null
         val service = Intent(this, SessionService::class.java)
         if (connections.isEmpty()) stopService(service) else startService(service)
     }

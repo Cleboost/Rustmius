@@ -29,6 +29,7 @@ pub struct HostModalState {
     pub ssh_config_alias: Option<String>,
     pub os: OsKind,
     pub jump: Option<JumpHost>,
+    pub group_id: Option<Uuid>,
 }
 
 impl HostModalState {
@@ -48,6 +49,7 @@ impl HostModalState {
             ssh_config_alias: None,
             os: OsKind::Unknown,
             jump: None,
+            group_id: None,
         }
     }
 
@@ -73,6 +75,7 @@ impl HostModalState {
             ssh_config_alias: host.ssh_config_alias.clone(),
             os: host.os,
             jump: host.jump.clone(),
+            group_id: host.group_id,
         }
     }
 
@@ -110,7 +113,7 @@ impl HostModalState {
             } else {
                 Some(self.password.clone())
             },
-            group_id: None,
+            group_id: self.group_id,
             source: self.source.clone(),
             ssh_config_alias: self.ssh_config_alias.clone(),
             os: self.os,
@@ -335,5 +338,20 @@ pub fn render_host_panel(
         HostModalAction::Cancel
     } else {
         action
+    }
+}
+
+#[cfg(test)]
+mod group_tests {
+    use super::*;
+
+    #[test]
+    fn editing_a_host_keeps_its_group() {
+        let mut host = Host::new("web", "a.example", "me");
+        host.group_id = Some(Uuid::new_v4());
+        assert_eq!(
+            HostModalState::from_host(&host).to_host().group_id,
+            host.group_id
+        );
     }
 }

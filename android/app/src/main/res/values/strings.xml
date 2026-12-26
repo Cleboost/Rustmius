@@ -112,4 +112,9 @@
     <string name="reconnect">Reconnect</string>
     <string name="wallpaper_colors">Wallpaper colors</string>
     <string name="wallpaper_colors_text">Material You: the app matches your phone</string>
+    <string name="import_title">Import</string>
+    <string name="import_termius">Import from Termius or CSV</string>
+    <string name="import_text">Choose the file exported on your computer</string>
+    <string name="import_result">Added: %1$d hosts and %2$d keys. Already saved: %3$d. Skipped: %4$d.\n\nDelete the exported file now: a Termius export holds your passwords unencrypted.</string>
+    <string name="to_bottom">Go to the end</string>
 </resources>

@@ -169,9 +169,29 @@ impl Session {
         }
     }
 
-    /// Positive values scroll towards older output.
-    pub fn scroll(&self, lines: i32) {
-        self.sync().terminal.scroll_display(lines);
+    /// Positive values scroll towards older output. Programs that handle scrolling themselves
+    /// receive it as a mouse wheel at that cell, or as arrow keys. Returns whether our own history
+    /// moved, so a fling knows when to stop.
+    pub fn scroll(&self, lines: i32, col: u32, row: u32) -> bool {
+        let mut inner = self.sync();
+        match inner
+            .terminal
+            .wheel_bytes(lines, col as usize, row as usize)
+        {
+            Some(bytes) => {
+                inner.send(bytes);
+                false
+            }
+            None => {
+                let before = inner.terminal.scroll_info().0;
+                inner.terminal.scroll_display(lines);
+                inner.terminal.scroll_info().0 != before
+            }
+        }
+    }
+
+    pub fn scroll_to_bottom(&self) {
+        self.sync().terminal.scroll_to_offset(0);
     }
 
     /// Selects the word under a visible cell.

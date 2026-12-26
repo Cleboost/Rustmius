@@ -1,6 +1,8 @@
 package com.rustmius.android
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -58,6 +60,8 @@ internal fun SettingsPage(appearance: Appearance, core: Rustmius, modifier: Modi
             stringResource(R.string.wallpaper_colors), stringResource(R.string.wallpaper_colors_text), { Tile(Glyphs.Photo) },
             Modifier.toggleable(appearance.wallpaper, role = Role.Switch) { appearance.wallpaper = it },
         ) { Switch(appearance.wallpaper, null, Modifier.padding(end = 12.dp)) }
+        Section(R.string.import_title)
+        Import(core, changed)
         Section(R.string.sync)
         Sync(core, changed)
         val context = LocalContext.current
@@ -67,6 +71,29 @@ internal fun SettingsPage(appearance: Appearance, core: Rustmius, modifier: Modi
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+
+@Composable
+private fun Import(core: Rustmius, changed: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var message by remember { mutableStateOf<String?>(null) }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            message = withContext(Dispatchers.IO) {
+                runCatching {
+                    val data = checkNotNull(context.contentResolver.openInputStream(uri)).use { it.readBytes() }
+                    core.importHosts(data)
+                }
+            }.fold({ context.getString(R.string.import_result, it.hosts.toInt(), it.keys.toInt(), it.duplicates.toInt(), it.skipped.toInt()) }, ::reason)
+            changed()
+        }
+    }
+    Entry(
+        stringResource(R.string.import_termius), stringResource(R.string.import_text), { Tile(Glyphs.Import) },
+        Modifier.clickable { pick.launch(arrayOf("*/*")) },
+    )
+    message?.let { Message(it) { message = null } }
+}
 
 @Composable
 private fun Sync(core: Rustmius, changed: () -> Unit) {

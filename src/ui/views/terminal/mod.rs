@@ -1,7 +1,7 @@
 use crate::core::ssh::SshCommand;
 use crate::core::term_theme::TermTheme;
 use crate::core::terminal::paste_bytes;
-use crate::core::terminal::{DetectedLink, TerminalState};
+use crate::core::terminal::{DetectedLink, TerminalState, encode_mouse_event};
 use crate::i18n::Language;
 use crate::ui::media::icons::{self, IconStyle, regular};
 use crate::ui::theme::{self, hex};
@@ -616,26 +616,10 @@ pub fn render_terminal(
                         egui::MouseWheelUnit::Page => (delta.y * rows as f32).round() as i32,
                     };
                     if lines != 0 {
-                        if !read_only && terminal.is_mouse_mode() {
-                            let (col, row) = pointer_pos.map(pos_to_cell).unwrap_or((0, 0));
-                            let btn = if lines > 0 { 64 } else { 65 };
-                            let steps = lines.abs().min(10);
-                            for _ in 0..steps {
-                                let seq = encode_mouse_event(
-                                    btn,
-                                    col,
-                                    row,
-                                    true,
-                                    terminal.is_sgr_mouse(),
-                                );
-                                let _ = cmd_tx.send(SshCommand::Data(seq));
-                            }
-                        } else if !read_only && terminal.is_alt_screen() {
-                            let seq = encode_alt_scroll_bytes(lines > 0, terminal.is_app_cursor());
-                            let steps = lines.abs().min(10);
-                            for _ in 0..steps {
-                                let _ = cmd_tx.send(SshCommand::Data(seq.to_vec()));
-                            }
+                        let (col, row) = pointer_pos.map(pos_to_cell).unwrap_or((0, 0));
+                        let wheel = terminal.wheel_bytes(lines, col, row);
+                        if let Some(bytes) = wheel.filter(|_| !read_only) {
+                            let _ = cmd_tx.send(SshCommand::Data(bytes));
                         } else {
                             terminal.scroll_display(lines);
                         }
@@ -1477,29 +1461,6 @@ fn encode_key_event(key: Key, modifiers: egui::Modifiers, app_cursor: bool) -> O
     }
 }
 
-fn encode_mouse_event(btn: u8, col: usize, row: usize, pressed: bool, sgr: bool) -> Vec<u8> {
-    let cx = col + 1;
-    let cy = row + 1;
-    if sgr {
-        let suffix = if pressed { 'M' } else { 'm' };
-        format!("\x1b[<{btn};{cx};{cy}{suffix}").into_bytes()
-    } else {
-        let b = if pressed { btn } else { 3 }.saturating_add(32);
-        let x = (cx.min(223) as u8).saturating_add(32);
-        let y = (cy.min(223) as u8).saturating_add(32);
-        vec![0x1b, b'[', b'M', b, x, y]
-    }
-}
-
-fn encode_alt_scroll_bytes(scroll_up: bool, app_cursor: bool) -> &'static [u8] {
-    match (scroll_up, app_cursor) {
-        (true, true) => b"\x1bOA",
-        (true, false) => b"\x1b[A",
-        (false, true) => b"\x1bOB",
-        (false, false) => b"\x1b[B",
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1555,21 +1516,5 @@ mod tests {
         let (cols, rows) = compute_grid_size(vec2(1224.0, 744.0), 10.0, 20.0);
         assert_eq!(cols, 120);
         assert_eq!(rows, 36);
-    }
-
-    #[test]
-    fn encodes_sgr_and_x10_mouse_events() {
-        assert_eq!(encode_mouse_event(64, 4, 9, true, true), b"\x1b[<64;5;10M");
-        assert_eq!(encode_mouse_event(0, 4, 9, false, true), b"\x1b[<0;5;10m");
-        assert_eq!(
-            encode_mouse_event(0, 0, 0, true, false),
-            vec![0x1b, b'[', b'M', 32, 33, 33]
-        );
-    }
-
-    #[test]
-    fn encodes_alt_screen_scroll_as_arrow_keys() {
-        assert_eq!(encode_alt_scroll_bytes(true, false), b"\x1b[A");
-        assert_eq!(encode_alt_scroll_bytes(false, true), b"\x1bOB");
     }
 }

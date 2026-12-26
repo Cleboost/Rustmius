@@ -9,7 +9,14 @@ selection, SFTP, tunnels, snippets, jump hosts, background sessions and encrypte
 Settings has a light and a dark theme, optional wallpaper colours (Material You) and the same 24
 terminal themes as the desktop app. Hosts show the logo of their system after the first connection.
 
-Press and hold in the terminal to select a word, drag to extend it, then tap Copy.
+In the terminal:
+
+- Slide to scroll. In tmux, vim or less, the program receives it as its own scrolling.
+- Press, hold and slide to send arrow keys.
+- Press, hold and release to select a word; slide to extend it, then tap Copy.
+
+Settings can import the file made by [`tools/termius`](../tools/termius/README.md) or a CSV. Android
+does not let an app read the data of another one, so it cannot be taken from the Termius app.
 
 ## Security
 
