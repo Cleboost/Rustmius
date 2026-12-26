@@ -93,7 +93,8 @@ contra un servidor SSH local desechable. En el Galaxy S25 Ultra (Android 17) se 
 - [ ] Probar snippets y sync (necesitan un token de GitHub)
 - [ ] Repetir las pruebas en el Samsung S25 Ultra (la app ya está instalada ahí)
 - [x] Firmar el APK de release, con la llave fuera del repositorio (`android/README.md`)
-- [ ] Guardar una copia de la llave de firma en otro lugar y cambiar el APK de depuración del teléfono por el firmado
+- [x] Cambiar el APK de depuración del teléfono por el firmado
+- [ ] Guardar una copia de la llave de firma en otro lugar
 
 ## Fase 8: macOS
 
