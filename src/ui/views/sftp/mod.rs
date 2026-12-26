@@ -37,7 +37,7 @@ pub fn render_sftp_view(
     let mut out = SftpViewAction::None;
     let total = ui.available_rect_before_wrap();
 
-    ui.painter().rect_filled(total, 0.0, theme::light(48));
+    ui.painter().rect_filled(total, 0.0, theme::bg_base());
 
     let bar_h = if ui_state.transfers.is_empty() {
         0.0
@@ -60,6 +60,7 @@ pub fn render_sftp_view(
         PaneSide::Left,
         left_panel,
         left_info,
+        right_info.status.is_browsable(),
         hosts,
         ui_state,
         lang,
@@ -83,6 +84,7 @@ pub fn render_sftp_view(
         PaneSide::Right,
         right_panel,
         right_info,
+        left_info.status.is_browsable(),
         hosts,
         ui_state,
         lang,
@@ -136,7 +138,7 @@ pub fn render_sftp_view(
     if let Some(t) = ui_state.transfers.last().cloned() {
         let bar_rect = Rect::from_min_max(pos2(total.left(), total.bottom() - 36.0), total.max);
         let p = ui.painter();
-        p.rect_filled(bar_rect, 0.0, theme::light(80));
+        p.rect_filled(bar_rect, 0.0, theme::sidebar_bg());
         p.line_segment(
             [bar_rect.left_top(), bar_rect.right_top()],
             Stroke::new(1.0, theme::separator()),
@@ -230,11 +232,13 @@ pub fn render_sftp_view(
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_pane(
     ui: &mut Ui,
     side: PaneSide,
     panel: &mut PanelState,
     info: &PaneViewInfo<'_>,
+    other_browsable: bool,
     hosts: &[Host],
     ui_state: &mut SftpUiState,
     lang: Language,
@@ -278,10 +282,15 @@ fn render_pane(
                 PanelBadge::Local,
                 panel,
                 side,
+                other_browsable,
                 ui_state,
                 lang,
             ) {
                 PanelAction::Navigate(path) => SftpViewAction::Navigate { side, path },
+                PanelAction::Refresh => SftpViewAction::Refresh(side),
+                PanelAction::TransferSelected(entries) => {
+                    SftpViewAction::CopyToTarget { from: side, entries }
+                }
                 PanelAction::None => SftpViewAction::None,
             }
         }
@@ -301,10 +310,15 @@ fn render_pane(
                 },
                 panel,
                 side,
+                other_browsable,
                 ui_state,
                 lang,
             ) {
                 PanelAction::Navigate(path) => SftpViewAction::Navigate { side, path },
+                PanelAction::Refresh => SftpViewAction::Refresh(side),
+                PanelAction::TransferSelected(entries) => {
+                    SftpViewAction::CopyToTarget { from: side, entries }
+                }
                 PanelAction::None => SftpViewAction::None,
             }
         }

@@ -41,6 +41,7 @@ pub use crate::storage::store::HostSortMode;
 pub enum HostGridAction {
     None,
     Connect(Host),
+    OpenSftp(Host),
     NewHost,
     NewHostWithAddress(String),
     EditHost(Host),
@@ -522,9 +523,250 @@ pub fn sort_hosts(hosts: &mut [Host], mode: HostSortMode) {
     }
 }
 
+const LIST_ROW_HEIGHT: f32 = 46.0;
+
+struct HostCardResponse {
+    double_clicked: bool,
+    secondary_clicked: bool,
+    connect_clicked: bool,
+    sftp_clicked: bool,
+    edit_clicked: bool,
+    drag_started: bool,
+    drag_stopped: bool,
+}
+
+fn elided_line(
+    painter: &Painter,
+    text: &str,
+    font: egui::FontId,
+    color: Color32,
+    max_w: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(max_w.max(16.0));
+    painter.layout_job(job)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_host_card(
+    ui: &mut Ui,
+    host: &Host,
+    rect: Rect,
+    selected: bool,
+    compact: bool,
+) -> HostCardResponse {
+    let id_salt = ("host_card", host.id);
+    let card_resp = ui
+        .interact(
+            rect,
+            ui.scope_id().with((id_salt, "card")),
+            Sense::click_and_drag(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+
+    let btn_sz = vec2(26.0, 26.0);
+    let edit_rect = Rect::from_center_size(pos2(rect.right() - 20.0, rect.center().y), btn_sz);
+    let sftp_rect = Rect::from_center_size(pos2(rect.right() - 50.0, rect.center().y), btn_sz);
+    let conn_rect = Rect::from_center_size(pos2(rect.right() - 80.0, rect.center().y), btn_sz);
+
+    let edit_resp = ui
+        .interact(edit_rect, ui.scope_id().with((id_salt, "edit")), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(&*t!("ctx_edit"));
+    let sftp_resp = ui
+        .interact(sftp_rect, ui.scope_id().with((id_salt, "sftp")), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(&*t!("ctx_sftp"));
+    let conn_resp = ui
+        .interact(conn_rect, ui.scope_id().with((id_salt, "conn")), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(&*t!("ctx_connect"));
+
+    let hovered = card_resp.hovered()
+        || edit_resp.hovered()
+        || sftp_resp.hovered()
+        || conn_resp.hovered();
+    let show_actions = hovered || selected;
+
+    crate::ui::components::card::paint_card_frame(ui.painter(), rect, hovered, selected);
+
+    let painter = ui.painter();
+    let badge_size = if compact { 28.0 } else { 40.0 };
+    let badge = Rect::from_min_size(
+        pos2(rect.left() + 12.0, rect.center().y - badge_size * 0.5),
+        vec2(badge_size, badge_size),
+    );
+    paint_os_tile(painter, badge, host.os, &host.source);
+
+    let actions_w = if show_actions { 102.0 } else { 14.0 };
+    let tx = badge.right() + 12.0;
+    let right_limit = rect.right() - actions_w;
+    let address = host_address(host);
+
+    if compact {
+        // Horizontal compact row: [badge] [label] [jump pill?]   [user@host]   [actions]
+        let avail_w = (right_limit - tx).max(60.0);
+        let label_max = (avail_w * 0.44).max(70.0);
+        let label = elided_line(
+            painter,
+            &host.label,
+            theme::semibold(13.0),
+            theme::text_primary(),
+            label_max,
+        );
+        let label_end = tx + label.size().x;
+        painter.galley(
+            pos2(tx, rect.center().y - label.size().y * 0.5),
+            label,
+            theme::text_primary(),
+        );
+
+        let mut addr_x = (tx + avail_w * 0.48).max(label_end + 14.0);
+        if host.jump.is_some() && label_end + 54.0 < addr_x {
+            let pill = Rect::from_min_size(
+                pos2(label_end + 8.0, rect.center().y - 9.0),
+                vec2(42.0, 18.0),
+            );
+            painter.rect_filled(
+                pill,
+                CornerRadius::same(9),
+                theme::accent().gamma_multiply(0.18),
+            );
+            painter.text(
+                pill.center(),
+                Align2::CENTER_CENTER,
+                &*t!("host_jump_badge"),
+                theme::medium(10.0),
+                theme::accent(),
+            );
+        }
+        if addr_x < right_limit - 24.0 {
+            let addr_g = elided_line(
+                painter,
+                &address,
+                theme::regular(12.0),
+                theme::text_muted(),
+                right_limit - addr_x - 8.0,
+            );
+            painter.galley(
+                pos2(addr_x, rect.center().y - addr_g.size().y * 0.5),
+                addr_g,
+                theme::text_muted(),
+            );
+            let _ = &mut addr_x;
+        }
+    } else {
+        let max_w = (right_limit - tx).max(40.0);
+        let jump_w = if host.jump.is_some() { 50.0 } else { 0.0 };
+        let label = elided_line(
+            painter,
+            &host.label,
+            theme::semibold(13.5),
+            theme::text_primary(),
+            (max_w - jump_w).max(32.0),
+        );
+        let detail = elided_line(
+            painter,
+            &address,
+            theme::regular(11.5),
+            theme::text_muted(),
+            max_w,
+        );
+        let top = rect.center().y - (label.size().y + 4.0 + detail.size().y) * 0.5;
+        let detail_y = top + label.size().y + 4.0;
+        let label_end = tx + label.size().x;
+        let label_cy = top + label.size().y * 0.5;
+        painter.galley(pos2(tx, top), label, theme::text_primary());
+
+        if host.jump.is_some() && label_end + 48.0 <= right_limit {
+            let pill = Rect::from_min_size(pos2(label_end + 6.0, label_cy - 8.5), vec2(42.0, 17.0));
+            painter.rect_filled(
+                pill,
+                CornerRadius::same(8),
+                theme::accent().gamma_multiply(0.18),
+            );
+            painter.text(
+                pill.center(),
+                Align2::CENTER_CENTER,
+                &*t!("host_jump_badge"),
+                theme::medium(10.0),
+                theme::accent(),
+            );
+        }
+
+        painter.galley(pos2(tx, detail_y), detail, theme::text_muted());
+    }
+
+    if show_actions {
+        // Connect button (accent emerald)
+        let conn_bg = if conn_resp.hovered() {
+            theme::ACCENT_GREEN
+        } else {
+            theme::ACCENT_GREEN.gamma_multiply(0.18)
+        };
+        painter.rect_filled(conn_rect, CornerRadius::same(theme::RADIUS_SM), conn_bg);
+        icons::paint(
+            painter,
+            conn_rect.center(),
+            regular::TERMINAL_WINDOW,
+            14.0,
+            if conn_resp.hovered() {
+                Color32::WHITE
+            } else {
+                theme::ACCENT_GREEN
+            },
+            IconStyle::Regular,
+        );
+
+        // SFTP button
+        let sftp_bg = if sftp_resp.hovered() {
+            theme::ACCENT_BLUE
+        } else {
+            theme::shade(16)
+        };
+        painter.rect_filled(sftp_rect, CornerRadius::same(theme::RADIUS_SM), sftp_bg);
+        icons::paint(
+            painter,
+            sftp_rect.center(),
+            regular::FOLDER_SIMPLE,
+            14.0,
+            if sftp_resp.hovered() {
+                Color32::WHITE
+            } else {
+                theme::icon()
+            },
+            IconStyle::Regular,
+        );
+
+        // Edit button
+        if edit_resp.hovered() {
+            painter.rect_filled(edit_rect, CornerRadius::same(theme::RADIUS_SM), theme::shade(20));
+        }
+        icons::paint(
+            painter,
+            edit_rect.center(),
+            fill::PENCIL_SIMPLE,
+            14.0,
+            theme::icon(),
+            IconStyle::Fill,
+        );
+    }
+
+    let any_action = conn_resp.clicked() || sftp_resp.clicked() || edit_resp.clicked();
+    HostCardResponse {
+        double_clicked: card_resp.double_clicked() && !any_action,
+        secondary_clicked: card_resp.secondary_clicked(),
+        connect_clicked: conn_resp.clicked(),
+        sftp_clicked: sftp_resp.clicked(),
+        edit_clicked: edit_resp.clicked(),
+        drag_started: card_resp.drag_started(),
+        drag_stopped: card_resp.drag_stopped(),
+    }
+}
+
 /// Name of a group and how many hosts it has. Clicking it hides or shows them.
 fn group_heading(ui: &mut Ui, name: &str, count: usize, hidden: bool) -> egui::Response {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
     let painter = ui.painter();
     let caret = if hidden {
         regular::CARET_RIGHT
@@ -535,31 +777,51 @@ fn group_heading(ui: &mut Ui, name: &str, count: usize, hidden: bool) -> egui::R
         painter,
         pos2(rect.left() + 7.0, rect.center().y),
         caret,
-        13.0,
+        12.0,
         theme::text_muted(),
         IconStyle::Regular,
     );
-    let max_w = (rect.width() - 70.0).max(40.0);
-    let label = painter.layout_job(egui::text::LayoutJob {
-        wrap: egui::text::TextWrapping::truncate_at_width(max_w),
-        ..egui::text::LayoutJob::simple_singleline(
-            name.to_owned(),
-            theme::semibold(14.0),
-            theme::text_primary(),
-        )
-    });
-    let left = pos2(rect.left() + 20.0, rect.center().y - label.size().y * 0.5);
-    let end = left.x + label.size().x + 8.0;
+    icons::paint(
+        painter,
+        pos2(rect.left() + 23.0, rect.center().y),
+        fill::FOLDER_SIMPLE,
+        14.0,
+        theme::accent().gamma_multiply(0.85),
+        IconStyle::Fill,
+    );
+    let max_w = (rect.width() - 96.0).max(40.0);
+    let label = elided_line(
+        painter,
+        name,
+        theme::semibold(13.5),
+        theme::text_primary(),
+        max_w,
+    );
+    let left = pos2(rect.left() + 36.0, rect.center().y - label.size().y * 0.5);
+    let pill_x = left.x + label.size().x + 8.0;
     painter.galley(left, label, theme::text_primary());
-    painter.text(
-        pos2(end, rect.center().y),
-        Align2::LEFT_CENTER,
-        count,
-        theme::regular(12.5),
+
+    let count_str = count.to_string();
+    let count_g = painter.layout_no_wrap(count_str, theme::medium(11.0), theme::text_muted());
+    let pill_w = (count_g.size().x + 12.0).max(22.0);
+    let pill_rect = Rect::from_min_size(pos2(pill_x, rect.center().y - 9.0), vec2(pill_w, 18.0));
+    painter.rect_filled(pill_rect, CornerRadius::same(9), theme::shade(16));
+    painter.galley(
+        pos2(
+            pill_rect.center().x - count_g.size().x * 0.5,
+            pill_rect.center().y - count_g.size().y * 0.5,
+        ),
+        count_g,
         theme::text_muted(),
     );
+
+    let line_x = pill_rect.right() + 10.0;
+    if line_x < rect.right() - 4.0 {
+        painter.hline(line_x..=rect.right(), rect.center().y, Stroke::new(1.0, theme::separator()));
+    }
+
     ui.interact(
-        Rect::from_min_max(rect.min, pos2(end + 24.0, rect.bottom())),
+        Rect::from_min_max(rect.min, pos2(pill_rect.right() + 6.0, rect.bottom())),
         ui.scope_id().with(("host_group", name)),
         Sense::click(),
     )
@@ -586,15 +848,19 @@ fn render_cards(
         .show(&mut child, |ui| {
             ui.add_space(14.0);
             let gap = if view_mode == HostViewMode::List {
-                8.0
+                6.0
             } else {
                 12.0
             };
-            let card_h = crate::ui::components::card::CARD_HEIGHT;
+            let card_h = if view_mode == HostViewMode::List {
+                LIST_ROW_HEIGHT
+            } else {
+                crate::ui::components::card::CARD_HEIGHT
+            };
             let width = ui.available_width();
             let cols = match view_mode {
                 HostViewMode::List => 1,
-                HostViewMode::Grid => (((width + gap) / (260.0 + gap)).floor() as usize).max(1),
+                HostViewMode::Grid => (((width + gap) / (280.0 + gap)).floor() as usize).max(1),
             };
             let card_w = (width - gap * (cols as f32 - 1.0)) / cols as f32;
 
@@ -688,16 +954,12 @@ fn render_cards(
                     && drag_state.target_idx == Some(idx);
                 let selected = selected_host_id == Some(host.id);
 
-                let resp = crate::ui::components::card::render_item_card(
+                let resp = render_host_card(
                     ui,
-                    ("host_card", host.id),
+                    host,
                     rect,
-                    &host.label,
-                    &host_address(host),
                     selected,
-                    true,
-                    false,
-                    |painter, badge| paint_os_tile(painter, badge, host.os, &host.source),
+                    view_mode == HostViewMode::List,
                 );
 
                 // Positions in a filtered list say nothing about the full order.
@@ -727,7 +989,11 @@ fn render_cards(
                     );
                 }
 
-                if resp.edit_clicked {
+                if resp.connect_clicked {
+                    *action = HostGridAction::Connect((*host).clone());
+                } else if resp.sftp_clicked {
+                    *action = HostGridAction::OpenSftp((*host).clone());
+                } else if resp.edit_clicked {
                     *action = HostGridAction::EditHost((*host).clone());
                 } else if drag_state.dragging_id.is_none() && resp.double_clicked {
                     *action = HostGridAction::Connect((*host).clone());
@@ -1124,19 +1390,26 @@ pub fn render_host_grid(
         ctx_state.open = false;
     }
     let l_ctx_connect = t!("ctx_connect");
+    let l_ctx_sftp = t!("ctx_sftp");
     let l_ctx_edit = t!("ctx_edit");
     let l_ctx_delete = t!("ctx_delete");
     if let Some(id) = render_context_menu(
         ui.ctx(),
         "host_context_menu",
         ctx_state.pos,
-        176.0,
+        186.0,
         &mut ctx_state.open,
         &[
             MenuEntry::item(
                 0,
                 MenuIcon::Phosphor(regular::TERMINAL_WINDOW, IconStyle::Regular),
                 &l_ctx_connect,
+                false,
+            ),
+            MenuEntry::item(
+                3,
+                MenuIcon::Phosphor(regular::FOLDER_SIMPLE, IconStyle::Regular),
+                &l_ctx_sftp,
                 false,
             ),
             MenuEntry::item(
@@ -1156,6 +1429,7 @@ pub fn render_host_grid(
     {
         action = match id {
             0 => HostGridAction::Connect(host.clone()),
+            3 => HostGridAction::OpenSftp(host.clone()),
             1 => HostGridAction::EditHost(host.clone()),
             _ => HostGridAction::DeleteHost(host.id),
         };

@@ -1,7 +1,7 @@
 //! Single file-browser panel (header, breadcrumbs, sortable columns, scrollable file list).
 
 use super::state::{
-    FOLDER_BLUE, PaneSide, PanelState, SftpActionsMenu, SftpContextMenu, SftpDragState,
+    FOLDER_BLUE, PaneSide, PanelState, SftpActionsMenu, SftpContextMenu, SftpDialog, SftpDragState,
     SftpUiState, breadcrumb_segments, join_path, parent_path,
 };
 use crate::core::sftp::{FileEntry, SortColumn, entry_kind, format_modified, format_size};
@@ -22,6 +22,8 @@ pub(super) enum PanelBadge<'a> {
 pub(super) enum PanelAction {
     None,
     Navigate(String),
+    Refresh,
+    TransferSelected(Vec<FileEntry>),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -32,6 +34,7 @@ pub(super) fn render_file_panel(
     badge: PanelBadge<'_>,
     state: &mut PanelState,
     side: PaneSide,
+    other_browsable: bool,
     ui_state: &mut SftpUiState,
     _lang: Language,
 ) -> PanelAction {
@@ -41,7 +44,7 @@ pub(super) fn render_file_panel(
 
     // 1. Top header bar (48px)
     let header_rect = Rect::from_min_size(rect.min, vec2(rect.width(), 48.0));
-    painter.rect_filled(header_rect, 0.0, theme::light(44));
+    painter.rect_filled(header_rect, 0.0, theme::sidebar_bg());
     painter.line_segment(
         [header_rect.left_bottom(), header_rect.right_bottom()],
         Stroke::new(1.0, theme::separator()),
@@ -214,13 +217,82 @@ pub(super) fn render_file_panel(
     }
     let painter = ui.painter();
 
-    // 2. Back / Forward + Breadcrumb bar (38px)
+    // 2. Back / Forward + Breadcrumb bar + quick tools (38px)
     let nav_rect = Rect::from_min_size(
         pos2(rect.left(), header_rect.bottom()),
         vec2(rect.width(), 38.0),
     );
+    painter.rect_filled(nav_rect, 0.0, theme::bg_base());
     let can_back = !state.history_back.is_empty();
     let can_fwd = !state.history_fwd.is_empty();
+
+    // Quick-action icon buttons pinned to the right of the nav bar
+    let mut tool_right = nav_rect.right() - 10.0;
+    let tool_cy = nav_rect.center().y;
+    let mut quick_tool = |id_tag: &str, glyph: &str, tip: &str, active: bool, enabled: bool| -> bool {
+        tool_right -= 26.0;
+        let btn = Rect::from_center_size(pos2(tool_right + 13.0, tool_cy), vec2(24.0, 24.0));
+        let resp = ui.interact(
+            btn,
+            panel_id.with(id_tag),
+            if enabled { Sense::click() } else { Sense::hover() },
+        );
+        let resp = if enabled {
+            resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+        } else {
+            resp
+        };
+        let resp = resp.on_hover_text(tip);
+        if enabled && (resp.hovered() || active) {
+            let bg = if active {
+                theme::accent().gamma_multiply(0.2)
+            } else {
+                theme::shade(16)
+            };
+            painter.rect_filled(btn, CornerRadius::same(5), bg);
+        }
+        let color = if !enabled {
+            theme::text_disabled()
+        } else if active || resp.hovered() {
+            theme::accent()
+        } else {
+            theme::text_muted()
+        };
+        icons::paint(painter, btn.center(), glyph, 14.0, color, IconStyle::Regular);
+        tool_right -= 2.0;
+        enabled && resp.clicked()
+    };
+
+    if quick_tool("q_refresh", regular::REFRESH, &t!("sftp_btn_refresh"), false, true) {
+        action = PanelAction::Refresh;
+    }
+    if quick_tool(
+        "q_hidden",
+        if state.show_hidden { regular::EYE } else { regular::EYE_SLASH },
+        &t!("sftp_btn_hidden"),
+        state.show_hidden,
+        true,
+    ) {
+        state.show_hidden = !state.show_hidden;
+    }
+    if quick_tool("q_mkdir", regular::PLUS, &t!("sftp_btn_new_folder"), false, true) {
+        ui_state.dialog = Some(SftpDialog::NewFolder {
+            side,
+            parent_path: state.path.clone(),
+            name: String::new(),
+        });
+    }
+    let selected_for_xfer = state.selected_entries();
+    let can_transfer = other_browsable && !selected_for_xfer.is_empty();
+    if quick_tool(
+        "q_xfer",
+        regular::ARROW_LINE_RIGHT,
+        &t!("sftp_btn_transfer"),
+        can_transfer,
+        can_transfer,
+    ) {
+        action = PanelAction::TransferSelected(selected_for_xfer);
+    }
 
     let back_rect = Rect::from_min_size(
         pos2(nav_rect.left() + 12.0, nav_rect.center().y - 12.0),
@@ -301,7 +373,7 @@ pub(super) fn render_file_panel(
     let segments = breadcrumb_segments(&state.path);
     let mut bx = fwd_rect.right() + 10.0;
     let by = nav_rect.center().y;
-    let max_bx = nav_rect.right() - 12.0;
+    let max_bx = (tool_right - 8.0).max(bx);
     for (idx, (label, seg_path)) in segments.iter().enumerate() {
         if bx >= max_bx {
             break;

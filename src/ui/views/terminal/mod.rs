@@ -1,3 +1,4 @@
+pub mod bar;
 pub mod search;
 
 use crate::core::ssh::SshCommand;

@@ -36,6 +36,7 @@ use crate::ui::views::hosts::{
 use crate::ui::views::hosts::{HostModalAction, HostModalState, render_host_panel};
 use crate::ui::views::hosts::{SerialModalAction, SerialModalState, render_serial_panel};
 use crate::ui::views::sftp::{PaneViewInfo, SftpViewAction, render_sftp_view};
+use crate::ui::views::terminal::bar::{TERM_BAR_H, TermBarAction, render_terminal_bar};
 use crate::ui::views::terminal::search::{TerminalSearch, render_search};
 use crate::ui::views::terminal::{estimate_terminal_grid, render_terminal};
 use anyhow::Context;
@@ -1210,6 +1211,7 @@ impl RustmiusApp {
     fn handle_host_action(&mut self, action: HostGridAction, ctx: &egui::Context) {
         match action {
             HostGridAction::Connect(host) => self.connect_host(host, ctx),
+            HostGridAction::OpenSftp(host) => self.open_host_in_sftp(host, ctx),
             HostGridAction::QuickConnect(cmd) => {
                 if let Some(host) = parse_quick_connect(&cmd) {
                     self.quick_connect.clear();
@@ -1694,6 +1696,9 @@ impl eframe::App for RustmiusApp {
         let mut sftp_action = SftpViewAction::None;
         let mut close_tab_id: Option<Uuid> = None;
         let mut reconnect_tab_id: Option<Uuid> = None;
+        let mut open_sftp_host: Option<Host> = None;
+        let mut open_snippets_nav = false;
+        let mut toggle_split_from_bar = false;
         let split = self.split_shown();
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
@@ -1738,8 +1743,18 @@ impl eframe::App for RustmiusApp {
                                     DisconnectedAction::None => {}
                                 }
                             }
-                            let area = ui.available_rect_before_wrap();
-                            ui.push_id(tab.id, |ui| {
+                            let full_area = ui.available_rect_before_wrap();
+                            let bar_rect = egui::Rect::from_min_max(
+                                egui::pos2(full_area.left(), (full_area.bottom() - TERM_BAR_H).max(full_area.top())),
+                                full_area.max,
+                            );
+                            let term_rect = egui::Rect::from_min_max(
+                                full_area.min,
+                                egui::pos2(full_area.right(), bar_rect.top()),
+                            );
+                            let term_theme = term_theme::by_id(&self.app_settings.terminal_theme);
+                            let mut term_ui = ui.new_child(egui::UiBuilder::new().max_rect(term_rect));
+                            term_ui.push_id(tab.id, |ui| {
                                 let cmd_tx = match &tab.transport {
                                     SessionTransport::Ssh(ssh) => &ssh.cmd_tx,
                                     SessionTransport::Serial { cmd_tx, .. } => cmd_tx,
@@ -1760,7 +1775,7 @@ impl eframe::App for RustmiusApp {
                                     ui,
                                     &mut tab.terminal,
                                     cmd_tx,
-                                    term_theme::by_id(&self.app_settings.terminal_theme),
+                                    term_theme,
                                     self.app_settings.text_size,
                                     self.app_settings.copy_on_select,
                                     self.app_settings.bright_bold,
@@ -1774,7 +1789,44 @@ impl eframe::App for RustmiusApp {
                                     host.broadcast_resize(cols as u32, rows as u32);
                                 }
                             });
-                            render_search(ui, tab.id, area, &mut tab.terminal, &mut tab.search);
+                            render_search(ui, tab.id, term_rect, &mut tab.terminal, &mut tab.search);
+                            match render_terminal_bar(
+                                ui,
+                                tab.id,
+                                bar_rect,
+                                term_theme,
+                                &tab.title,
+                                &tab.hostname,
+                                tab.port,
+                                tab.state.is_connected(),
+                                tab.reconnect_to.is_some(),
+                                tab.reconnect_to.is_some() || split.is_some(),
+                                split.is_some(),
+                                pane == id,
+                            ) {
+                                TermBarAction::OpenSftp => {
+                                    open_sftp_host = tab.reconnect_to.clone();
+                                }
+                                TermBarAction::OpenSnippets => {
+                                    open_snippets_nav = true;
+                                }
+                                TermBarAction::ToggleFind => {
+                                    self.active = ActiveTab::Session(tab.id);
+                                    if tab.search.is_some() {
+                                        tab.search = None;
+                                    } else {
+                                        tab.search = Some(TerminalSearch::default());
+                                    }
+                                }
+                                TermBarAction::ToggleSplit => {
+                                    self.active = ActiveTab::Session(tab.id);
+                                    toggle_split_from_bar = true;
+                                }
+                                TermBarAction::Reconnect => {
+                                    reconnect_tab_id = Some(tab.id);
+                                }
+                                TermBarAction::None => {}
+                            }
                         } else {
                             match render_connecting_screen(
                                 ui,
@@ -1959,6 +2011,21 @@ impl eframe::App for RustmiusApp {
             });
         self.handle_host_action(host_action, ctx);
         self.handle_sftp_action(sftp_action, ctx);
+        if let Some(host) = open_sftp_host {
+            self.open_host_in_sftp(host, ctx);
+        }
+        if open_snippets_nav {
+            self.active = ActiveTab::Vaults;
+            self.nav = NavSection::Snippets;
+        }
+        if toggle_split_from_bar {
+            let with = if self.split_shown().is_some() {
+                SplitWith::Nothing
+            } else {
+                SplitWith::New
+            };
+            self.split_screen(with, ctx);
+        }
         if let Some(id) = reconnect_tab_id {
             self.reconnect_session(id, ctx);
         }

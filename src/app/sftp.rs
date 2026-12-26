@@ -149,6 +149,26 @@ impl RustmiusApp {
         }
     }
 
+    pub(super) fn open_host_in_sftp(&mut self, host: Host, ctx: &egui::Context) {
+        self.active = super::ActiveTab::Sftp;
+        if self.sftp.left.status == PaneStatus::NoHost {
+            self.sftp.left.open_local();
+        }
+        let already_connected = self
+            .sftp
+            .right
+            .host
+            .as_ref()
+            .is_some_and(|h| h.id == host.id)
+            && matches!(
+                self.sftp.right.status,
+                PaneStatus::Connected | PaneStatus::Connecting
+            );
+        if !already_connected {
+            self.connect_sftp_host(PaneSide::Right, host, ctx);
+        }
+    }
+
     fn connect_sftp_host(&mut self, side: PaneSide, host: Host, ctx: &egui::Context) {
         self.close_sftp_pane(side);
         let initial_log = format!(

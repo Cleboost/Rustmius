@@ -123,7 +123,7 @@ fn elided(
     painter.layout_job(job)
 }
 
-/// Paints the card surface: a soft shadow lifts it on light, a lighter fill on dark.
+/// Paints the card surface: a soft shadow lifts it on light, a crisp border & accent lift on dark.
 pub fn paint_card_frame(painter: &Painter, rect: Rect, hovered: bool, selected: bool) {
     let fill = if hovered {
         theme::card_hover()
@@ -133,9 +133,15 @@ pub fn paint_card_frame(painter: &Painter, rect: Rect, hovered: bool, selected: 
     let stroke = if selected {
         Stroke::new(1.5_f32, theme::accent())
     } else if hovered {
-        Stroke::new(1.0_f32, theme::shade(28))
+        if theme::is_dark() {
+            Stroke::new(1.0_f32, theme::accent().gamma_multiply(0.55))
+        } else {
+            Stroke::new(1.0_f32, theme::shade(34))
+        }
+    } else if theme::is_dark() {
+        Stroke::new(1.0_f32, Color32::from_white_alpha(18))
     } else {
-        Stroke::new(1.0_f32, theme::shade(12))
+        Stroke::new(1.0_f32, theme::shade(14))
     };
     if !theme::is_dark() {
         let shadow = egui::epaint::Shadow {
