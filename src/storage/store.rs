@@ -32,7 +32,7 @@ pub fn default_vault_path() -> Result<PathBuf> {
         .context("Failed to determine application data directory")?;
     let data_dir = dirs.data_dir();
     fs::create_dir_all(data_dir)?;
-    Ok(data_dir.join("vault.json"))
+    Ok(data_dir.join("vault.enc"))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -42,6 +42,10 @@ pub struct AppSettings {
     pub text_size: f32,
     pub copy_on_select: bool,
     pub bright_bold: bool,
+    /// The password itself lives in the OS keyring.
+    pub auto_unlock: bool,
+    /// Legacy plaintext copy, only read so it can be moved into the OS keyring.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_unlock_password: Option<String>,
     pub host_sort_mode: crate::ui::views::hosts::HostSortMode,
     #[serde(default)]
@@ -57,6 +61,7 @@ impl Default for AppSettings {
             text_size: 14.0,
             copy_on_select: false,
             bright_bold: false,
+            auto_unlock: false,
             auto_unlock_password: None,
             host_sort_mode: crate::ui::views::hosts::HostSortMode::Custom,
             multiplayer_nickname: None,
@@ -135,40 +140,43 @@ pub fn default_sync_config_path() -> Result<PathBuf> {
     Ok(data_dir.join("sync.enc"))
 }
 
-fn backup_path(path: &Path) -> PathBuf {
+pub(super) fn backup_path(path: &Path) -> PathBuf {
     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("vault");
     path.with_file_name(format!("{file_name}.bak"))
 }
 
 const MAX_CORRUPTED_FILES: usize = 3;
 
-fn prune_old_corrupted_files(path: &Path, keep: usize) {
+/// Quarantined copies of `path`, oldest first, excluding ones already encrypted.
+pub(super) fn corrupted_files(path: &Path) -> Vec<PathBuf> {
     let Some(parent) = path.parent() else {
-        return;
+        return Vec::new();
     };
     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("vault");
     let prefix = format!("{file_name}.corrupted.");
     let Ok(entries) = fs::read_dir(parent) else {
-        return;
+        return Vec::new();
     };
     let mut corrupted: Vec<(String, PathBuf)> = entries
         .filter_map(|e| e.ok())
         .filter_map(|e| {
             let name = e.file_name().to_str()?.to_string();
-            name.starts_with(&prefix).then(|| (name, e.path()))
+            (name.starts_with(&prefix) && !name.ends_with(".enc")).then(|| (name, e.path()))
         })
         .collect();
-    if corrupted.len() <= keep {
-        return;
-    }
     corrupted.sort_by(|a, b| a.0.cmp(&b.0));
-    let to_remove = corrupted.len() - keep;
-    for (_, old_path) in corrupted.into_iter().take(to_remove) {
+    corrupted.into_iter().map(|(_, p)| p).collect()
+}
+
+fn prune_old_corrupted_files(path: &Path, keep: usize) {
+    let corrupted = corrupted_files(path);
+    let to_remove = corrupted.len().saturating_sub(keep);
+    for old_path in corrupted.into_iter().take(to_remove) {
         let _ = fs::remove_file(old_path);
     }
 }
 
-fn quarantine_corrupted_file(path: &Path) {
+pub(super) fn quarantine_corrupted_file(path: &Path) {
     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("vault");
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -254,6 +262,8 @@ fn recover_truncated_plain_vault(data: &str) -> Option<Vault> {
     })
 }
 
+/// Plaintext writer of older versions, kept to build migration fixtures.
+#[cfg(test)]
 pub fn save_plain_vault(path: &Path, vault: &Vault) -> Result<()> {
     if path.exists()
         && let Ok(existing) = fs::read(path)
@@ -297,7 +307,7 @@ pub fn load_plain_vault(path: &Path) -> Result<Vault> {
     }
 }
 
-fn derive_key(password: &str, salt: &[u8], strong: bool) -> Result<Zeroizing<[u8; 32]>> {
+pub(super) fn derive_key(password: &str, salt: &[u8], strong: bool) -> Result<Zeroizing<[u8; 32]>> {
     let mut key = Zeroizing::new([0u8; 32]);
     let argon2 = if strong {
         let params = Params::new(64 * 1024, 3, 4, Some(32))

@@ -499,12 +499,7 @@ pub fn render_settings_modal(
                 }
                 SettingsTab::SyncVault => {
                     egui::ScrollArea::vertical().show(&mut content_ui, |ui| {
-                        action = render_sync_vault_tab(
-                            ui,
-                            state,
-                            sync_cfg,
-                            settings.auto_unlock_password.is_some(),
-                        );
+                        action = render_sync_vault_tab(ui, state, sync_cfg, settings.auto_unlock);
                     });
                 }
                 SettingsTab::Multiplayer => {

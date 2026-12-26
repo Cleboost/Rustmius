@@ -1,6 +1,7 @@
 pub mod gist_sync;
 pub mod keychain;
 pub mod known_hosts;
+pub mod local_vault;
 pub mod ssh_config;
 pub mod store;
 

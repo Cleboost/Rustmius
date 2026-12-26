@@ -5,8 +5,9 @@ use crate::storage::gist_sync::{
     fetch_vault_gist, find_existing_vault_gist, merge_vaults, push_vault_merged, save_sync_config,
     vaults_equivalent,
 };
+use crate::storage::local_vault::{self, OsKeyring, SYNC_PASSWORD_ENTRY, SecretStore};
 use crate::storage::ssh_config::find_unimported_ssh_hosts;
-use crate::storage::store::{save_app_settings, save_plain_vault, validate_master_password};
+use crate::storage::store::{save_app_settings, validate_master_password};
 use crate::ui::modals::settings::{SyncOnboardingStep, SyncUiAction};
 use chrono::Utc;
 use rust_i18n::t;
@@ -48,8 +49,25 @@ impl RustmiusApp {
         self.settings_modal.sync_error = Some(msg);
     }
 
+    fn save_vault(&self) -> anyhow::Result<()> {
+        let key = self
+            .vault_key
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("The local vault is locked"))?;
+        local_vault::save(&self.vault_path, &self.vault, key)
+    }
+
+    /// Drops the remembered sync password from the keyring and from legacy settings.
+    fn forget_sync_password(&mut self) {
+        self.app_settings.auto_unlock = false;
+        self.app_settings.auto_unlock_password = None;
+        if let Err(e) = OsKeyring.delete(SYNC_PASSWORD_ENTRY) {
+            tracing::warn!("Failed to remove the sync password from the system keyring: {e:#}");
+        }
+    }
+
     pub(super) fn persist_vault(&mut self, ctx: Option<&egui::Context>) {
-        if let Err(e) = save_plain_vault(&self.vault_path, &self.vault) {
+        if let Err(e) = self.save_vault() {
             self.report_write_error("Failed to save vault", e);
         }
         if let (Some(cfg), Some(pw), Some(ctx)) = (&self.sync_cfg, &self.master_password, ctx)
@@ -277,7 +295,7 @@ impl RustmiusApp {
                 } => {
                     self.vault = merge_vaults(&self.vault, &remote_vault);
                     self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
-                    if let Err(e) = save_plain_vault(&self.vault_path, &self.vault) {
+                    if let Err(e) = self.save_vault() {
                         self.report_write_error("Failed to save vault", e);
                     }
                     self.spawn_save_sync_config(cfg.clone(), password.clone(), ctx.clone());
@@ -299,8 +317,7 @@ impl RustmiusApp {
                     let remote_needs_update = !vaults_equivalent(&merged, &remote_vault);
                     self.vault = merged;
                     self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
-                    if local_changed && let Err(e) = save_plain_vault(&self.vault_path, &self.vault)
-                    {
+                    if local_changed && let Err(e) = self.save_vault() {
                         self.report_write_error("Failed to save vault", e);
                     }
                     if let (Some(cfg), Some(pw)) = (&mut self.sync_cfg, &self.master_password) {
@@ -321,7 +338,9 @@ impl RustmiusApp {
                 SyncEvent::Pushed { merged_vault } => {
                     self.vault = merge_vaults(&self.vault, &merged_vault);
                     self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
-                    let _ = save_plain_vault(&self.vault_path, &self.vault);
+                    if let Err(e) = self.save_vault() {
+                        self.report_write_error("Failed to save vault", e);
+                    }
                     if let (Some(cfg), Some(pw)) = (&mut self.sync_cfg, &self.master_password) {
                         cfg.last_sync = Some(Utc::now());
                         let cfg_clone = cfg.clone();
@@ -364,20 +383,31 @@ impl RustmiusApp {
                 }
             }
             SyncUiAction::ToggleAutoUnlock(enabled) => {
-                self.app_settings.auto_unlock_password = if enabled {
-                    self.master_password.as_ref().map(|p| (**p).clone())
-                } else {
-                    None
-                };
+                let mut keyring_err = None;
+                if !enabled {
+                    self.forget_sync_password();
+                } else if let Some(pw) = &self.master_password {
+                    match local_vault::set_verified(&OsKeyring, SYNC_PASSWORD_ENTRY, pw.as_bytes())
+                    {
+                        Ok(()) => {
+                            self.app_settings.auto_unlock = true;
+                            self.app_settings.auto_unlock_password = None;
+                        }
+                        Err(e) => keyring_err = Some(e),
+                    }
+                }
                 if let Err(e) = save_app_settings(&self.settings_path, &self.app_settings) {
                     self.report_write_error("Failed to save settings", e);
+                }
+                if let Some(e) = keyring_err {
+                    self.report_write_error("System keyring unavailable", e);
                 }
             }
             SyncUiAction::Disconnect => {
                 let _ = std::fs::remove_file(&self.sync_path);
                 self.sync_cfg = None;
                 self.master_password = None;
-                self.app_settings.auto_unlock_password = None;
+                self.forget_sync_password();
                 if let Err(e) = save_app_settings(&self.settings_path, &self.app_settings) {
                     self.report_write_error("Failed to save settings", e);
                 }

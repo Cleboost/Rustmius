@@ -8,10 +8,11 @@ use crate::core::ssh::{SshCommand, SshEvent, SshSession, spawn_ssh_session};
 use crate::core::terminal::{TermEvent, TerminalState};
 use crate::storage::gist_sync::{SyncConfig, load_sync_config};
 use crate::storage::known_hosts::KnownHostEntry;
+use crate::storage::local_vault::{self, OpenVault, OsKeyring, VaultKey};
 use crate::storage::ssh_config::{find_unimported_ssh_hosts, import_ssh_config_into_vault};
 use crate::storage::store::{
     AppSettings, default_settings_path, default_sync_config_path, default_vault_path,
-    load_app_settings, load_plain_vault, save_app_settings, save_plain_vault,
+    load_app_settings, save_app_settings,
 };
 use crate::storage::{Host, HostSource, OsKind, Vault};
 use crate::ui::layout::background::paint_backdrop;
@@ -123,12 +124,22 @@ enum PendingMultiplayerAction {
     JoinTicket(String),
 }
 
+/// What the user must resolve before the local vault can be used.
+enum VaultGate {
+    Open,
+    Unlock,
+    Create,
+    Failed { error: String, confirm_reset: bool },
+}
+
 pub struct RustmiusApp {
     rt: Runtime,
     vault_path: PathBuf,
     sync_path: PathBuf,
     settings_path: PathBuf,
     vault: Vault,
+    vault_key: Option<VaultKey>,
+    vault_gate: VaultGate,
     ghost_hosts: Vec<Host>,
     nav: NavSection,
     active: ActiveTab,
@@ -151,6 +162,7 @@ pub struct RustmiusApp {
     app_settings: AppSettings,
     sync_locked: bool,
     unlock_password: String,
+    unlock_confirm: String,
     unlock_show_password: bool,
     unlock_error: Option<String>,
     sync_cfg: Option<SyncConfig>,
@@ -181,7 +193,7 @@ pub struct RustmiusApp {
 }
 
 fn resolve_startup_paths() -> anyhow::Result<(PathBuf, PathBuf, PathBuf)> {
-    let vault_path = default_vault_path().context("Failed to resolve vault.json path")?;
+    let vault_path = default_vault_path().context("Failed to resolve vault.enc path")?;
     let sync_path = default_sync_config_path().context("Failed to resolve sync.enc path")?;
     let settings_path = default_settings_path().context("Failed to resolve settings.json path")?;
     Ok((vault_path, sync_path, settings_path))
@@ -194,31 +206,43 @@ impl RustmiusApp {
         let rt = Runtime::new().context("Failed to start Tokio runtime")?;
         crate::ui::media::avatar::store_runtime_handle(&cc.egui_ctx, rt.handle().clone());
         let (vault_path, sync_path, settings_path) = resolve_startup_paths()?;
-        let app_settings = load_app_settings(&settings_path);
+        let mut app_settings = load_app_settings(&settings_path);
         app_settings.language.apply();
         let mut sync_locked = sync_path.exists();
         let mut sync_cfg = None;
         let mut master_password = None;
-        let mut initial_pull = false;
+        let mut remembered = None;
+        if app_settings.auto_unlock || app_settings.auto_unlock_password.is_some() {
+            let (pw, plaintext_removable) = local_vault::sync_password(
+                &OsKeyring,
+                app_settings.auto_unlock_password.as_deref(),
+            );
+            remembered = pw;
+            if plaintext_removable {
+                app_settings.auto_unlock = true;
+                app_settings.auto_unlock_password = None;
+                if let Err(e) = save_app_settings(&settings_path, &app_settings) {
+                    tracing::error!("Failed to remove plaintext password from settings: {e:#}");
+                }
+            }
+        }
         if sync_locked
-            && let Some(pw) = &app_settings.auto_unlock_password
-            && let Ok(cfg) = load_sync_config(&sync_path, pw)
+            && let Some(pw) = remembered
+            && let Ok(cfg) = load_sync_config(&sync_path, &pw)
         {
-            initial_pull = cfg.auto_sync;
             sync_cfg = Some(cfg);
-            master_password = Some(Zeroizing::new(pw.clone()));
+            master_password = Some(pw);
             sync_locked = false;
         }
 
-        let vault = load_plain_vault(&vault_path).unwrap_or_else(|e| {
-            tracing::error!("Failed to load vault.json: {e:#}");
-            Vault::new()
-        });
-        if !vault_path.exists()
-            && let Err(e) = save_plain_vault(&vault_path, &vault)
-        {
-            tracing::error!("Failed to initialize vault.json: {e:#}");
-        }
+        let (vault, vault_key, vault_gate) =
+            Self::split_open_vault(local_vault::open(&vault_path, &OsKeyring));
+        // Benchmarks run unattended, without a keyring or anyone to type a password.
+        #[cfg(feature = "bench")]
+        let vault_gate = {
+            let _ = vault_gate;
+            VaultGate::Open
+        };
         let ghost_hosts = find_unimported_ssh_hosts(&vault);
         let (sync_tx, sync_rx) = mpsc::unbounded_channel();
         let (push_tx, push_rx) = mpsc::unbounded_channel::<PushRequest>();
@@ -232,6 +256,8 @@ impl RustmiusApp {
             sync_path,
             settings_path,
             vault,
+            vault_key,
+            vault_gate,
             ghost_hosts,
             nav: NavSection::Hosts,
             active: ActiveTab::Vaults,
@@ -254,6 +280,7 @@ impl RustmiusApp {
             app_settings,
             sync_locked,
             unlock_password: String::new(),
+            unlock_confirm: String::new(),
             unlock_show_password: false,
             unlock_error: None,
             sync_cfg,
@@ -283,9 +310,7 @@ impl RustmiusApp {
             share_start_tx,
             share_start_rx,
         };
-        if initial_pull {
-            app.spawn_pull(cc.egui_ctx.clone());
-        }
+        app.pull_if_auto_sync(&cc.egui_ctx);
         if let Some(gh) = &app.app_settings.multiplayer_github {
             cc.egui_ctx.data_mut(|d| {
                 d.insert_temp(egui::Id::unique("titlebar_share_github_input"), gh.clone());
@@ -293,7 +318,7 @@ impl RustmiusApp {
         }
         for arg in std::env::args().skip(1) {
             if let Some(ticket) = crate::core::multiplayer::parse_join_uri(&arg) {
-                if app.sync_locked {
+                if app.is_locked() {
                     app.pending_ipc_uris.push_back(arg);
                 } else if app.app_settings.multiplayer_nickname.is_some() {
                     app.open_shared_tab(&cc.egui_ctx, ticket);
@@ -1084,7 +1109,7 @@ impl eframe::App for RustmiusApp {
         while let Ok(uri) = self.ipc_rx.try_recv() {
             self.pending_ipc_uris.push_back(uri);
         }
-        if !self.sync_locked {
+        if !self.is_locked() {
             while let Some(uri) = self.pending_ipc_uris.pop_front() {
                 if let Some(ticket) = crate::core::multiplayer::parse_join_uri(&uri) {
                     if self.app_settings.multiplayer_nickname.is_some() {
@@ -1251,12 +1276,16 @@ impl eframe::App for RustmiusApp {
                 );
             });
 
-        if self.sync_locked {
+        if self.is_locked() {
             self.titlebar_menu_open = false;
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
                 .show(ui, |ui| {
-                    self.render_unlock_screen(ui, ctx);
+                    if matches!(self.vault_gate, VaultGate::Open) {
+                        self.render_unlock_screen(ui, ctx);
+                    } else {
+                        self.render_vault_gate(ui, ctx);
+                    }
                 });
             handle_window_resize(ctx);
             return;
@@ -1709,10 +1738,9 @@ mod tests {
     use super::quick_connect::parse_quick_connect;
     use super::{TabConnectionState, resolve_startup_paths};
     use crate::core::ssh::{HostKeyDecision, HostKeyPrompt};
+    use crate::storage::AuthMethod;
     use crate::storage::gist_sync::{SyncConfig, load_sync_config, save_sync_config};
     use crate::storage::known_hosts::HostKeyCheckResult;
-    use crate::storage::store::save_plain_vault;
-    use crate::storage::{AuthMethod, Vault};
     use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
     use tokio::sync::mpsc;
@@ -1767,16 +1795,6 @@ mod tests {
             rx2.try_recv(),
             Err(tokio::sync::oneshot::error::TryRecvError::Empty)
         ));
-    }
-
-    #[test]
-    fn save_plain_vault_returns_err_when_target_is_a_directory() {
-        let dir = std::env::temp_dir().join(format!("rustmius_test_werr_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        // Passing a directory as target path causes rename/write to fail cleanly.
-        assert!(save_plain_vault(&dir, &Vault::new()).is_err());
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
