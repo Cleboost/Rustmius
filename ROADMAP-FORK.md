@@ -17,12 +17,13 @@ proyecto original por separado.
 
 ## Lo siguiente, en orden
 
-- [ ] Correr `cargo test --workspace`. Los tests de la app de escritorio no se han corrido desde que se separó el core (Fase 6); solo compiló con `cargo check`.
-- [ ] Correr `cargo clippy --workspace --all-targets -- -D warnings`, que el CI exige. Nunca se ha corrido.
-- [ ] Abrir la app y revisar la interfaz nueva a mano. Nunca se ha visto en pantalla.
+- [x] Correr `cargo test --workspace` (144 tests en verde en Windows).
+- [x] Correr `cargo clippy --workspace --all-targets -- -D warnings`, que el CI exige (limpio en Windows; falta Linux y macOS).
+- [x] Abrir la app y revisar la interfaz nueva a mano.
 - [ ] Instalar en la MacBook con `./packages/macos/install.sh`.
 - [ ] Importar los datos reales de Termius (`tools/termius/README.md`).
-- [ ] Compilar la app Android (`android/README.md`).
+- [x] Compilar la app Android (`android/README.md`).
+- [ ] Instalar el APK en el Samsung S25 Ultra y probarlo con servidores reales.
 
 ## Fase 1: Cifrar secretos locales
 
@@ -45,13 +46,14 @@ proyecto original por separado.
 ## Fase 4: Túneles
 
 - [x] Local (`-L`), remoto (`-R`) y SOCKS5 (`-D`), en `127.0.0.1` por defecto
-- [ ] Probar la pantalla a mano
+- [x] Probar la pantalla: crear, iniciar, detener y editar un túnel local contra un servidor SSH desechable (los otros dos tipos, con un test)
 
 ## Fase 5: Uso diario
 
 - [x] Snippets: insertar nunca ejecuta
 - [x] Importar CSV
 - [x] Traducción al español
+- [x] Tema claro, oscuro o del sistema, y 24 temas de terminal (Dracula, Tokyo Night, Nord...)
 - [x] Exportar de Termius (`tools/termius/export.py`), probado con una base ficticia cifrada
 - [x] Importar en Rustmius: hosts, llaves, contraseñas, túneles, snippets y known hosts
 - [ ] Probar con datos reales. El nombre de la tabla `snippets` de Termius es una suposición
@@ -60,21 +62,24 @@ proyecto original por separado.
 ## Fase 6: Core compartido
 
 - [x] `crates/rustmius-core`: SSH, SFTP, túneles, terminal, vault y sync, sin `egui` (86 tests)
-- [x] `crates/rustmius-mobile`: puente para Kotlin (5 tests)
-- [ ] Tests de la app de escritorio tras la separación
+- [x] `crates/rustmius-mobile`: puente para Kotlin (8 tests, más uno contra un servidor SSH desechable)
+- [x] Tests de la app de escritorio tras la separación
 
 ## Fase 7: Android
 
-Código escrito en `android/`, **sin compilar todavía**. Compilar la librería Rust para el teléfono
-tampoco se terminó. Requiere Android 14 o posterior.
+Requiere Android 14 o posterior. Compilada en Windows y probada en un emulador de Android 16 (x86-64)
+contra un servidor SSH local desechable. En el Galaxy S25 Ultra (Android 17) se instala y abre; falta probar conexiones.
 
-- [ ] Compilar la librería: `./android/build-rust.sh`
-- [ ] Agregar el wrapper de Gradle (`gradle wrapper --gradle-version 9.6.1`) y compilar el APK
-- [ ] Instalar en el Samsung S25 Ultra (USB o depuración inalámbrica)
-- [ ] Probar: hosts, llaves, terminal y teclado, snippets, sesión en segundo plano, huella y sync
-- [ ] SFTP
-- [ ] Túneles
-- [ ] Selección de texto en la terminal
+- [x] Compilar la librería: `./android/build-rust.sh` (arm64 y, para el emulador, `ABI=x86_64`)
+- [x] Rediseño: tema claro/oscuro, Material You opcional, 24 temas de terminal, logos por sistema, miniaturas de sesiones, barra lateral en horizontal y botón Reconectar
+- [x] Agregar el wrapper de Gradle 9.6.1 y compilar el APK
+- [x] SFTP: navegar, subir, descargar, renombrar, crear carpetas y borrar
+- [x] Túneles locales, remotos y SOCKS5
+- [x] Selección de texto en la terminal: mantener presionado, arrastrar y copiar
+- [x] Probar en el emulador: hosts, llaves, terminal y teclado, sesión en segundo plano, huella y español
+- [ ] Probar snippets y sync (necesitan un token de GitHub)
+- [ ] Repetir las pruebas en el Samsung S25 Ultra (la app ya está instalada ahí)
+- [ ] Firmar el APK de release: falta crear la llave de firma y guardarla fuera del repositorio
 
 ## Fase 8: macOS
 
