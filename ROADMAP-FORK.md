@@ -20,7 +20,7 @@ proyecto original por separado.
 - [x] Correr `cargo test --workspace` (144 tests en verde en Windows).
 - [x] Correr `cargo clippy --workspace --all-targets -- -D warnings`, que el CI exige (limpio en Windows; falta Linux y macOS).
 - [x] Abrir la app y revisar la interfaz nueva a mano.
-- [ ] Instalar en la MacBook con `./packages/macos/install.sh`.
+- [ ] Instalar en la MacBook: pasos en [MACBOOK.md](MACBOOK.md).
 - [ ] Importar los datos reales de Termius (`tools/termius/README.md`).
 - [x] Compilar la app Android (`android/README.md`).
 - [ ] Instalar el APK en el Samsung S25 Ultra y probarlo con servidores reales.
