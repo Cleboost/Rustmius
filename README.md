@@ -111,6 +111,15 @@ With the Xcode command line tools and [Rust](https://rustup.rs) installed, this 
 
 After each update macOS may ask again for access to the saved vault key. Choose **Always Allow**.
 
+### Keyboard Shortcuts
+
+| Action | macOS | Linux / Windows |
+|---|---|---|
+| Find a host or connect | `Cmd+K` or `Cmd+T` | `Ctrl+Shift+K` or `Ctrl+Shift+T` |
+| Close the session | `Cmd+W` | `Ctrl+Shift+W` |
+| Go to a tab by position | `Cmd+1`…`Cmd+9` | `Ctrl+1`…`Ctrl+9` |
+| Copy the selection | `Cmd+C` | `Ctrl+Shift+C` |
+
 ### Running Tests
 
 ```bash

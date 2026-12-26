@@ -54,6 +54,9 @@ proyecto original por separado.
 - [x] Snippets: insertar nunca ejecuta
 - [x] Importar CSV
 - [x] Traducción al español
+- [x] Buscador de hosts, atajos de teclado y botón Reconectar en el escritorio
+- [ ] Grupos de hosts en la pantalla (al editar un host se pierde su grupo)
+- [ ] Buscar texto en la terminal y dividir la pantalla
 - [x] Tema claro, oscuro o del sistema, y 24 temas de terminal (Dracula, Tokyo Night, Nord...)
 - [x] Exportar de Termius (`tools/termius/export.py`), probado con una base ficticia cifrada
 - [x] Importar en Rustmius: hosts, llaves, contraseñas, túneles, snippets y known hosts

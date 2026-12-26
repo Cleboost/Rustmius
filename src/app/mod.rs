@@ -2,6 +2,7 @@ mod forwards;
 mod modals;
 mod quick_connect;
 mod sftp;
+mod shortcuts;
 mod snippets;
 mod sync;
 
@@ -26,9 +27,11 @@ use crate::ui::layout::titlebar::{
 };
 use crate::ui::modals::settings::{SettingsModalState, render_settings_modal};
 use crate::ui::theme;
-use crate::ui::views::connecting::{ConnectingAction, render_connecting_screen};
+use crate::ui::views::connecting::{
+    ConnectingAction, DisconnectedAction, render_connecting_screen, render_disconnected_bar,
+};
 use crate::ui::views::hosts::{
-    HostGridAction, HostSortMode, HostViewMode, render_host_grid, sort_hosts,
+    HostGridAction, HostSortMode, HostViewMode, focus_host_search, render_host_grid, sort_hosts,
 };
 use crate::ui::views::hosts::{HostModalAction, HostModalState, render_host_panel};
 use crate::ui::views::hosts::{SerialModalAction, SerialModalState, render_serial_panel};
@@ -42,6 +45,7 @@ use quick_connect::parse_quick_connect;
 use rust_i18n::t;
 use rustmius_core::repaint::Repaint;
 use sftp::SftpTabState;
+use shortcuts::Shortcut;
 use std::path::PathBuf;
 use sync::{PushRequest, SyncEvent};
 use tokio::runtime::Runtime;
@@ -86,6 +90,8 @@ enum SessionTransport {
 struct TerminalTab {
     id: Uuid,
     host_id: Uuid,
+    /// What to connect to again after a disconnection. SSH sessions of our own only.
+    reconnect_to: Option<Host>,
     os: OsKind,
     source: HostSource,
     title: String,
@@ -424,6 +430,7 @@ impl RustmiusApp {
         self.tabs.push(TerminalTab {
             id,
             host_id: host.id,
+            reconnect_to: Some(host.clone()),
             os: host.os,
             source: host.source.clone(),
             title: host.label.clone(),
@@ -454,6 +461,7 @@ impl RustmiusApp {
         self.tabs.push(TerminalTab {
             id,
             host_id: Uuid::nil(),
+            reconnect_to: None,
             os: OsKind::Unknown,
             source: HostSource::Manual,
             title,
@@ -738,6 +746,7 @@ impl RustmiusApp {
                 self.tabs.push(TerminalTab {
                     id,
                     host_id: id,
+                    reconnect_to: None,
                     os: OsKind::Unknown,
                     source: HostSource::Manual,
                     title: t!("mp_shared_terminal").into_owned(),
@@ -762,6 +771,7 @@ impl RustmiusApp {
         self.tabs.push(TerminalTab {
             id,
             host_id: id,
+            reconnect_to: None,
             os: OsKind::Unknown,
             source: HostSource::Manual,
             title,
@@ -779,6 +789,73 @@ impl RustmiusApp {
             guest_room_state: Some(room_state),
         });
         self.active = ActiveTab::Session(id);
+    }
+
+    /// Connects a disconnected tab again, keeping its place and what it shows.
+    fn reconnect_session(&mut self, id: Uuid, ctx: &egui::Context) {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
+            return;
+        };
+        let Some(saved) = tab.reconnect_to.clone() else {
+            return;
+        };
+        // The host may have been edited since, for example to fix its password.
+        let host = match self.vault.hosts.iter().find(|h| h.id == saved.id) {
+            Some(current) => current.clone(),
+            None => saved,
+        };
+        self.pending_host_keys.retain(|p| p.tab_id != id);
+        self.pending_credentials.retain(|c| c.tab_id != id);
+        let (cols, rows) = tab.terminal.size();
+        let ssh = spawn_ssh_session(
+            self.rt.handle(),
+            resolve_target(&self.vault, &self.ghost_hosts, &host),
+            cols as u32,
+            rows as u32,
+            self.vault.known_hosts.clone(),
+            repaint(ctx),
+        );
+        if let SessionTransport::Ssh(old) =
+            std::mem::replace(&mut tab.transport, SessionTransport::Ssh(ssh))
+        {
+            old.abort();
+        }
+        tab.terminal.leave_program_modes();
+        tab.hostname = host.hostname.clone();
+        tab.port = host.port;
+        tab.logs.push(format!(
+            "Connecting to {}@{}:{}...",
+            host.username, host.hostname, host.port
+        ));
+        tab.reconnect_to = Some(host);
+        tab.state = TabConnectionState::Connecting;
+    }
+
+    fn handle_shortcut(&mut self, shortcut: Shortcut, ctx: &egui::Context) {
+        match shortcut {
+            Shortcut::FindHost => {
+                self.active = ActiveTab::Vaults;
+                self.nav = NavSection::Hosts;
+                focus_host_search(ctx);
+            }
+            Shortcut::CloseTab => {
+                if self.settings_modal.open {
+                    self.settings_modal.open = false;
+                } else if let ActiveTab::Session(id) = self.active {
+                    self.close_session(id);
+                }
+            }
+            Shortcut::SelectTab(position) => {
+                let tab = match position {
+                    0 => Some(ActiveTab::Vaults),
+                    1 => Some(ActiveTab::Sftp),
+                    n => self.tabs.get(n - 2).map(|t| ActiveTab::Session(t.id)),
+                };
+                if let Some(tab) = tab {
+                    self.active = tab;
+                }
+            }
+        }
     }
 
     fn close_session(&mut self, id: Uuid) {
@@ -1379,6 +1456,9 @@ impl eframe::App for RustmiusApp {
             handle_window_resize(ctx);
             return;
         }
+        if let Some(shortcut) = ctx.input_mut(shortcuts::take_shortcut) {
+            self.handle_shortcut(shortcut, ctx);
+        }
         match tb_action {
             TitlebarAction::Select(ActiveTab::Settings) => self.settings_modal.open = true,
             TitlebarAction::Select(tab) => self.active = tab,
@@ -1563,12 +1643,24 @@ impl eframe::App for RustmiusApp {
         let mut host_action = HostGridAction::None;
         let mut sftp_action = SftpViewAction::None;
         let mut close_tab_id: Option<Uuid> = None;
+        let mut reconnect_tab_id: Option<Uuid> = None;
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| match self.active {
                 ActiveTab::Session(id) => {
                     if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) {
                         if tab.state.shows_terminal() {
+                            if tab.state == TabConnectionState::Disconnected
+                                && tab.reconnect_to.is_some()
+                            {
+                                match render_disconnected_bar(ui, &tab.hostname) {
+                                    DisconnectedAction::Reconnect => {
+                                        reconnect_tab_id = Some(tab.id);
+                                    }
+                                    DisconnectedAction::Close => close_tab_id = Some(tab.id),
+                                    DisconnectedAction::None => {}
+                                }
+                            }
                             ui.push_id(tab.id, |ui| {
                                 let cmd_tx = match &tab.transport {
                                     SessionTransport::Ssh(ssh) => &ssh.cmd_tx,
@@ -1782,6 +1874,9 @@ impl eframe::App for RustmiusApp {
             });
         self.handle_host_action(host_action, ctx);
         self.handle_sftp_action(sftp_action, ctx);
+        if let Some(id) = reconnect_tab_id {
+            self.reconnect_session(id, ctx);
+        }
         if let Some(cid) = close_tab_id {
             self.close_session(cid);
         }

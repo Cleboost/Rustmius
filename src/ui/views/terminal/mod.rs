@@ -165,7 +165,9 @@ pub fn render_terminal(
         }
         already
     });
-    if !did_focus || response.clicked() {
+    // Coming back to the tab leaves nothing focused, and typing should just work.
+    let nothing_focused = ui.memory(|m| m.focused().is_none());
+    if !did_focus || nothing_focused || response.clicked() {
         response.request_focus();
         if !did_focus {
             ui.ctx().request_repaint();

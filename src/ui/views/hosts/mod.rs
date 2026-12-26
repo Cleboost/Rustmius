@@ -107,6 +107,28 @@ fn vertical_gradient(painter: &Painter, rect: Rect, radius: f32, top: Color32, b
     painter.add(Shape::mesh(mesh));
 }
 
+const FOCUS_SEARCH: &str = "focus_host_search";
+
+/// Puts the cursor in the search bar the next time the hosts are shown.
+pub fn focus_host_search(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(FOCUS_SEARCH), true));
+}
+
+/// Whether the bar holds an address to connect to (`ssh ...`, `user@host`, `host -p 22`)
+/// rather than words to look for.
+fn is_ssh_command(input: &str) -> bool {
+    input.starts_with("ssh ") || input.contains('@') || input.contains(" -")
+}
+
+/// Every word must appear in the name or the address.
+fn matches_search(host: &Host, search: &str) -> bool {
+    let text = format!("{} {}", host.label, host_address(host)).to_lowercase();
+    search
+        .to_lowercase()
+        .split_whitespace()
+        .all(|word| text.contains(word))
+}
+
 /// `user@host`, with the port only when it is not the default.
 fn host_address(host: &Host) -> String {
     let address = format!("{}@{}", host.username, host.hostname);
@@ -210,7 +232,7 @@ fn render_header(
     icons::paint(
         &painter,
         pos2(qc.left() + 21.0, qc.center().y),
-        regular::TERMINAL_WINDOW,
+        regular::SEARCH,
         16.0,
         theme::text_placeholder(),
         IconStyle::Regular,
@@ -233,6 +255,13 @@ fn render_header(
             Stroke::new(1.5_f32, theme::focus_ring()),
             StrokeKind::Inside,
         );
+    }
+    let focus_id = egui::Id::unique(FOCUS_SEARCH);
+    if ui.data_mut(|d| d.remove_temp::<bool>(focus_id)).is_some() {
+        qresp.request_focus();
+    }
+    if qresp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        quick_connect.clear();
     }
     let submitted = qresp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
     if enabled && (cresp.clicked() || submitted) {
@@ -492,19 +521,14 @@ pub fn sort_hosts(hosts: &mut [Host], mode: HostSortMode) {
 fn render_cards(
     ui: &mut Ui,
     area: Rect,
-    vault: &Vault,
-    ghost_hosts: &[Host],
+    hosts: &[&Host],
+    ghost_hosts: &[&Host],
+    searching: bool,
     selected_host_id: Option<Uuid>,
     view_mode: HostViewMode,
-    sort_mode: HostSortMode,
     _lang: Language,
     action: &mut HostGridAction,
 ) {
-    let mut hosts: Vec<&Host> = vault.hosts.iter().collect();
-    if sort_mode != HostSortMode::Custom {
-        hosts.sort_by(|a, b| cmp_hosts(a, b, sort_mode));
-    }
-
     let inner = area.shrink2(vec2(20.0, 0.0));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
     egui::ScrollArea::vertical()
@@ -587,7 +611,8 @@ fn render_cards(
                     |painter, badge| paint_os_tile(painter, badge, host.os, &host.source),
                 );
 
-                if resp.drag_started {
+                // Positions in a filtered list say nothing about the full order.
+                if resp.drag_started && !searching {
                     drag_state.dragging_id = Some(host.id);
                     drag_state.target_idx = Some(idx);
                 }
@@ -766,7 +791,7 @@ fn render_cards(
                         },
                     );
                     if imp_resp.clicked() {
-                        *action = HostGridAction::ImportGhost(host.clone());
+                        *action = HostGridAction::ImportGhost((*host).clone());
                     }
 
                     let tx = tile.right() + 12.0;
@@ -818,17 +843,55 @@ pub fn render_host_grid(
         lang,
         &mut action,
     );
+
+    let search = quick_connect.trim().to_string();
+    let searching = !search.is_empty() && !is_ssh_command(&search);
+    let shown = |h: &&Host| !searching || matches_search(h, &search);
+    let mut hosts: Vec<&Host> = vault.hosts.iter().filter(shown).collect();
+    if *sort_mode != HostSortMode::Custom {
+        hosts.sort_by(|a, b| cmp_hosts(a, b, *sort_mode));
+    }
+    let ghosts: Vec<&Host> = ghost_hosts.iter().filter(shown).collect();
+    let first_match = hosts.first().or(ghosts.first()).copied();
+    let is_address = !search.contains(char::is_whitespace);
+    if searching && matches!(action, HostGridAction::QuickConnect(_)) {
+        if let Some(host) = first_match {
+            action = HostGridAction::Connect(host.clone());
+            quick_connect.clear();
+        } else if !is_address {
+            action = HostGridAction::None;
+        }
+    }
+
     if vault.hosts.is_empty() && ghost_hosts.is_empty() {
         render_empty_state(ui, content, empty_host_input, lang, &mut action);
+    } else if first_match.is_none() {
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(content));
+        crate::ui::components::empty_state::empty_state(
+            &mut child,
+            regular::SEARCH,
+            IconStyle::Regular,
+            &t!("hosts_no_match"),
+            &if is_address {
+                t!("hosts_no_match_desc", address = search)
+            } else {
+                "".into()
+            },
+        );
     } else {
         render_cards(
             ui,
             content,
-            vault,
-            ghost_hosts,
-            selected_host_id,
+            &hosts,
+            &ghosts,
+            searching,
+            // While searching, the outline marks the host that Enter opens.
+            if searching {
+                hosts.first().map(|h| h.id)
+            } else {
+                selected_host_id
+            },
             *view_mode,
-            *sort_mode,
             lang,
             &mut action,
         );
@@ -1007,4 +1070,22 @@ pub fn render_host_grid(
     ui.ctx().data_mut(|d| d.insert_temp(ctx_menu_id, ctx_state));
 
     action
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_matches_words_in_any_order_and_skips_commands() {
+        let host = Host::new("Producción web", "web-01.example.com", "deploy");
+        for search in ["web", "WEB prod", "deploy", "01.example"] {
+            assert!(matches_search(&host, search), "{search}");
+        }
+        assert!(!matches_search(&host, "web staging"));
+        for command in ["ssh web", "deploy@web", "web -p 2222"] {
+            assert!(is_ssh_command(command), "{command}");
+        }
+        assert!(!is_ssh_command("web-01"));
+    }
 }

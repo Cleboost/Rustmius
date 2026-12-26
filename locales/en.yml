@@ -16,7 +16,7 @@ nav_logs: "Logs"
 coming_soon: "coming soon"
 
 # Hosts view
-quick_connect_hint: 'Type "ssh user@hostname -p port" to connect...'
+quick_connect_hint: 'Search hosts or type "ssh user@hostname -p port"...'
 connect: "Connect"
 new_host: "New host"
 import_ssh_config: "Import from ~/.ssh/config"
@@ -25,6 +25,9 @@ empty_subtitle: "Save your connection details as hosts to connect in one click."
 empty_hint: "Type IP or Hostname"
 continue_btn: "Continue"
 hosts_heading: "Hosts"
+hosts_no_match: "No matching hosts"
+hosts_no_match_desc: "Press Enter to connect to \"%{address}\"."
+reconnect: "Reconnect"
 detected_ssh_heading: "Detected in ~/.ssh/config"
 import_all: "Import all"
 import_btn: "Import"

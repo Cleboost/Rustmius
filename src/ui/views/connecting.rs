@@ -2,6 +2,7 @@
 
 use crate::i18n::Language;
 use crate::storage::{HostSource, OsKind};
+use crate::ui::components::button::{ButtonVariant, button};
 use crate::ui::media::icons::{self, IconStyle, fill};
 use crate::ui::media::os_icons::paint_os_tile;
 use crate::ui::theme;
@@ -12,6 +13,44 @@ pub enum ConnectingAction {
     None,
     Close,
     ToggleLogs,
+}
+
+pub enum DisconnectedAction {
+    None,
+    Reconnect,
+    Close,
+}
+
+/// Bar under the terminal of a session that ended, with the ways out of it.
+pub fn render_disconnected_bar(ui: &mut Ui, hostname: &str) -> DisconnectedAction {
+    let mut action = DisconnectedAction::None;
+    egui::Panel::bottom("disconnected_bar")
+        .exact_size(52.0)
+        .show_separator_line(false)
+        .frame(
+            egui::Frame::NONE
+                .fill(theme::DARK_SURFACE)
+                .inner_margin(egui::Margin::symmetric(16, 10)),
+        )
+        .show(ui, |ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let size = vec2(0.0, 32.0);
+                if button(ui, &t!("reconnect"), ButtonVariant::Primary, size).clicked() {
+                    action = DisconnectedAction::Reconnect;
+                }
+                if button(ui, &t!("close"), ButtonVariant::DarkSecondary, size).clicked() {
+                    action = DisconnectedAction::Close;
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let text = format!("{} · {hostname}", &*t!("term_session_closed"));
+                    let text = egui::RichText::new(text)
+                        .font(theme::medium(13.0))
+                        .color(theme::TOPBAR_TEXT);
+                    ui.add(egui::Label::new(text).truncate());
+                });
+            });
+        });
+    action
 }
 
 #[allow(clippy::too_many_arguments)]

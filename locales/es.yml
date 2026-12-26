@@ -16,7 +16,7 @@ nav_logs: "Registros"
 coming_soon: "próximamente"
 
 # Hosts view
-quick_connect_hint: 'Escribe "ssh usuario@host -p puerto" para conectar...'
+quick_connect_hint: 'Busca un host o escribe "ssh usuario@host -p puerto"...'
 connect: "Conectar"
 new_host: "Nuevo host"
 import_ssh_config: "Importar de ~/.ssh/config"
@@ -25,6 +25,9 @@ empty_subtitle: "Guarda tus datos de conexión como hosts para conectarte con un
 empty_hint: "Escribe la IP o el nombre del host"
 continue_btn: "Continuar"
 hosts_heading: "Hosts"
+hosts_no_match: "Ningún host coincide"
+hosts_no_match_desc: "Presiona Enter para conectar con \"%{address}\"."
+reconnect: "Reconectar"
 detected_ssh_heading: "Detectados en ~/.ssh/config"
 import_all: "Importar todos"
 import_btn: "Importar"

@@ -90,6 +90,19 @@ impl TerminalState {
         true
     }
 
+    /// Columns and rows.
+    pub fn size(&self) -> (usize, usize) {
+        (self.term.columns(), self.term.screen_lines())
+    }
+
+    /// Undoes what a full-screen program (vim, tmux...) leaves on when its connection drops:
+    /// alternate screen, mouse capture, bracketed paste, keypad modes, scroll region, colours.
+    pub fn leave_program_modes(&mut self) {
+        self.feed_bytes(
+            b"\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?1l\x1b>\x1b7\x1b[r\x1b8\x1b[?25h\x1b[0m",
+        );
+    }
+
     pub fn scroll_display(&mut self, lines: i32) {
         self.term.scroll_display(Scroll::Delta(lines));
     }

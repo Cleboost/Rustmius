@@ -16,7 +16,7 @@ nav_logs: "Journaux"
 coming_soon: "bientôt disponible"
 
 # Vue Hôtes
-quick_connect_hint: "Tapez « ssh user@hostname -p port » pour connecter..."
+quick_connect_hint: 'Cherchez un hôte ou tapez « ssh user@hostname -p port »...'
 connect: "Connecter"
 new_host: "Nouvel hôte"
 import_ssh_config: "Importer depuis ~/.ssh/config"
@@ -25,6 +25,9 @@ empty_subtitle: "Enregistrez vos serveurs pour vous y connecter en un clic."
 empty_hint: "IP ou nom d'hôte"
 continue_btn: "Continuer"
 hosts_heading: "Hôtes"
+hosts_no_match: "Aucun hôte ne correspond"
+hosts_no_match_desc: "Appuyez sur Entrée pour vous connecter à « %{address} »."
+reconnect: "Reconnecter"
 detected_ssh_heading: "Détectés dans ~/.ssh/config"
 import_all: "Tout importer"
 import_btn: "Importer"
