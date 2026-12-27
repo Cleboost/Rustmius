@@ -113,7 +113,47 @@
                   if [ -x "./dev/start-ssh-container.sh" ]; then
                     ./dev/start-ssh-container.sh || true
                   fi
-                  mkdir -p "$PWD/.dev-home/data/rustmius" "$PWD/.dev-home/config"
+                  mkdir -p "$PWD/.dev-home/data/rustmius" "$PWD/.dev-home/config" "$PWD/.dev-home/.ssh/conf.d"
+                  chmod 700 "$PWD/.dev-home/.ssh"
+                  if [ ! -f "$PWD/.dev-home/.ssh/config" ]; then
+                    cat > "$PWD/.dev-home/.ssh/config" <<'EOF'
+# Fake SSH config for Rustmius dev testing
+Host *
+    ServerAliveInterval 60
+
+Host prod-api
+    HostName 203.0.113.10
+    User deploy
+    Port 2222
+    IdentityFile ~/.ssh/id_ed25519
+
+Host staging-web
+    HostName staging.example.internal
+    User ubuntu
+
+Host db-replica
+    HostName 198.51.100.42
+    User postgres
+    Port 5432
+
+Host local-docker
+    HostName 127.0.0.1
+    User dev
+    Port 2222
+
+Include conf.d/*.conf
+EOF
+                    chmod 600 "$PWD/.dev-home/.ssh/config"
+                  fi
+                  if [ ! -f "$PWD/.dev-home/.ssh/conf.d/extra.conf" ]; then
+                    cat > "$PWD/.dev-home/.ssh/conf.d/extra.conf" <<'EOF'
+Host backup-nas
+    HostName 192.0.2.50
+    User admin
+    Port 22
+EOF
+                    chmod 600 "$PWD/.dev-home/.ssh/conf.d/extra.conf"
+                  fi
                   if [ ! -f "$PWD/.dev-home/data/rustmius/vault.json" ]; then
                     cat > "$PWD/.dev-home/data/rustmius/vault.json" <<'EOF'
 {
@@ -172,6 +212,10 @@
 }
 EOF
                   fi
+                  CARGO_HOME="''${CARGO_HOME:-$HOME/.cargo}" \
+                  RUSTUP_HOME="''${RUSTUP_HOME:-$HOME/.rustup}" \
+                  XAUTHORITY="''${XAUTHORITY:-$HOME/.Xauthority}" \
+                  HOME="$PWD/.dev-home" \
                   XDG_DATA_HOME="$PWD/.dev-home/data" \
                   XDG_CONFIG_HOME="$PWD/.dev-home/config" \
                     command cargo "$@"

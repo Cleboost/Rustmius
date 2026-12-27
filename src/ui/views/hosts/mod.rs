@@ -55,6 +55,9 @@ pub enum HostGridAction {
     ReorderHost { host_id: Uuid, new_index: usize },
     ImportSshConfig,
     ImportGhost(Host),
+    HideGhost(String),
+    HideAllGhosts,
+    RestoreHiddenGhosts,
     QuickConnect(String),
     OpenSerial,
 }
@@ -493,6 +496,7 @@ fn render_cards(
     area: Rect,
     vault: &Vault,
     ghost_hosts: &[Host],
+    hidden_ssh_count: usize,
     selected_host_id: Option<Uuid>,
     view_mode: HostViewMode,
     sort_mode: HostSortMode,
@@ -705,6 +709,16 @@ fn render_cards(
                     if ui.small_button(&*t!("import_all")).clicked() {
                         *action = HostGridAction::ImportSshConfig;
                     }
+                    if ui.small_button(&*t!("hide_all")).clicked() {
+                        *action = HostGridAction::HideAllGhosts;
+                    }
+                    if hidden_ssh_count > 0
+                        && ui
+                            .small_button(&*t!("show_hidden", count = hidden_ssh_count))
+                            .clicked()
+                    {
+                        *action = HostGridAction::RestoreHiddenGhosts;
+                    }
                 });
                 ui.add_space(6.0);
 
@@ -725,6 +739,7 @@ fn render_cards(
                 let g_start = (g_first_row * cols).min(ghost_hosts.len());
                 let g_end = (g_last_row * cols).min(ghost_hosts.len());
                 let import_label = t!("import_btn");
+                let hide_tooltip = t!("hide_btn");
 
                 for (idx, host) in ghost_hosts.iter().enumerate().take(g_end).skip(g_start) {
                     let (row, col) = (idx / cols, idx % cols);
@@ -796,8 +811,45 @@ fn render_cards(
                         *action = HostGridAction::ImportGhost(host.clone());
                     }
 
+                    let hide_rect = Rect::from_center_size(
+                        pos2(import_rect.left() - 6.0 - 13.0, rect.center().y),
+                        vec2(26.0, 26.0),
+                    );
+                    let hide_resp = ui
+                        .interact(
+                            hide_rect,
+                            ui.scope_id().with(("ghost_hide", &host.label, idx)),
+                            Sense::click(),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(&*hide_tooltip);
+                    painter.rect_filled(
+                        hide_rect,
+                        CornerRadius::same(6),
+                        if hide_resp.hovered() {
+                            theme::shade(28)
+                        } else {
+                            theme::shade(18)
+                        },
+                    );
+                    icons::paint(
+                        painter,
+                        hide_rect.center(),
+                        regular::EYE_SLASH,
+                        14.0,
+                        if hide_resp.hovered() {
+                            theme::TEXT_PRIMARY
+                        } else {
+                            theme::TEXT_MUTED
+                        },
+                        IconStyle::Regular,
+                    );
+                    if hide_resp.clicked() {
+                        *action = HostGridAction::HideGhost(host.label.clone());
+                    }
+
                     let tx = tile.right() + 12.0;
-                    let max_w = (import_rect.left() - tx - 8.0).max(40.0);
+                    let max_w = (hide_rect.left() - tx - 8.0).max(40.0);
                     let label = painter.layout(
                         host.label.clone(),
                         theme::semibold(14.0),
@@ -813,6 +865,21 @@ fn render_cards(
                         theme::TEXT_PLACEHOLDER,
                     );
                 }
+            } else if hidden_ssh_count > 0 {
+                ui.add_space(16.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(&*t!("hidden_ssh_summary", count = hidden_ssh_count))
+                            .font(theme::regular(12.0))
+                            .color(theme::TEXT_MUTED),
+                    );
+                    if ui
+                        .small_button(&*t!("show_hidden", count = hidden_ssh_count))
+                        .clicked()
+                    {
+                        *action = HostGridAction::RestoreHiddenGhosts;
+                    }
+                });
             }
         });
 }
@@ -822,6 +889,7 @@ pub fn render_host_grid(
     ui: &mut Ui,
     vault: &Vault,
     ghost_hosts: &[Host],
+    hidden_ssh_count: usize,
     selected_host_id: Option<Uuid>,
     quick_connect: &mut String,
     empty_host_input: &mut String,
@@ -853,6 +921,7 @@ pub fn render_host_grid(
             content,
             vault,
             ghost_hosts,
+            hidden_ssh_count,
             selected_host_id,
             *view_mode,
             *sort_mode,
@@ -863,31 +932,42 @@ pub fn render_host_grid(
 
     let l_new_host = t!("new_host");
     let l_import_ssh = t!("import_ssh_config");
+    let l_show_hidden = t!("show_hidden_ssh_config", count = hidden_ssh_count);
+    let mut new_host_entries = vec![
+        MenuEntry::item(
+            0,
+            MenuIcon::Phosphor(regular::PLUS, IconStyle::Regular),
+            &l_new_host,
+            false,
+        ),
+        MenuEntry::item(
+            1,
+            MenuIcon::Phosphor(regular::TERMINAL_WINDOW, IconStyle::Regular),
+            &l_import_ssh,
+            false,
+        ),
+    ];
+    if hidden_ssh_count > 0 {
+        new_host_entries.push(MenuEntry::Separator);
+        new_host_entries.push(MenuEntry::item(
+            2,
+            MenuIcon::Phosphor(regular::EYE, IconStyle::Regular),
+            &l_show_hidden,
+            false,
+        ));
+    }
     if let Some(id) = render_popover_menu(
         ui.ctx(),
         "new_host_popover",
         new_host_btn_rect,
-        228.0,
+        260.0,
         new_host_menu_open,
-        &[
-            MenuEntry::item(
-                0,
-                MenuIcon::Phosphor(regular::PLUS, IconStyle::Regular),
-                &l_new_host,
-                false,
-            ),
-            MenuEntry::item(
-                1,
-                MenuIcon::Phosphor(regular::TERMINAL_WINDOW, IconStyle::Regular),
-                &l_import_ssh,
-                false,
-            ),
-        ],
+        &new_host_entries,
     ) {
-        action = if id == 0 {
-            HostGridAction::NewHost
-        } else {
-            HostGridAction::ImportSshConfig
+        action = match id {
+            0 => HostGridAction::NewHost,
+            1 => HostGridAction::ImportSshConfig,
+            _ => HostGridAction::RestoreHiddenGhosts,
         };
     }
 

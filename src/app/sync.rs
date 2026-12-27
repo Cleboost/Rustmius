@@ -287,7 +287,10 @@ impl RustmiusApp {
                     remote_vault,
                 } => {
                     self.vault = merge_vaults(&self.vault, &remote_vault);
-                    self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
+                    self.ghost_hosts = find_unimported_ssh_hosts(
+                        &self.vault,
+                        &self.app_settings.hidden_ssh_config_hosts,
+                    );
                     if let Err(e) = save_plain_vault(&self.vault_path, &self.vault) {
                         self.report_write_error("Failed to save vault", e);
                     }
@@ -309,7 +312,10 @@ impl RustmiusApp {
                     let local_changed = !vaults_equivalent(&merged, &self.vault);
                     let remote_needs_update = !vaults_equivalent(&merged, &remote_vault);
                     self.vault = merged;
-                    self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
+                    self.ghost_hosts = find_unimported_ssh_hosts(
+                        &self.vault,
+                        &self.app_settings.hidden_ssh_config_hosts,
+                    );
                     if local_changed && let Err(e) = save_plain_vault(&self.vault_path, &self.vault)
                     {
                         self.report_write_error("Failed to save vault", e);
@@ -331,7 +337,10 @@ impl RustmiusApp {
                 }
                 SyncEvent::Pushed { merged_vault } => {
                     self.vault = merge_vaults(&self.vault, &merged_vault);
-                    self.ghost_hosts = find_unimported_ssh_hosts(&self.vault);
+                    self.ghost_hosts = find_unimported_ssh_hosts(
+                        &self.vault,
+                        &self.app_settings.hidden_ssh_config_hosts,
+                    );
                     let _ = save_plain_vault(&self.vault_path, &self.vault);
                     if let (Some(cfg), Some(pw)) = (&mut self.sync_cfg, &self.master_password) {
                         cfg.last_sync = Some(Utc::now());
