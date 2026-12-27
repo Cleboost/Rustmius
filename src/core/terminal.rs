@@ -171,6 +171,7 @@ impl TerminalState {
         let point = self.screen_to_point(col, row);
         if let Some(ref mut sel) = self.term.selection {
             sel.update(point, Side::Right);
+            sel.include_all();
             self.generation = self.generation.wrapping_add(1);
         }
     }
@@ -519,5 +520,42 @@ mod tests {
         assert!(events.contains(&TermEvent::PtyWrite("\x1b[1;1R".to_string())));
         assert!(events.contains(&TermEvent::Title("my-ssh-title".to_string())));
         assert!(events.contains(&TermEvent::ClipboardStore("hello".to_string())));
+    }
+
+    #[test]
+    fn selection_includes_endpoints_in_both_directions() {
+        let mut term = TerminalState::new(80, 10);
+        term.feed_bytes(b"hello world\r\nsecond line");
+
+        // Forward single-line selection (first char -> last char)
+        term.start_selection(0, 0);
+        term.update_selection(10, 0);
+        assert_eq!(term.selection_text().as_deref(), Some("hello world"));
+
+        // Backward single-line selection (last char -> first char)
+        term.start_selection(10, 0);
+        term.update_selection(0, 0);
+        assert_eq!(term.selection_text().as_deref(), Some("hello world"));
+
+        // Forward multi-line selection (top-left -> bottom-right)
+        term.start_selection(0, 0);
+        term.update_selection(10, 1);
+        assert_eq!(
+            term.selection_text().as_deref(),
+            Some("hello world\nsecond line")
+        );
+
+        // Backward multi-line selection (bottom-right -> top-left)
+        term.start_selection(10, 1);
+        term.update_selection(0, 0);
+        assert_eq!(
+            term.selection_text().as_deref(),
+            Some("hello world\nsecond line")
+        );
+
+        // Single-cell selection
+        term.start_selection(0, 0);
+        term.update_selection(0, 0);
+        assert_eq!(term.selection_text().as_deref(), Some("h"));
     }
 }
