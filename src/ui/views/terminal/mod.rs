@@ -488,13 +488,24 @@ pub fn render_terminal(
         }
         already
     });
-    if !did_focus || response.clicked() {
+    let frame_nr = ui.ctx().cumulative_frame_nr();
+    let last_frame_id = response.id.with("terminal_last_frame");
+    let was_rendered_prev_frame = ui.data_mut(|d| {
+        let prev = d.get_temp::<u64>(last_frame_id);
+        d.insert_temp(last_frame_id, frame_nr);
+        prev.is_some_and(|p| p + 1 == frame_nr)
+    });
+    let pointer_interacted =
+        response.clicked() || response.drag_started() || response.is_pointer_button_down_on();
+    let should_request_focus = !did_focus || !was_rendered_prev_frame || pointer_interacted;
+    if should_request_focus {
+        let had_focus = response.has_focus();
         response.request_focus();
-        if !did_focus {
+        if !had_focus {
             ui.ctx().request_repaint();
         }
     }
-    if response.has_focus() {
+    if response.has_focus() || should_request_focus {
         ui.memory_mut(|m| {
             m.set_focus_lock_filter(
                 response.id,
@@ -811,13 +822,23 @@ pub fn render_terminal(
         }
     }
 
+    let has_focus = response.has_focus() || should_request_focus;
+
     // Cursor
     if let Some(cur_rect) = cursor_rect {
-        painter.rect_filled(cur_rect, 0.0, theme::ACCENT_GREEN.linear_multiply(0.55));
+        if has_focus {
+            painter.rect_filled(cur_rect, 0.0, theme::ACCENT_GREEN.linear_multiply(0.55));
+        } else {
+            painter.rect_stroke(
+                cur_rect,
+                0.0,
+                Stroke::new(1.5, theme::ACCENT_GREEN.linear_multiply(0.55)),
+                StrokeKind::Inside,
+            );
+        }
     }
 
     // Keyboard & scroll input
-    let has_focus = response.has_focus() || !did_focus;
     let is_hovered = response.hovered();
     if has_focus || is_hovered {
         let events = ui.input(|i| i.events.clone());
